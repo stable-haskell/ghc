@@ -7,6 +7,13 @@ One entrypoint for sharded Pixel campaigns across exactly three Macs::
 
     pixel_3mac_orchestrator.py [--dry-run] dispatch --target <variant> --way <way>
     pixel_3mac_orchestrator.py [--dry-run] collect --target <variant> --way <way>
+    pixel_3mac_orchestrator.py [--dry-run] dispatch --target <variant> --way <way> \\
+        --failures-from <prior-merged-junit.xml> [--registered-names <names>] \\
+        [--threads 6]
+    pixel_3mac_orchestrator.py [--dry-run] dispatch --target <variant> --way <way> \\
+        --only NAME [--only NAME ...] [--registered-names <names>] [--threads 6]
+    pixel_3mac_orchestrator.py collect --target <variant> --way <way> \\
+        --fail-only --no-ingest [--shard-xml ...]
 
 ``dispatch`` bundles the working tree cleanly, syncs it to
 ``aarch64-darwin-{3,4,5}.lan``, and enqueues one
@@ -24,12 +31,33 @@ fail-closed, merges them deterministically via
 the matrix module is unavailable), and ingests the merged document via
 ``scripts/pixel_auto_ingest.py`` (``--host local``).
 
+Fail-only delta dispatch (partial reruns): ``dispatch
+--failures-from <prior merged JUnit>`` derives exactly the prior
+run's unexpected failures for the requested way -- never unexpected
+passes (XPASS), expected/fragile failures, framework failures,
+stat-failure bucket entries, or tests absent from the predecessor --
+and dispatches them as repeated ``--only NAME`` words with
+``--shard k/3 --threads 6`` through ``scripts/pixel.sh``.  Explicit
+repeated ``--only NAME`` words select the same partial mode.  Both
+forms are mutually exclusive, validate every name (unique, plain,
+shell-safe, and a subset of ``--registered-names`` when given), and
+refuse when any shard slice would be empty.  Fail-only jobs carry
+distinct ``-failonly-`` queue labels and write ``failonly-out``
+remotely; ``collect --fail-only`` (requires ``--no-ingest``) merges
+to ``failonly-merged-junit.xml`` and NEVER ingests or overwrites the
+complete-run ``merged-junit.xml`` consumed by the monthly matrix.
+
 Fail-closed contract (exit 2, nothing enqueued / nothing ingested):
 
 * any host mentioning ``darwin-1`` (saturated Apple-VM host) refuses;
 * anything but exactly 3 shards/hosts refuses;
 * a missing, unreadable, malformed, nameless-testcase, or
-  zero-testcase shard XML refuses before any merge or ingest.
+  zero-testcase shard XML refuses before any merge or ingest;
+* a malformed, incomplete (declared-vs-actual), duplicate-keyed, or
+  wrong-shape ``--failures-from`` predecessor, an empty derived
+  selection, a duplicate/unregistered/unsafe ``--only`` name, any
+  empty fail-only shard slice, or ``collect --fail-only`` without
+  ``--no-ingest`` refuses before any sync, enqueue, merge, or ingest.
 
 Standard library only.  All SSH/queue/ingest side effects go through
 the repository seams (``remote_ssh.sh``, ``remote_queue.py``,
@@ -41,6 +69,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -91,6 +120,27 @@ KNOWN_WAYS = frozenset({
 
 SYNC_TIMEOUT_S = 900
 ENQUEUE_TIMEOUT_S = 21600
+
+#: Label segment + remote/local output names for partial fail-only
+#: delta runs.  Deliberately distinct from the complete-run
+#: ``pixel-out`` / ``merged-junit.xml`` names so a partial rerun can
+#: never be mistaken for, merged into, or ingested over the complete
+#: monthly matrix document.
+FAILONLY_LABEL_MARK = "failonly"
+FAILONLY_OUT_DIR = "failonly-out"
+FAILONLY_MERGED_NAME = "failonly-merged-junit.xml"
+FULL_MERGED_NAME = "merged-junit.xml"
+
+#: Plain bare test-name shape (``T10582``, ``10queens``, ``Foo.bar-1``).
+#: Anything outside this charset -- whitespace, quotes, shell
+#: metacharacters, path separators, leading ``-``/``.`` -- refuses:
+#: names travel into a remote shell command string, so the charset
+#: itself is the injection barrier (quoting is defence in depth).
+_ONLY_NAME_RE = re.compile(r"^[A-Za-z0-9_.+-]+$")
+
+#: ``<test>(<way>)`` testcase-name shape, mirroring the ingestor;
+#: the bare test part must not itself carry parens.
+_TESTCASE_NAME_RE = re.compile(r"^(?P<test>[^()]+)\((?P<way>[^()]*)\)$")
 
 #: Heavy untracked dirs that must never ride the tree sync (live runs
 #: timed out at 900s shipping >1.2 GiB of agent scratch/oracle/worktrees).
@@ -185,10 +235,20 @@ def short_sha(rev: str) -> str:
     return rev.strip()[:9]
 
 
-def shard_label(target: str, way: str, k: int, rev: str) -> str:
-    """Queue label for shard ``k``: ``pixel-<t>-<w>-shard-k-3-<sha>``."""
+def shard_label(target: str, way: str, k: int, rev: str,
+                fail_only: bool = False) -> str:
+    """Queue label for shard ``k``: ``pixel-<t>-<w>-shard-k-3-<sha>``.
+
+    Fail-only (partial delta) shards insert a ``-failonly-`` segment
+    (``pixel-<t>-<w>-failonly-shard-k-3-<sha>``) so queue listings and
+    receipts can never confuse a partial rerun with a complete run.
+    The default spelling is unchanged for existing callers.
+    """
     if not 1 <= k <= N_SHARDS:
         fail("refusing: shard k=%r outside 1..%d" % (k, N_SHARDS))
+    if fail_only:
+        return "pixel-%s-%s-%s-shard-%d-3-%s" % (
+            target, way, FAILONLY_LABEL_MARK, k, short_sha(rev))
     return "pixel-%s-%s-shard-%d-3-%s" % (target, way, k, short_sha(rev))
 
 
@@ -223,8 +283,239 @@ def resolve_shard_threads(explicit=None, env=None) -> int:
     return value
 
 
+def evidence_way(way: str) -> str:
+    """JUnit evidence-way spelling for a requested ``--way``.
+
+    ``scripts/pixel.sh`` normalises ``-O``/``-O1``/``O1`` to the
+    driver way ``opt``; predecessor testcases carry the driver
+    spelling, so fail-only derivation must compare against the same
+    normalised word or it would silently derive an empty selection.
+    """
+    return {"-O": "opt", "-O1": "opt", "O1": "opt"}.get(way or "", way or "")
+
+
+def _check_only_name(name, flag: str) -> str:
+    """Validate one plain bare test name fail-closed; return it."""
+    if not isinstance(name, str) or not name or name != name.strip():
+        fail("refusing: %s %r is not a plain test name" % (flag, name))
+    if (not _ONLY_NAME_RE.match(name) or ".." in name
+            or name[0] in ("-", ".")):
+        fail("refusing: %s %r is not a plain/shell-safe test name "
+             "(want bare names matching %s, no leading -/. and no ..)"
+             % (flag, name, _ONLY_NAME_RE.pattern))
+    return name
+
+
+def validate_selection_names(names, registered=None,
+                             flag: str = "--only") -> tuple:
+    """Validate a fail-only selection fail-closed; return sorted tuple.
+
+    Refuses an empty selection, any non-string/blank/unsafe name,
+    any duplicate, and (when ``registered`` is given as a set of
+    names) any name absent from the registered set.  Sorting here
+    mirrors the runner's shard slicing (sorted selection, shard
+    ``k`` keeps indices ``i % N == k - 1``), so dispatch, dry-run
+    plans, and the remote runner always agree on membership.
+    """
+    ordered = [_check_only_name(n, flag) for n in (names or [])]
+    if not ordered:
+        fail("refusing: empty %s selection; refusing a fail-only "
+             "dispatch that would run nothing" % flag)
+    seen = set()
+    for name in ordered:
+        if name in seen:
+            fail("refusing: duplicate %s name %r; names must be unique"
+                 % (flag, name))
+        seen.add(name)
+    if registered is not None:
+        missing = sorted(seen - set(registered))
+        if missing:
+            fail("refusing: %d %s name(s) absent from the registered "
+                 "names (first: %r); refusing an unregistered "
+                 "fail-only selection" % (len(missing), flag, missing[0]))
+    return tuple(sorted(seen))
+
+
+def load_registered_names(path) -> frozenset:
+    """Load a one-name-per-line registered-names file fail-closed.
+
+    Refuses a missing/unreadable/non-UTF-8 file, an empty file, any
+    blank or padded line, any unsafe-shaped name, and any duplicate
+    (the registered set must be unique or subset validation would
+    silently mask an epoch mix-up).
+    """
+    raw_path = str(path)
+    try:
+        text = Path(raw_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        fail("refusing: cannot read --registered-names %s: %s"
+             % (raw_path, exc))
+    lines = text.splitlines()
+    if not lines:
+        fail("refusing: --registered-names %s is empty" % raw_path)
+    names = [_check_only_name(line, "--registered-names") for line in lines]
+    seen = set()
+    for name in names:
+        if name in seen:
+            fail("refusing: duplicate registered name %r in %s; "
+                 "registered names must be unique" % (name, raw_path))
+        seen.add(name)
+    return frozenset(seen)
+
+
+def shard_slice(names, k: int) -> tuple:
+    """Sorted-selection shard ``k`` slice (``i % N == k - 1``).
+
+    Mirrors ``run_upstream_runtests.apply_shard`` exactly so the
+    dry-run plan and the local empty-slice refusal agree with what
+    the remote runner will execute for ``--shard k/3``.
+    """
+    if not 1 <= k <= N_SHARDS:
+        fail("refusing: shard k=%r outside 1..%d" % (k, N_SHARDS))
+    return tuple(name for i, name in enumerate(sorted(names))
+                 if i % N_SHARDS == k - 1)
+
+
+def check_selection_shards(selection, flag: str = "--only") -> tuple:
+    """Refuse fail-closed when any fail-only shard slice is empty."""
+    for k in range(1, N_SHARDS + 1):
+        if not shard_slice(selection, k):
+            fail("refusing: %s selection of %d name(s) leaves shard "
+                 "%d/%d empty (the runner fails closed on empty "
+                 "shards); pass at least %d names"
+                 % (flag, len(selection), k, N_SHARDS, N_SHARDS))
+    return tuple(selection)
+
+
+def _is_unexpected_failure(testcase) -> bool:
+    """True iff ``testcase`` is an unexpected failure (ingest parity).
+
+    First ``failure``/``error``/``skipped`` child wins, with the
+    ``type``-substring order of ``testsuite_pixel_matrix`` /
+    ``pixel_auto_ingest``: framework failures, unexpected passes,
+    the separate stat-failure bucket, and expected/fragile failures
+    are NOT unexpected failures; ``unexpected failure`` (matched
+    before the ``expected fail`` substring it contains) and any
+    other generic failure/error are.  Matching is case-insensitive
+    over local tag names, so producer encodings the ingestor
+    accepts classify identically here.
+    """
+    for child in testcase:
+        local = child.tag.rsplit("}", 1)[-1]
+        if local == "skipped":
+            return False
+        if local not in ("failure", "error"):
+            continue
+        ftype = " ".join(
+            (child.get("type") or "").casefold().replace("-", " ")
+            .replace("_", " ").split())
+        compact = ftype.replace(" ", "")
+        if "framework" in ftype:
+            return False
+        if "unexpected pass" in ftype or compact in ("xpass",
+                                                     "unexpectedpass"):
+            return False
+        if "unexpected failure" in ftype:
+            return True
+        if "stat failure" in ftype:
+            return False
+        if "expected fail" in ftype or "fragile" in ftype:
+            return False
+        return True
+    return False
+
+
+def unexpected_failure_names(path, way: str, registered=None) -> tuple:
+    """Derive exactly the unexpected failures of a prior merged JUnit.
+
+    Validates the predecessor fail-closed first (via
+    :func:`validate_shard_xml`: readable, well-formed JUnit,
+    named testcases, declared-vs-actual completeness), then refuses
+    malformed ``<test>(<way>)`` names and duplicate ``(test, way)``
+    keys.  Only testcases whose evidence way matches the requested
+    way (normalised like ``pixel.sh``) and which classify as
+    unexpected failures are selected; XPASS, expected/fragile,
+    framework, stat-bucket, skipped, passing, other-way, and absent
+    tests are never selected.  The selection is validated unique,
+    plain-name-shaped, non-empty, and (when ``registered`` is
+    given) a subset of the registered names.  Returns the sorted
+    bare test names (way suffix stripped).
+    """
+    raw_path = str(path)
+    try:
+        validate_shard_xml(raw_path)
+    except ValueError as exc:
+        fail("refusing: --failures-from %s: %s" % (raw_path, exc))
+    try:
+        root = ET.fromstring(Path(raw_path).read_bytes())
+    except (OSError, ET.ParseError) as exc:
+        fail("refusing: --failures-from %s: cannot parse: %s"
+             % (raw_path, exc))
+    wanted = evidence_way(way)
+    seen_keys = set()
+    selected = []
+    for testcase in root.iter():
+        if testcase.tag.rsplit("}", 1)[-1] != "testcase":
+            continue
+        name = testcase.get("name") or ""
+        match = _TESTCASE_NAME_RE.match(name)
+        if match:
+            test, entry_way = match.group("test"), match.group("way")
+            if not entry_way:
+                fail("refusing: --failures-from %s: testcase %r has "
+                     "an empty way suffix" % (raw_path, name))
+        elif "(" in name or ")" in name:
+            fail("refusing: --failures-from %s: testcase name %r has "
+                 "a malformed way suffix (want <test>(<way>))"
+                 % (raw_path, name))
+        else:
+            test = name
+            entry_way = testcase.get("classname") or "normal"
+        key = (test, entry_way)
+        if key in seen_keys:
+            fail("refusing: --failures-from %s: duplicate testcase "
+                 "%r; a merged predecessor must carry each "
+                 "(test, way) once" % (raw_path, name))
+        seen_keys.add(key)
+        if entry_way != wanted:
+            continue
+        if _is_unexpected_failure(testcase):
+            selected.append(test)
+    return validate_selection_names(
+        selected, registered=registered, flag="--failures-from")
+
+
+def resolve_failonly_selection(args) -> tuple:
+    """Resolve the fail-only selection for ``dispatch`` fail-closed.
+
+    ``--failures-from`` and repeated ``--only`` are mutually
+    exclusive.  ``--registered-names`` (when given) is always loaded
+    and uniqueness-checked, even for a full dispatch, so a malformed
+    registry refuses before any sync.  Returns ``()`` for a full
+    (complete-run) dispatch; a non-empty selection must leave no
+    shard slice empty.
+    """
+    failures_from = getattr(args, "failures_from", None)
+    only = getattr(args, "only", None)
+    if failures_from and only:
+        fail("refusing: --failures-from and --only are mutually "
+             "exclusive (pass one selection source)")
+    registered = None
+    if getattr(args, "registered_names", None):
+        registered = load_registered_names(args.registered_names)
+    if failures_from:
+        selection = unexpected_failure_names(
+            failures_from, args.way, registered=registered)
+        return check_selection_shards(selection, flag="--failures-from")
+    if only:
+        selection = validate_selection_names(only, registered=registered)
+        return check_selection_shards(selection)
+    return ()
+
+
 def build_remote_cmd(target: str, way: str, rev: str, k: int,
-                     remote_dir: str, threads=None) -> str:
+                     remote_dir: str, threads=None, only_names=None,
+                     out_dir_name: str = "pixel-out") -> str:
     """Remote shell command for shard ``k`` (single-quoted, queue-ready).
 
     Runs ``scripts/pixel.sh`` inside ``.#pixel-runner`` with
@@ -233,16 +524,31 @@ def build_remote_cmd(target: str, way: str, rev: str, k: int,
     (``.#pixel-runner``, ``ResidentSourceWorker``, ``-Xmx4g``) are load
     bearing: the queue preflight lints the command text, and the
     regression triad pins their presence.
+
+    When ``only_names`` is given (fail-only delta), every name is
+    re-validated plain/shell-safe here and emitted as a repeated
+    ``--only NAME`` word before ``--shard k/3`` (the runner slices
+    the sorted selection itself); ``out_dir_name`` then selects the
+    distinct ``failonly-out`` remote output directory.  Defaults
+    preserve the complete-run command byte-for-byte.
     """
     if not 1 <= k <= N_SHARDS:
         fail("refusing: shard k=%r outside 1..%d" % (k, N_SHARDS))
-    out_dir = "%s/shard-%d/pixel-out" % (remote_dir.rstrip("/"), k)
+    if out_dir_name not in ("pixel-out", FAILONLY_OUT_DIR):
+        fail("refusing: unknown shard out dir %r (want pixel-out or %s)"
+             % (out_dir_name, FAILONLY_OUT_DIR))
+    out_dir = "%s/shard-%d/%s" % (remote_dir.rstrip("/"), k, out_dir_name)
+    only_words = ""
+    if only_names:
+        checked = validate_selection_names(only_names)
+        only_words = " ".join("--only %s" % shlex.quote(n)
+                              for n in checked) + " "
     inner = (
         "export JAVA_TOOL_OPTIONS=\"%s\"; "
         "echo warming %s; "
-        "./scripts/pixel.sh %s@%s %s --out-dir %s -- --shard %d/%d --threads %d"
+        "./scripts/pixel.sh %s@%s %s --out-dir %s -- %s--shard %d/%d --threads %d"
         % (WORKER_XMX, RESIDENT_WORKER_MAIN, target, rev, way,
-           out_dir, k, N_SHARDS, resolve_shard_threads(threads)))
+           out_dir, only_words, k, N_SHARDS, resolve_shard_threads(threads)))
     return ("nix develop --ignore-environment .#pixel-runner --command "
             "bash -lc %s" % shlex.quote(inner))
 
@@ -448,8 +754,19 @@ def merge_shards(paths, out_path: str) -> str:
 
 
 def cmd_dispatch(args) -> int:
-    """Bundle cleanly, sync to darwin-3/4/5, enqueue the 3 shard jobs."""
+    """Bundle cleanly, sync to darwin-3/4/5, enqueue the 3 shard jobs.
+
+    With ``--failures-from`` / repeated ``--only`` the dispatch is a
+    partial fail-only delta: selection validation (incl. the
+    predecessor XML and registered-names subset check) runs before
+    any sync/enqueue -- dry-run included -- labels gain the
+    ``-failonly-`` segment, remote outputs go to ``failonly-out``,
+    and the remote command carries repeated ``--only NAME`` words
+    with ``--shard k/3 --threads N``.
+    """
     check_target_way(args.target, args.way)
+    selection = resolve_failonly_selection(args)
+    fail_only = bool(selection)
     hosts = check_hosts(args.hosts or list(MAC_HOSTS))
     if not REMOTE_QUEUE.is_file():
         fail("refusing: missing queue helper %s" % REMOTE_QUEUE)
@@ -458,18 +775,31 @@ def cmd_dispatch(args) -> int:
     remote_dir = args.remote_dir or ("~/jvm-ghc-pixel-%s" % short_sha(rev))
     plans = []
     for k, host in enumerate(hosts, start=1):
-        label = shard_label(args.target, args.way, k, rev)
-        cmd = build_remote_cmd(args.target, args.way, rev, k, remote_dir,
-                               threads=getattr(args, "threads", None))
+        label = shard_label(args.target, args.way, k, rev,
+                            fail_only=fail_only)
+        cmd = build_remote_cmd(
+            args.target, args.way, rev, k, remote_dir,
+            threads=getattr(args, "threads", None),
+            only_names=selection or None,
+            out_dir_name=FAILONLY_OUT_DIR if fail_only else "pixel-out")
         enqueue = build_enqueue_argv(label, host, cmd, args.priority,
                                      args.timeout_s)
         sync = build_sync_argv(host, remote_dir)
         plans.append((host, label, sync, enqueue))
     if args.dry_run:
-        print("DRY-RUN dispatch: target=%s way=%s rev=%s"
-              % (args.target, args.way, rev))
-        for host, label, sync, enqueue in plans:
+        source = ("--failures-from %s" % args.failures_from
+                  if getattr(args, "failures_from", None)
+                  else "--only" if selection else "full")
+        print("DRY-RUN dispatch: target=%s way=%s rev=%s mode=%s "
+              "only=%d source=%s"
+              % (args.target, args.way, rev,
+                 "failonly" if fail_only else "full",
+                 len(selection), source))
+        for k, (host, label, sync, enqueue) in enumerate(plans, start=1):
             print("HOST=%s LABEL=%s" % (host, label))
+            if fail_only:
+                print("ONLY shard-%d/%d: %s"
+                      % (k, N_SHARDS, " ".join(shard_slice(selection, k))))
             print("SYNC: " + " ".join(shlex.quote(a) for a in sync))
             print("ENQUEUE: " + " ".join(shlex.quote(a) for a in enqueue))
         return 0
@@ -496,8 +826,24 @@ def cmd_dispatch(args) -> int:
 
 
 def cmd_collect(args) -> int:
-    """Pull, validate, merge, and ingest the 3 shard JUnit XMLs."""
+    """Pull, validate, merge, and ingest the 3 shard JUnit XMLs.
+
+    ``--fail-only`` collects a partial delta instead: shards are
+    fetched from ``failonly-out``, the merge lands in
+    ``failonly-merged-junit.xml`` (never the complete-run
+    ``merged-junit.xml``), and ingest is refused outright -- the
+    flag REQUIRES ``--no-ingest`` (checked before any fetch, merge,
+    or dry-run plan), so a partial run can never auto-ingest over
+    the complete monthly matrix.
+    """
     check_target_way(args.target, args.way)
+    fail_only = bool(getattr(args, "fail_only", False))
+    merged_name = FAILONLY_MERGED_NAME if fail_only else FULL_MERGED_NAME
+    out_segment = FAILONLY_OUT_DIR if fail_only else "pixel-out"
+    if fail_only and not args.no_ingest:
+        fail("refusing: collect --fail-only is a partial delta run "
+             "and must never ingest over the complete monthly "
+             "matrix; pass --no-ingest")
     if getattr(args, "commit", None):
         # Fail fast (even on --dry-run) on a short/mixed-case pin: the
         # ingest commit must name the same epoch as the shards.
@@ -513,6 +859,16 @@ def cmd_collect(args) -> int:
             fail("refusing: --shard-xml wants exactly %d files, got %d"
                  % (N_SHARDS, len(args.shard_xml)))
         local_shards = [str(Path(p)) for p in args.shard_xml]
+        # Local files bypass the remote output-directory choice. Keep
+        # partial reports out of the full merge even with --no-ingest.
+        if not fail_only:
+            for raw in args.shard_xml:
+                for path in (Path(raw), Path(raw).resolve()):
+                    if (FAILONLY_OUT_DIR in path.parts
+                            or path.name.startswith("failonly-shard-")
+                            or path.name == FAILONLY_MERGED_NAME):
+                        fail("refusing: partial shard requires "
+                             "--fail-only --no-ingest: %s" % raw)
     else:
         if not REMOTE_SSH.is_file():
             fail("refusing: missing remote helper %s" % REMOTE_SSH)
@@ -521,9 +877,10 @@ def cmd_collect(args) -> int:
             fail("refusing: collect needs --remote-dir (or --shard-xml "
                  "for local shards)")
         for k, host in enumerate(hosts, start=1):
-            remote_junit = "%s/shard-%d/pixel-out/junit.xml" \
-                % (remote_dir.rstrip("/"), k)
-            dest = str(out_dir / ("shard-%d-junit.xml" % k))
+            remote_junit = "%s/shard-%d/%s/junit.xml" \
+                % (remote_dir.rstrip("/"), k, out_segment)
+            stem = "failonly-shard" if fail_only else "shard"
+            dest = str(out_dir / ("%s-%d-junit.xml" % (stem, k)))
             fetch = build_fetch_argv(host, remote_junit, dest)
             if args.dry_run:
                 print("FETCH shard-%d: %s -> %s (host %s)"
@@ -549,27 +906,31 @@ def cmd_collect(args) -> int:
             checked = check_shard_completeness(local_shards)
             out_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
-                preview = Path(tmp) / "merged-junit.xml"
+                preview = Path(tmp) / merged_name
                 try:
                     merge_shards([p for p, _ in checked], str(preview))
                     os.link(preview, out_dir / preview.name)
                 except FileExistsError:
-                    print("Preview not published, keeping existing merged-junit.xml")
+                    print("Preview not published, keeping existing %s"
+                          % merged_name)
                 except (OSError, ValueError) as exc:
                     fail("cannot preview local shards: %s" % exc)
-        print("DRY-RUN collect: target=%s way=%s shards=%s"
-              % (args.target, args.way, ", ".join(local_shards)))
+        print("DRY-RUN collect: target=%s way=%s mode=%s shards=%s"
+              % (args.target, args.way,
+                 "failonly" if fail_only else "full",
+                 ", ".join(local_shards)))
         print("MERGE: %s -> %s" % (", ".join(sorted(local_shards)),
-                                   out_dir / "merged-junit.xml"))
+                                   out_dir / merged_name))
         if args.no_ingest:
-            print("INGEST: disabled by --no-ingest")
+            print("INGEST: disabled by --no-ingest"
+                  + (" (--fail-only partial run)" if fail_only else ""))
             return 0
         print("INGEST: %s --host local --remote-junit %s --variant %s "
-              "--way %s" % (PIXEL_INGEST, out_dir / "merged-junit.xml",
+              "--way %s" % (PIXEL_INGEST, out_dir / FULL_MERGED_NAME,
                             args.target, args.way))
         return 0
     checked = check_shard_completeness(local_shards)
-    merged = str(out_dir / "merged-junit.xml")
+    merged = str(out_dir / merged_name)
     try:
         merge_shards([p for p, _n in checked], merged)
     except ValueError as exc:
@@ -642,6 +1003,21 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--threads", default=None,
                    help="driver threads per shard (default: "
                         "$PIXEL_THREADS/$THREADS or 6)")
+    d.add_argument("--failures-from", default=None, metavar="XML",
+                   help="prior merged JUnit: rerun exactly its "
+                        "unexpected failures for --way as repeated "
+                        "--only words (fail-only delta; distinct "
+                        "-failonly- labels and failonly-out output; "
+                        "never ingested). Mutually exclusive with "
+                        "--only")
+    d.add_argument("--only", action="append", default=None, metavar="NAME",
+                   help="repeatable: --only NAME ... plain bare test "
+                        "names to rerun partial (fail-only mode; "
+                        "shell-safe names only). Mutually exclusive "
+                        "with --failures-from")
+    d.add_argument("--registered-names", default=None, metavar="FILE",
+                   help="one registered test name per line (unique); "
+                        "the fail-only selection must be a subset")
     d.set_defaults(func=cmd_dispatch)
 
     c = sub.add_parser("collect", parents=[parent],
@@ -666,6 +1042,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="merge only; skip pixel_auto_ingest")
     c.add_argument("--skip-dashboard-refresh", action="store_true",
                    help="pass through to pixel_auto_ingest")
+    c.add_argument("--fail-only", action="store_true",
+                   help="partial fail-only delta collect: fetch "
+                        "failonly-out shard JUnits and merge to "
+                        "failonly-merged-junit.xml. Requires "
+                        "--no-ingest; never ingests or overwrites "
+                        "merged-junit.xml")
     c.set_defaults(func=cmd_collect)
     return parser
 
