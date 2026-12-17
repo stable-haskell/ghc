@@ -10,15 +10,20 @@
 -- (+) synthetic @$lit@ rows and declared code rows coexist in one
 --     manifest, in table-then-code order, with the exact @$lit@
 --     metadata (addr kind + payload bytes) and statics slots;
--- (-) a duplicate declared binder, and a declared binder colliding
---     with a synthetic @$lit@ identity, refuse fail-closed with no
---     artifact published.
+-- (+) binding references carry exact contents and order (own tops,
+--     imported tops, constructors and @$lit@ slots), deduped by
+--     first occurrence, and stay module-isolated (a same-named own
+--     binder never merges with the imported identity);
+-- (-) a duplicate declared binder, a declared binder colliding
+--     with a synthetic @$lit@ identity, a wrong-module reference
+--     and a missing imported identity all refuse fail-closed.
 -- Standalone: ghc --make -O0 -Wall -Werror
 -- -inative-hs/mstg -inative-hs/codegen -inative-hs/driver
 -- -inative-hs/jstg JvmProductionManifestIndexCheck.hs
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (isInfixOf)
 import qualified LinkMetadata as L
 import MstgAst
 import JvmProductionLower
@@ -55,6 +60,22 @@ intArg :: MstgBinder
 intArg = binder "v" "x" ["int"]
 xVar :: MstgExpr
 xVar = MVar (binderIdent intArg)
+
+topIn :: String -> String -> String -> MstgIdent
+topIn m ns n = MstgIdent (Just unitName) (Just m) ns n Nothing Nothing
+binderIn :: String -> String -> String -> [String] -> MstgBinder
+binderIn m ns n reps = MstgBinder (topIn m ns n) (map MstgRep reps) Nothing
+funIn :: String -> String -> [MstgBinder] -> MstgExpr -> [String] -> MstgBind
+funIn m name args body resReps = MstgBind (binderIn m "v" name [])
+  (MClosure "reentrant" "" [] args body (Just (map MstgRep resReps)) Nothing)
+intArgIn :: String -> MstgBinder
+intArgIn m = binderIn m "v" "x" ["int"]
+mkModNamed :: String -> [MstgDataCon] -> [MstgItem] -> MstgModule
+mkModNamed m cons items = MstgModule
+  { mstgUnit = unitName, mstgName = m, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = cons, mstgTyCons = [], mstgExternals = []
+  , mstgItems = items }
 
 mkModItems :: [MstgItem] -> MstgModule
 mkModItems items = MstgModule
@@ -103,6 +124,55 @@ collideMod = mkModItems [MBindGroup False
   [ fun "$lit00" [intArg] xVar ["int"]
   , fun "useLit" [intArg] (MLit (StringLit "00")) ["addr"] ]]
 
+depModName, usesModName :: String
+depModName = "ManifestDep"
+usesModName = "ManifestUses"
+depId, helperId, ownDepId, ctorId, wscrIdU :: MstgIdent
+depId = topIn depModName "v" "dep"
+helperId = topIn usesModName "v" "helper"
+ownDepId = topIn usesModName "v" "dep"
+ctorId = topIn usesModName "d" "MkT"
+wscrIdU = topIn usesModName "v" "wscr"
+xUses :: MstgBinder
+xUses = intArgIn usesModName
+xUsesId :: MstgIdent
+xUsesId = binderIdent xUses
+wscrB :: MstgBinder
+wscrB = binderIn usesModName "v" "wscr" ["int"]
+useBothBodyU :: MstgExpr
+useBothBodyU = MCase (MApp helperId [MVarArg xUsesId])
+  wscrB (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MApp depId [MVarArg wscrIdU])
+  , MstgAlt MDefaultAlt [] (MApp helperId [MVarArg wscrIdU]) ]
+makeTArg :: MstgBinder
+makeTArg = MstgBinder (MstgIdent Nothing Nothing "v" "i" Nothing (Just 1))
+  [MstgRep "int"] Nothing
+makeTBind :: MstgBind
+makeTBind = MstgBind
+  (MstgBinder (topIn usesModName "v" "makeT") [MstgRep "lifted"] (Just False))
+  (MClosure "reentrant" "dont-care" [] [makeTArg]
+    (MCon ctorId [MVarArg (binderIdent makeTArg)])
+    (Just [MstgRep "lifted"]) Nothing)
+aConU :: MstgDataCon
+aConU = MstgDataCon ctorId (topIn usesModName "t" "TT") 1 1
+  (FieldReps [MstgRep "int"])
+depMod :: MstgModule
+depMod = mkModNamed depModName [] [MBindGroup False
+  [funIn depModName "dep" [intArgIn depModName]
+    (MVar (binderIdent (intArgIn depModName))) ["int"]]]
+usesMod :: MstgModule
+usesMod = mkModNamed usesModName [aConU] [MBindGroup False
+  [ funIn usesModName "helper" [xUses] (MVar xUsesId) ["int"]
+  , funIn usesModName "dep" [xUses] (MVar xUsesId) ["int"]
+  , funIn usesModName "main" [xUses] useBothBodyU ["int"]
+  , funIn usesModName "callDep" [xUses] (MApp depId [MVarArg xUsesId]) ["int"]
+  , funIn usesModName "callOwnDep" [xUses] (MApp ownDepId [MVarArg xUsesId]) ["int"]
+  , makeTBind ]]
+wrongRefMod :: MstgIdent -> MstgModule
+wrongRefMod ref = mkModNamed "ManifestWrong" [] [MBindGroup False
+  [funIn "ManifestWrong" "main" [intArgIn "ManifestWrong"]
+    (MApp ref [MVarArg (binderIdent (intArgIn "ManifestWrong"))]) ["int"]]]
+
 type Mans = Either String [L.Manifest]
 result :: Mans
 result = case lowerProductionProgram [progMod] (modName ++ ".main") of
@@ -131,6 +201,23 @@ archiveOk m = case lowerProductionArchive [m] of
 archiveLeft :: MstgModule -> Bool
 archiveLeft m = not (archiveOk m)
 
+runProg :: [MstgModule] -> String -> Mans
+runProg mods entry = case lowerProductionProgram mods entry of
+  Left why -> Left why
+  Right link -> mapM (L.decodeManifest . snd) (plManifests link)
+usesResult :: Mans
+usesResult = runProg [depMod, usesMod] (usesModName ++ ".main")
+refsIn :: String -> String -> Mans -> Maybe [L.Identity]
+refsIn wantedMod bindName (Right ms) = case
+    [ L.bindingRefs b | m <- ms, L.manifestModule m == wantedMod
+    , b <- L.manifestBindings m, L.identName (L.bindingId b) == bindName ] of
+  (r : _) -> Just r; [] -> Nothing
+refsIn _ _ (Left _) = Nothing
+unknownImport :: [MstgModule] -> String -> Bool
+unknownImport mods entry = case runProg mods entry of
+  Left why -> "unknown import" `isInfixOf` why
+  Right _ -> False
+
 checks :: [(String, Bool)]
 checks =
   [ ("R-many-declared-and-synthetic", archiveOk bigMod)
@@ -144,6 +231,28 @@ checks =
       , L.StaticEntry (identOf (litIdent "6869")) "addr" ])
   , ("-duplicate-declared-binder", archiveLeft dupMod)
   , ("-declared-collides-with-synthetic-lit", archiveLeft collideMod)
+  , ("+main-refs-empty", refsIn modName "main" result == Just [])
+  , ("+lit-refs-exact"
+    , refsIn modName "addrTail" result == Just [identOf (litIdent showHex)])
+  , ("+lit-refs-exact-tail2"
+    , refsIn modName "addrTail2" result == Just [identOf (litIdent showHex)])
+  , ("+own-and-import-order-dedup"
+    , refsIn usesModName "main" usesResult
+        == Just [identOf helperId, identOf depId])
+  , ("+import-call-ref-exact"
+    , refsIn usesModName "callDep" usesResult == Just [identOf depId])
+  , ("+own-same-name-ref-isolated"
+    , refsIn usesModName "callOwnDep" usesResult == Just [identOf ownDepId])
+  , ("+ctor-ref-exact"
+    , refsIn usesModName "makeT" usesResult == Just [identOf ctorId])
+  , ("+dep-own-refs-empty"
+    , refsIn depModName "dep" usesResult == Just [])
+  , ("-wrong-module-ref"
+    , unknownImport [depMod, wrongRefMod (topIn "ManifestOther" "v" "dep")]
+        "ManifestWrong.main")
+  , ("-missing-identity-ref"
+    , unknownImport [depMod, wrongRefMod (topIn depModName "v" "ghost")]
+        "ManifestWrong.main")
   ]
 
 main :: IO ()

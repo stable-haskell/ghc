@@ -3939,8 +3939,10 @@ planManifest plan = do
       -- proves its linked local declaration structurally bottom
       -- (see Note [Statically proven bottom CAFs]).
       ctx = mkCtx [plan] plan
+      -- See Note [Shared per-plan reference sets].
+      bindRefsForPlan = bindRefs plan
       bindings = LM.manifestBindings tables
-        ++ map (manifestBinding ctx plan) (mpBinds plan)
+        ++ map (manifestBinding ctx plan bindRefsForPlan) (mpBinds plan)
         ++ map refusedBindingRow (mpRefused plan)
       declared = [LM.identityKey (manifestIdent (binderIdent b))
                  | item <- mstgItems (mpModule plan), b <- boundBindersItem item]
@@ -3981,8 +3983,8 @@ checkManifestRoundTrip (plan, manifest, text) =
 
 -- | One function binding row with direct references (called imports,
 -- own top-level callees, referenced constructors, statics slots).
-manifestBinding :: MCtx -> ModulePlan -> CodeBind -> LM.Binding
-manifestBinding ctx plan cb
+manifestBinding :: MCtx -> ModulePlan -> (CodeBind -> [MstgIdent]) -> CodeBind -> LM.Binding
+manifestBinding ctx plan refsForBind cb
   -- KindCaf rows carry only a label (LinkMetadata 'bindingKeys';
   -- Java Codegen caf branch writes kind+label, no arity/reps).
   -- A structurally proven bottom CAF (linked local proof only)
@@ -3990,7 +3992,7 @@ manifestBinding ctx plan cb
   -- @dead_end:true@, slot identity unchanged.
   | isLiftedCafBind cb = LM.Binding
       { LM.bindingId = manifestIdent (cbIdent cb)
-      , LM.bindingRefs = map manifestIdent (bindRefs plan cb)
+      , LM.bindingRefs = map manifestIdent (refsForBind cb)
       , LM.bindingKind =
           if isBottomCaf ctx (cbIdent cb)
             then LM.KindBottomCaf else LM.KindCaf
@@ -4003,7 +4005,7 @@ manifestBinding ctx plan cb
       }
   | otherwise = LM.Binding
       { LM.bindingId = manifestIdent (cbIdent cb)
-      , LM.bindingRefs = map manifestIdent (bindRefs plan cb)
+      , LM.bindingRefs = map manifestIdent (refsForBind cb)
       -- 'LM.KindForwardFunction' (wire @kind:"function"@ plus
       -- @forwarded:true@) is stamped only for binds re-proven at
       -- planning time on the boot\/library emission path
@@ -4043,18 +4045,32 @@ refusedBindingRow (ident, reason, deps) = LM.Binding
 -- The Linker walks binding references by canonical identity, including
 -- parent, namespace and ordinal. Record direct calls to siblings and
 -- local workers alike so that pruning preserves all reachable code.
+--
+-- Note [Shared per-plan reference sets]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The own\/imported tops, constructors and canonical static keys are
+-- a function of the plan alone, yet every binder filtered its own
+-- references against fresh copies. 'bindRefs' therefore returns a
+-- closure capturing those three sets (and the module unit\/name)
+-- once; 'planManifest' binds that closure once and shares it across
+-- every 'manifestBinding' row. Equality, order and dedup inside the
+-- closure are unchanged.
 bindRefs :: ModulePlan -> CodeBind -> [MstgIdent]
-bindRefs plan cb = nubOnKey locKey (calls ++ cons ++ values)
+bindRefs plan = go
   where
-    rhs = cbRhs cb
     tops = Set.fromList (map cbIdent (mpBinds plan) ++ map irIdent (mpImports plan))
     ctors = Set.fromList (map crIdent (mpCtors plan))
-    calls = filter (`Set.member` tops) (freeCallees rhs)
-    cons = filter (`Set.member` ctors) (usedCtors rhs)
     slots = Set.fromList (map (LM.identityKey . ssId) (mpStatics plan))
-    values = filter (\i -> Set.member i tops ||
-      Set.member (LM.identityKey (manifestIdent i)) slots)
-      (staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) rhs)
+    unit = mstgUnit (mpModule plan)
+    moduleName = mstgName (mpModule plan)
+    go cb = nubOnKey locKey (calls ++ cons ++ values)
+      where
+        rhs = cbRhs cb
+        calls = filter (`Set.member` tops) (freeCallees rhs)
+        cons = filter (`Set.member` ctors) (usedCtors rhs)
+        values = filter (\i -> Set.member i tops ||
+          Set.member (LM.identityKey (manifestIdent i)) slots)
+          (staticRefIdentsOf unit moduleName rhs)
 
 -- | 'MApp' callees in a right-hand side.
 freeCallees :: MstgRhs -> [MstgIdent]
