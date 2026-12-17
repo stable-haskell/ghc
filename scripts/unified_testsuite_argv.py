@@ -564,7 +564,12 @@ _JVM_INERT_EXACT = frozenset({
 # operand (or a following bare ``-i`` reset) as an include
 # directory.  Exact NoArg spellings only: a glued suffix fails
 # ``arg_ok`` for NoArg and falls back to the genuine ``-i``
-# OptPrefix path, exactly as pinned.
+# OptPrefix path, exactly as pinned.  The exact
+# ``-ignore-package`` space pair is admitted only on the regular
+# compile-only lane in ``production_argv`` below (explicit ``-c``
+# or ``-fno-code``, checked boot-unit gate, verbatim real
+# spelling); link/auto-link shapes and glued/``=`` forms reach
+# this refusal.
 _I_LED_NOARG_EXACT = frozenset({
     "-ignore-dot-ghci", "-include-pkg-deps", "-include-cpp-deps",
 })
@@ -1568,6 +1573,7 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     seen_working_dir = False
     working_dir = None
     seen_no_hs_main = False
+    seen_ignore_package = False
     seen_with_rtsopts = False
     with_rtsopts_token = None
     explicit_main = False
@@ -1961,6 +1967,32 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
                                    "bare boot package on the "
                                    "-package lane")
             preserved.extend([token, value])
+        elif token == "-ignore-package":
+            # Checked pass-through (adapter Note [Adapter
+            # ignore-package flag]): the space pair rides verbatim
+            # as the real -ignore-package spelling, in argv order,
+            # only for a bare boot unit, beside -package /
+            # -hide-package; glued/= forms, unknown or versioned
+            # names, and missing/flag-led operands refuse here and
+            # never reach GhcdMain. Never reinterpreted as
+            # -hide-package: the pinned ignoreUnits lane owns the
+            # direct/transitive unusable diagnostics.  Lane gate
+            # (post-scan below): only the regular compile-only
+            # lane (explicit -c, or -fno-code) admits it -- the
+            # upstream T4806/T4806a compile_fail shapes -- while
+            # link/auto-link shapes (incl. MHU unit elaboration,
+            # which never carries -c/-fno-code of its own) keep
+            # the strict -i-led refusal.
+            index += 1
+            if index >= len(argv):
+                raise _fail(token, "-ignore-package needs a value")
+            value = _package_name(argv[index], token)
+            if value not in _BOOT_PACKAGES:
+                raise _fail(token, "-ignore-package value must name a "
+                                   "bare boot package on the "
+                                   "-package lane")
+            seen_ignore_package = True
+            preserved.extend([token, value])
         elif token == "-hide-all-packages":
             preserved.append(token)
         elif token in ("-O", "-O0", "-O1", "-O2"):
@@ -2208,6 +2240,14 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         raise _fail(forwarded, "-this-package-name/-reexported-module "
                     "need compile-only -c (link/entry argv takes no "
                     "home-unit package identity)")
+    if seen_ignore_package and not (compile_only or no_code):
+        # Regular compile lane only (see the scan branch): the
+        # evidenced T4806/T4806a shapes are compile_fail rows
+        # (-c compile-only, plus the -fno-code typecheck lane);
+        # link/auto-link argv keeps the refusal, so MHU unit
+        # elaboration through this door refuses it too.
+        raise _fail("-ignore-package", "-ignore-package needs the "
+                    "regular compile-only lane (-c/-fno-code)")
     if seen_hidden_module and link:
         raise _fail(forwarded, "-hidden-module needs compile-only -c "
                     "(link/entry argv takes no hidden-module "

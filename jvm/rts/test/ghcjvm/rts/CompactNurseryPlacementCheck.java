@@ -3,6 +3,10 @@ package ghcjvm.rts;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Focused pins for the pinned {@code allocateForCompact} nursery discipline
@@ -41,18 +45,26 @@ import java.lang.reflect.Method;
  *       slow path even with words to spare; an exact nursery fit below the
  *       7-word full threshold advances instead of placing; a growth whose
  *       exact arithmetic overflows refuses before any reservation, append,
- *       or charge is published.</li>
+ *       or charge is published; a stale out-of-order resize notification
+ *       and a truncated snapshot refuse without regressing capacity.</li>
  * </ul>
  *
  * <p>Double-charge schedule: interleaving a resize between {@code place}'s
- * first scan and {@code growFor}'s recheck is not deterministically
- * reachable through existing facilities without a global hook (none is
- * added), so the recheck contract is pinned directly: {@code growFor}
- * invoked in the exact state a racing resize produces must place once,
- * report {@code true} (the caller then returns without retrying), and
+ * first scan and {@code growFor}'s recheck is pinned directly: {@code
+ * growFor} invoked in the exact state a racing resize produces must place
+ * once, report {@code true} (the caller then returns without retrying), and
  * append nothing. On the pre-fix tree the two-argument seam is absent and
  * the case fails naming it, in the established failing-first shape of
- * {@link CompactAutoGrowStructureCheck}.
+ * {@link CompactAutoGrowStructureCheck}. The queued-resize schedule is
+ * deterministic with barriers: a test listener registered before the
+ * storage listener blocks the notification after the resize has committed
+ * on the carrier but before the storage observes it, so growth must
+ * revalidate against the carrier, charge exactly once, and append nothing
+ * (the pre-fix storage appends a redundant group sized from its stale
+ * snapshot). The stale-observer schedule is likewise deterministic: the
+ * split {@code applyResized} install is replayed reflectively with a
+ * snapshot pulled before two newer resizes, and must refuse without
+ * regressing capacity or cursors.
  *
  * <p>Growth-failure schedule: no production hook is added either. The
  * exact-arithmetic failure {@code growFor} propagates from {@code
@@ -120,6 +132,34 @@ public final class CompactNurseryPlacementCheck {
       throw new AssertionError(
           "CompactNurseryPlacementCheck: growFor seam invocation failed: " + failed);
     }
+  }
+
+  /** Invoke the split snapshot-install seam; a missing seam fails naming it. */
+  private static boolean applyResizedOnce(CompactGraphStorage storage,
+      CompactBlockAccounting.Region fresh, long[] groupWords) {
+    try {
+      Method apply = CompactGraphStorage.class.getDeclaredMethod(
+          "applyResized", CompactBlockAccounting.Region.class, long[].class);
+      apply.setAccessible(true);
+      return (Boolean) apply.invoke(storage, fresh, groupWords);
+    } catch (NoSuchMethodException missing) {
+      throw new AssertionError(
+          "CompactNurseryPlacementCheck: applyResized(Region,long[]) seam absent (pre-fix tree?)");
+    } catch (ReflectiveOperationException failed) {
+      throw new AssertionError(
+          "CompactNurseryPlacementCheck: applyResized seam invocation failed: " + failed);
+    }
+  }
+
+  /** Per-group allocator words of a carrier, in group-index order. */
+  private static long[] groupWordsOf(Object region) {
+    CompactRegion carrier = (CompactRegion) region;
+    long[] words = new long[carrier.groupCount()];
+    for (int index = 0; index < words.length; index++) {
+      long blocks = carrier.reservation(index).length / CompactBlockAccounting.BLOCK_SIZE;
+      words[index] = Math.multiplyExact(blocks, CompactBlockAccounting.BLOCK_SIZE_WORDS);
+    }
+    return words;
   }
 
   /** Negative placements refuse loudly and publish nothing. */
@@ -412,6 +452,166 @@ public final class CompactNurseryPlacementCheck {
         && CompactRegionOps.size(region) == 2064384);
   }
 
+  /**
+   * Stale out-of-order notification: a snapshot pulled before two newer
+   * resizes installs afterwards and must refuse without regressing the
+   * observer (capacity stays 1536 words, three cursor groups). A truncated
+   * snapshot covering fewer than the installed groups also refuses. The
+   * current-generation snapshot installs idempotently. Regression: the
+   * pre-fix listener installed whatever it pulled last, regressing capacity
+   * to 512 words; on that tree the split install seam is absent and this
+   * case fails naming it.
+   */
+  private static void staleNotificationRefused() {
+    Object region = freshRegion();
+    CompactGraphStorage storage = attached(region);
+    CompactRegion carrier = (CompactRegion) region;
+    CompactBlockAccounting.Region oldSnapshot = carrier.accounting();
+    long[] oldWords = groupWordsOf(region);
+    CompactRegionOps.resize(region, 0);
+    CompactRegionOps.resize(region, 0);
+    check("stale setup", storage.groupCount() == 3 && storage.capacityWords() == 1536
+        && carrier.accounting().totalGroupBlocks() == 3
+        && CompactRegionOps.size(region) == 12288);
+    boolean installed = applyResizedOnce(storage, oldSnapshot, oldWords);
+    check("stale notification refused", !installed && storage.capacityWords() == 1536
+        && storage.groupCount() == 3 && storage.nurseryIndex() == 0
+        && storage.usedWords() == 0 && CompactRegionOps.size(region) == 12288);
+    boolean truncated = applyResizedOnce(storage, carrier.accounting(), new long[] {512});
+    check("truncated snapshot refused", !truncated && storage.capacityWords() == 1536
+        && storage.groupCount() == 3 && storage.usedWords() == 0
+        && CompactRegionOps.size(region) == 12288);
+    boolean current = applyResizedOnce(storage, carrier.accounting(), groupWordsOf(region));
+    check("current snapshot installs", current && storage.capacityWords() == 1536
+        && storage.groupCount() == 3 && storage.nurseryIndex() == 0
+        && storage.usedWords() == 0 && CompactRegionOps.size(region) == 12288);
+  }
+
+  /**
+   * Stale installation after auto-growth: a snapshot pulled before the
+   * {@code autoAppend} group commits is replayed through the split install
+   * seam after that group installed (placement charged in it, nursery
+   * advanced). The replay must refuse by group count without regressing
+   * capacity, cursors, nursery, or charge; a same-count snapshot with
+   * conflicting accounting (same totals, different autosize) likewise
+   * refuses. Regression: a listener that blindly installs its pulled
+   * snapshot regresses to one group and drops the appended cursor. The
+   * follow-up placement is the positive arm: it still charges exactly
+   * once in the appended group.
+   */
+  private static void staleInstallationAfterGrowthRefused() {
+    Object region = freshRegion();
+    CompactGraphStorage storage = attached(region);
+    CompactRegion carrier = (CompactRegion) region;
+    CompactBlockAccounting.Region stale = carrier.accounting();
+    long[] staleWords = groupWordsOf(region);
+    storage.place(496);
+    storage.place(8);
+    check("stale-install growth setup", storage.groupCount() == 2
+        && storage.nurseryIndex() == 1 && storage.groupFreeOffset(0) == 509
+        && storage.groupFreeOffset(1) == 11 && storage.usedWords() == 504
+        && storage.capacityWords() == 1024 && CompactRegionOps.size(region) == 8192);
+    boolean installed = applyResizedOnce(storage, stale, staleWords);
+    check("stale installation after growth refused", !installed
+        && storage.groupCount() == 2 && storage.nurseryIndex() == 1
+        && storage.groupFreeOffset(0) == 509 && storage.groupFreeOffset(1) == 11
+        && storage.usedWords() == 504 && storage.capacityWords() == 1024
+        && CompactRegionOps.size(region) == 8192);
+    CompactBlockAccounting.Region conflict = new CompactBlockAccounting.Region(
+        carrier.accounting().totalGroupBlocks(),
+        carrier.accounting().totalInventoryBlocks(),
+        carrier.accounting().autoBlockWords() + CompactBlockAccounting.BLOCK_SIZE_WORDS);
+    boolean conflictInstalled = applyResizedOnce(storage, conflict, groupWordsOf(region));
+    check("conflicting same-count installation refused", !conflictInstalled
+        && storage.groupCount() == 2 && storage.capacityWords() == 1024
+        && storage.usedWords() == 504 && CompactRegionOps.size(region) == 8192);
+    storage.place(8);
+    check("placement after stale refusal charges once", storage.groupFreeOffset(1) == 19
+        && storage.usedWords() == 512 && storage.groupCount() == 2
+        && CompactRegionOps.size(region) == 8192);
+  }
+
+  /**
+   * Growth racing a queued resize, deterministically with barriers: a
+   * listener registered before the storage listener blocks the resize
+   * notification after the resize commits on the carrier (two groups,
+   * 8192 bytes) but before the storage observes it (still one group, 512
+   * words). {@code place(8)} with the nursery full at 509 must revalidate
+   * against the carrier, install the queued group, advance the nursery
+   * there, charge exactly once, and append nothing; releasing the barrier
+   * lets the queued notification install idempotently, and a follow-up
+   * placement charges exactly once more. Regression: pre-fix {@code
+   * growFor} sized its append from the stale observer snapshot and grew the
+   * region to a redundant third group (12288 bytes).
+   */
+  private static void queuedResizeGrowthChargesOnce() {
+    Object region = freshRegion();
+    CompactRegion carrier = (CompactRegion) region;
+    CountDownLatch notifyEntered = new CountDownLatch(1);
+    CountDownLatch releaseNotify = new CountDownLatch(1);
+    AtomicBoolean gate = new AtomicBoolean(false);
+    AtomicReference<Throwable> resizeError = new AtomicReference<>();
+    carrier.addResizeListener(target -> {
+      if (gate.compareAndSet(false, true)) {
+        notifyEntered.countDown();
+        try {
+          if (!releaseNotify.await(45, TimeUnit.SECONDS)) {
+            throw new AssertionError("queued resize release timeout");
+          }
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new RuntimeException(interrupted);
+        }
+      }
+    });
+    CompactGraphStorage storage = attached(region);
+    storage.place(496);
+    check("queued setup", storage.groupCount() == 1 && storage.nurseryIndex() == 0
+        && storage.groupFreeOffset(0) == 509 && storage.usedWords() == 496
+        && CompactRegionOps.size(region) == 4096);
+    Thread resizer = new Thread(() -> {
+      try {
+        CompactRegionOps.resize(region, 0);
+      } catch (Throwable failure) {
+        resizeError.set(failure);
+      }
+    });
+    resizer.start();
+    try {
+      boolean entered;
+      try {
+        entered = notifyEntered.await(30, TimeUnit.SECONDS);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError("CompactNurseryPlacementCheck: queued resize await interrupted");
+      }
+      check("queued resize entered notify", entered);
+      check("queued resize unpublished to storage", carrier.groupCount() == 2
+          && CompactRegionOps.size(region) == 8192 && storage.groupCount() == 1
+          && storage.capacityWords() == 512);
+      storage.place(8);
+      check("queued growth charges once", storage.usedWords() == 504
+          && storage.groupCount() == 2 && storage.nurseryIndex() == 1
+          && storage.groupFreeOffset(0) == 509 && storage.groupFreeOffset(1) == 11
+          && carrier.groupCount() == 2 && CompactRegionOps.size(region) == 8192);
+    } finally {
+      releaseNotify.countDown();
+    }
+    try {
+      resizer.join(30000);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("CompactNurseryPlacementCheck: queued resize join interrupted");
+    }
+    check("queued resize completes clean", !resizer.isAlive() && resizeError.get() == null);
+    check("queued notification idempotent", storage.groupCount() == 2
+        && storage.capacityWords() == 1024 && storage.usedWords() == 504
+        && storage.nurseryIndex() == 1 && CompactRegionOps.size(region) == 8192);
+    storage.place(8);
+    check("queued follow-up charges once", storage.groupFreeOffset(1) == 19
+        && storage.usedWords() == 512 && CompactRegionOps.size(region) == 8192);
+  }
+
   public static void main(String[] args) {
     negativePlacementRefused();
     exactFitNurserySpillsAndStays();
@@ -423,6 +623,9 @@ public final class CompactNurseryPlacementCheck {
     advanceSkipsConsecutiveFull();
     oversizedLimitRefusesSpill();
     growthRecheckChargesOnce();
+    queuedResizeGrowthChargesOnce();
+    staleNotificationRefused();
+    staleInstallationAfterGrowthRefused();
     growFailureRetainsNursery();
     megablockScaleSequence();
     System.out.println("CompactNurseryPlacementCheck: " + checks + " checks passed");

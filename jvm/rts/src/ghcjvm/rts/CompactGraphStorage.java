@@ -387,15 +387,18 @@ public final class CompactGraphStorage {
    * {@code autoNursery} (a zero-size autosize request totals exactly that
    * for every reachable autosize, which is at least one block), else the
    * unclamped oversized group ({@code autoAppend} totals, autosize
-   * unchanged). The reservation is a real {@code byte[]} allocated outside
-   * every monitor; a racing explicit resize can only add room, so the scan
-   * revalidates before the commit and a fit there drops the reservation
-   * unused. The region append commits under the region monitor without
-   * touching the autosize (no stale overwrite of a racing resize's
-   * replacement autosize), and the new group entry arrives through the
-   * resize notification — the single structural writer — so no group is
-   * lost or doubled. No path takes the region monitor while holding the
-   * storage monitor.
+   * unchanged). Deltas are computed from the observer snapshot and the
+   * reservation is a real {@code byte[]} allocated outside every monitor,
+   * so an exact-arithmetic failure refuses before any reservation or
+   * append. The equality compare against that snapshot and the append
+   * itself then run atomically under the carrier monitor (reentrant into
+   * {@code appendGrowth}): a racing resize makes the compare mismatch,
+   * the monitor drops, {@link #onRegionResized} refreshes the listener
+   * snapshot, and placement rechecks — charging the node exactly once
+   * and appending nothing when the racing group admits it. The append
+   * never touches the autosize, the notification runs only after the
+   * carrier monitor drops, and the new group entry arrives through it —
+   * the single structural writer — so no group is lost or doubled.
    *
    * @param autoNursery whether the outcome was {@link #NEED_AUTO_NURSERY}
    * @return whether the recheck already placed the node (charged once);
@@ -403,23 +406,35 @@ public final class CompactGraphStorage {
    */
   private boolean growFor(long sizeWords, boolean autoNursery) {
     CompactRegion carrier = (CompactRegion) region;
-    CompactBlockAccounting.Region snapshot = accounting;
-    CompactBlockAccounting.Region next =
-        CompactBlockAccounting.autoAppend(snapshot, autoNursery ? 0L : sizeWords);
-    long groupDelta = Math.subtractExact(
-        next.totalGroupBlocks(), snapshot.totalGroupBlocks());
-    long inventoryDelta = Math.subtractExact(
-        next.totalInventoryBlocks(), snapshot.totalInventoryBlocks());
-    long bytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
-    byte[] reservation = new byte[Math.toIntExact(bytes)];
-    synchronized (this) {
-      if (tryPlaceLocked(sizeWords) == PLACED) {
-        return true;
+    for (;;) {
+      CompactBlockAccounting.Region basis;
+      synchronized (this) {
+        if (tryPlaceLocked(sizeWords) == PLACED) {
+          return true;
+        }
+        basis = accounting;
       }
+      CompactBlockAccounting.Region next =
+          CompactBlockAccounting.autoAppend(basis, autoNursery ? 0L : sizeWords);
+      long groupDelta = Math.subtractExact(
+          next.totalGroupBlocks(), basis.totalGroupBlocks());
+      long inventoryDelta = Math.subtractExact(
+          next.totalInventoryBlocks(), basis.totalInventoryBlocks());
+      byte[] reservation = new byte[Math.toIntExact(
+          Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE))];
+      boolean appended = false;
+      synchronized (carrier) {
+        if (carrier.accounting().equals(basis)) {
+          carrier.appendGrowth(reservation, groupDelta, inventoryDelta);
+          appended = true;
+        }
+      }
+      if (appended) {
+        carrier.notifyResized();
+        return false;
+      }
+      onRegionResized(carrier);
     }
-    carrier.appendGrowth(reservation, groupDelta, inventoryDelta);
-    carrier.notifyResized();
-    return false;
   }
 
   /**
@@ -479,12 +494,27 @@ public final class CompactGraphStorage {
             Math.multiplyExact(blocks, CompactBlockAccounting.BLOCK_SIZE_WORDS);
       }
     }
-    synchronized (this) {
-      accounting = fresh;
-      while (groups.size() < count) {
-        groups.add(new Group(groupWords[groups.size()], LATER_GROUP_CURSOR_WORDS));
-      }
+    applyResized(fresh, groupWords);
+  }
+
+  /**
+   * Note [Compact resize notification order]
+   * Notifications run after release of the carrier monitor. An older
+   * snapshot can arrive last. Each append adds exactly one group and
+   * never changes existing groups, so the count orders snapshots. An
+   * equal count is a repeat and may never replace the current accounting.
+   */
+  private synchronized boolean applyResized(
+      CompactBlockAccounting.Region fresh, long[] groupWords) {
+    int count = groupWords.length;
+    if (count <= groups.size()) {
+      return count == groups.size() && accounting.equals(fresh);
     }
+    accounting = fresh;
+    while (groups.size() < count) {
+      groups.add(new Group(groupWords[groups.size()], LATER_GROUP_CURSOR_WORDS));
+    }
+    return true;
   }
 
   /** The live storage attached to {@code region} by identity, or null. */

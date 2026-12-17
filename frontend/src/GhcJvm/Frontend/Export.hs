@@ -601,6 +601,11 @@ manifestConst i = case typePrimRep_maybe (idType i) of
     -- refuses, keeping materialization to closed literals.
     argLit :: CoreArg -> Maybe (Maybe CompatLiteral)
     argLit (Type _) = Just Nothing
+    -- BigNat exclusion, twin of StgToMstg's 'argLit': a
+    -- 'LitNumBigNat' rides an 'unlifted' ByteArray# field with no
+    -- static-wire encoding, so keep the plain external entry
+    -- (upstream simpl021). See Note [External Manifest Constants].
+    argLit (Lit (CompatLitNumber nt _)) | compatLitNumIsBigNat nt = Nothing
     argLit (Lit l) = Just (Just l)
     argLit _ = Nothing
 

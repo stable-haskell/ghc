@@ -282,6 +282,131 @@ runCross mans mExts mBinds cExts cBinds = lowerProductionArchiveWith mans
 unstampedZz :: LM.Manifest
 unstampedZz = (unstamped zzId)
   { LM.manifestClass = "hs/ghc-internal/GHC/Internal/Data/Typeable/InternalZZ" }
+-- | T15186A shape (fwd272): module "Bar" top @$mPointerExpr@ binds
+-- @_sat0@\/@_sat1@ in a case alternative; @_sat1@ (free fail\/cont\/ds2,
+-- formals @$d~\/ds3\/ds4@) binds @_sat2@\/@_sat3@ and tail-applies the
+-- sibling module "T15186A" top @$mEmptyAssn@, a same-run @ResForward@
+-- top proved only under the joint group. (R) nested planning seeded
+-- from Bar's own tops alone drops that proof and refuses
+-- "uninferrable result reps" at @_sat1@. (+) the linked seed
+-- re-proves; the same-module variant emits as before. (-)
+-- arity-mismatched, non-forwarder-sibling and archive-only
+-- (stamped but not same-run) tail callees, and the sibling callee
+-- hidden by an enclosing let thunk or int formal under its exact
+-- top identity, all refuse "uninferrable result reps".
+aModName, barModName :: String
+aModName = "T15186A"; barModName = "Bar"
+emptyAssnId, colonGtId, otherTopId, ptrExprId, archFwdId :: MstgIdent
+emptyAssnId = topIn aModName "$mEmptyAssn"
+colonGtId = topIn aModName "$m:>"
+otherTopId = topIn aModName "$mOther"
+ptrExprId = topIn barModName "$mPointerExpr"
+archFwdId = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Data.Typeable.Internal") "v" "$mArch" Nothing Nothing
+aTyId, aConId, bTyId, bConId :: MstgIdent
+aTyId = MstgIdent (Just unitName) (Just aModName) "t" "DropResult" Nothing Nothing
+aConId = MstgIdent (Just unitName) (Just aModName) "d" "DropEmpty" Nothing Nothing
+bTyId = MstgIdent (Just unitName) (Just barModName) "t" "Expr" Nothing Nothing
+bConId = MstgIdent (Just unitName) (Just barModName) "d" "App" Nothing Nothing
+scrut0Id, cont0Id, fail0Id, wild0Id :: MstgIdent
+scrut0Id = loc "scrut" 0; cont0Id = loc "cont" 0; fail0Id = loc "fail" 0
+wild0Id = loc "wild" 0
+ds1Id, ds2Id, ds3Id, ds4Id, wild2Id :: MstgIdent
+ds1Id = loc "ds1" 0; ds2Id = loc "ds2" 0; ds3Id = loc "ds3" 0; ds4Id = loc "ds4" 0
+wild2Id = loc "wild2" 0
+sat0Id, sat1Id, sat2Id, sat3Id :: MstgIdent
+sat0Id = loc "$mPointerExpr_sat" 0; sat1Id = loc "$mPointerExpr_sat" 1
+sat2Id = loc "$mPointerExpr_sat" 2; sat3Id = loc "$mPointerExpr_sat" 3
+d0Id, d1Id, poundId :: MstgIdent
+d0Id = loc "$d~" 0; d1Id = loc "$d~1" 0
+poundId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "v" "(##)" Nothing Nothing
+fwdFormals272 :: [MstgBinder]
+fwdFormals272 = [bnd scrut0Id "lifted", bnd cont0Id "lifted", bnd fail0Id "lifted"]
+fwdTopBind272 :: MstgIdent -> MstgBind
+fwdTopBind272 i = MstgBind (MstgBinder i [MstgRep "lifted"] (Just True))
+  (MClosure "reentrant" "dont-care" [] fwdFormals272
+    (MCase (MVar scrut0Id) (bnd wild0Id "lifted") (MAlgAlt aTyId)
+      [MstgAlt (MDataAlt aConId) [] (MApp cont0Id [var scrut0Id])])
+    Nothing Nothing)
+otherTopBind272 :: MstgBind
+otherTopBind272 = MstgBind (MstgBinder otherTopId [MstgRep "lifted"] (Just True))
+  (MClosure "reentrant" "dont-care" [] fwdFormals272 (MCon aConId [])
+    (Just [MstgRep "lifted"]) Nothing)
+satFailBind272 :: MstgIdent -> Integer -> MstgBind
+satFailBind272 i o = MstgBind (bnd i "lifted")
+  (MClosure "reentrant" "current" [fail0Id]
+    [MstgBinder (loc "void" o) [] Nothing]
+    (MApp fail0Id [var poundId]) Nothing Nothing)
+sat3Bind272 :: MstgBind
+sat3Bind272 = MstgBind (bnd sat3Id "lifted")
+  (MClosure "reentrant" "current" [fail0Id, cont0Id, ds2Id, ds4Id]
+    [bnd d1Id "lifted"]
+    (MCase (MVar ds4Id) (bnd wild2Id "lifted") (MAlgAlt bTyId)
+      [MstgAlt (MDataAlt bConId) [bnd (loc "field" 20) "lifted"] (MApp cont0Id [var poundId])])
+    Nothing Nothing)
+sat1Bind272 :: MstgIdent -> [MstgArg] -> MstgBind
+sat1Bind272 callee args = MstgBind (bnd sat1Id "lifted")
+  (MClosure "reentrant" "current" [fail0Id, cont0Id, ds2Id]
+    [bnd d0Id "lifted", bnd ds3Id "lifted", bnd ds4Id "lifted"]
+    (MLet False [satFailBind272 sat2Id 1]
+      (MLet False [sat3Bind272] (MApp callee args)))
+    Nothing Nothing)
+sat1Args272 :: [MstgArg]
+sat1Args272 = [var ds3Id, var sat3Id, var sat2Id]
+ptrBody272 :: MstgBind -> MstgExpr
+ptrBody272 sat1 = MCase (MVar scrut0Id) (bnd ds1Id "lifted") (MAlgAlt bTyId)
+  [MstgAlt (MDataAlt bConId) [bnd ds2Id "lifted"]
+    (MLet False [satFailBind272 sat0Id 0]
+      (MLet False [sat1] (MApp colonGtId [var ds1Id, var sat1Id, var sat0Id])))]
+ptrTopBind272 :: MstgBind -> MstgBind
+ptrTopBind272 = ptrTopBindIn272 barModName
+ptrTopBindIn272 :: String -> MstgBind -> MstgBind
+ptrTopBindIn272 owner sat1 = MstgBind (MstgBinder (topIn owner "$mPointerExpr") [MstgRep "lifted"] (Just True))
+  (MClosure "reentrant" "dont-care" [] fwdFormals272 (ptrBody272 sat1)
+    Nothing Nothing)
+shadowSatBind272 :: MstgBind
+shadowSatBind272 = MstgBind (MstgBinder emptyAssnId [MstgRep "lifted"] Nothing)
+  (MThunk (MLit (NumberLit "int" "1")))
+ptrShadowLet272 :: MstgBind
+ptrShadowLet272 = MstgBind (MstgBinder ptrExprId [MstgRep "lifted"] (Just True))
+  (MClosure "reentrant" "dont-care" [] fwdFormals272
+    (MCase (MVar scrut0Id) (bnd ds1Id "lifted") (MAlgAlt bTyId)
+      [MstgAlt (MDataAlt bConId) [bnd ds2Id "lifted"]
+        (MLet False [shadowSatBind272]
+          (MLet False [sat1Bind272 emptyAssnId sat1Args272]
+            (MApp colonGtId [var ds1Id, var sat1Id, var fail0Id])))])
+    Nothing Nothing)
+ptrShadowFormal272 :: MstgBind
+ptrShadowFormal272 = MstgBind (MstgBinder ptrExprId [MstgRep "lifted"] (Just True))
+  (MClosure "reentrant" "dont-care" []
+    (fwdFormals272 ++ [bnd emptyAssnId "int"])
+    (MLet False [satFailBind272 sat0Id 0]
+      (MLet False [sat1Bind272 emptyAssnId sat1Args272]
+        (MApp colonGtId [var scrut0Id, var sat1Id, var sat0Id])))
+    Nothing Nothing)
+moduleA272 :: [MstgBind] -> MstgModule
+moduleA272 binds = MstgModule
+  { mstgUnit = unitName, mstgName = aModName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [MstgDataCon aConId aTyId 1 0 (FieldReps [])]
+  , mstgTyCons = [MstgTyCon aTyId [(aConId, 1)]]
+  , mstgExternals = [], mstgItems = [MBindGroup False binds] }
+moduleBar272 :: [MstgExternal] -> [MstgBind] -> MstgModule
+moduleBar272 exts binds = MstgModule
+  { mstgUnit = unitName, mstgName = barModName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [MstgDataCon bConId bTyId 1 1 (FieldReps [MstgRep "lifted"])
+                   , MstgDataCon aConId aTyId 1 0 (FieldReps [])]
+  , mstgTyCons = [MstgTyCon bTyId [(bConId, 1)], MstgTyCon aTyId [(aConId, 1)]]
+  , mstgExternals = exts, mstgItems = [MBindGroup False binds] }
+aFwdBinds272 :: [MstgBind]
+aFwdBinds272 = [fwdTopBind272 emptyAssnId, fwdTopBind272 colonGtId]
+runJoint272 :: [LM.Manifest] -> [MstgExternal] -> [MstgBind] -> [MstgBind]
+            -> Either String ([(String, BS.ByteString)], BS.ByteString)
+runJoint272 mans exts aBinds barBinds = lowerProductionArchiveWith mans
+  [moduleA272 aBinds
+  , moduleBar272 (exts ++ [extFor emptyAssnId, extFor colonGtId]) barBinds]
 emits :: Either String ([(String, BS.ByteString)], BS.ByteString) -> Bool
 emits (Right (classes, jar)) =
   not (null classes) && BS.take 4 jar == BS.pack [80, 75, 3, 4]
@@ -366,6 +491,29 @@ checks =
   , ("-matcher65-sibling-clash"
     , refuses (runM [stamped mAppId] [extFor mAppId]
         [siblingClashBind, goodTail mAppId]))
+  , ("R+fwd272-cross-module-nested-sat1"
+    , emits (runJoint272 [] [] aFwdBinds272
+        [ptrTopBind272 (sat1Bind272 emptyAssnId sat1Args272)]))
+  , ("+fwd272-same-module-nested-sat1"
+    , emits (lowerProductionArchiveWith []
+        [(moduleBar272 [] (aFwdBinds272
+          ++ [ptrTopBindIn272 aModName (sat1Bind272 emptyAssnId sat1Args272)]))
+          {mstgName = aModName}]))
+  , ("-fwd272-nested-sat1-arity-mismatch"
+    , uninferrable (runJoint272 [] [] aFwdBinds272
+        [ptrTopBind272 (sat1Bind272 emptyAssnId [var ds3Id, var sat3Id])]))
+  , ("-fwd272-nested-sat1-nonforwarder-sibling"
+    , uninferrable (runJoint272 [] []
+        (aFwdBinds272 ++ [otherTopBind272])
+        [ptrTopBind272 (sat1Bind272 otherTopId sat1Args272)]))
+  , ("-fwd272-nested-sat1-archived-absent"
+    , uninferrable (runJoint272 [stamped archFwdId] [extFor archFwdId]
+        aFwdBinds272
+        [ptrTopBind272 (sat1Bind272 archFwdId sat1Args272)]))
+  , ("-fwd272-nested-sat1-shadowed-let"
+    , uninferrable (runJoint272 [] [] aFwdBinds272 [ptrShadowLet272]))
+  , ("-fwd272-nested-sat1-shadowed-formal"
+    , uninferrable (runJoint272 [] [] aFwdBinds272 [ptrShadowFormal272]))
   ]
 main :: IO ()
 main = do

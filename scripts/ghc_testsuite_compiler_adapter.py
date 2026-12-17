@@ -1155,7 +1155,8 @@ _DISCOVERABLE_BOOT_PACKAGES = frozenset(
 # and refuse, as do unknown/empty values; ``-package-id`` /
 # ``-package-db`` stay refused fail-closed. ``-hide-package``
 # rides its own bare-boot-unit lane (see Note [Adapter
-# hide-package flag]).
+# hide-package flag]); ``-ignore-package`` rides the same gate
+# on its own lane (see Note [Adapter ignore-package flag]).
 _W266_BOOT_PACKAGES = frozenset({
     "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc",
     "ghc-bignum", "stm", "containers", "array", "binary", "deepseq",
@@ -2626,7 +2627,15 @@ def _is_include_dir(arg: str) -> bool:
     Exactly ``-i`` followed by a nonempty directory word (character-class
     scan, so no NUL/newline/whitespace smuggling, and never dash-led so
     ``-ignore-dot-ghci`` and other ``-i...`` spellings cannot ride along
-    here -- the GHCi flag refuses explicitly below): evidenced live by
+    here -- the GHCi flag refuses explicitly below).  The pinned
+    ``CmdLine.findArg`` prefers the longest registered match, so any
+    token beginning with the full ``HasArg`` name ``-ignore-package``
+    is that flag (space pair, glued, or ``=``-joined), never a glued
+    ``-i`` path: this guard keeps the exact pair for its checked
+    branch below and lets the glued/``=`` spellings refuse there,
+    while a truncated ``-ignore-packag`` does not carry the full
+    registered prefix and remains a genuine ``-i`` OptPrefix path,
+    exactly as pinned.  Evidenced live by
     ``parser/should_compile:T17045b`` (``multimod_compile`` with the
     ``'-iT17045 Test'`` top-mod string, i.e. ``--make -iT17045 Test``
     after shell splitting). The pinned real-GHC frontend resolves the
@@ -2634,6 +2643,8 @@ def _is_include_dir(arg: str) -> bool:
     GHC) stays refused: no live row carries it.
     """
     if not arg.startswith("-i") or len(arg) <= 2:
+        return False
+    if arg.startswith("-ignore-package"):
         return False
     rest = arg[2:]
     if rest.startswith("-"):
@@ -3917,6 +3928,18 @@ def compile_arguments(argv: list[str],
             # name instead of riding as a misclassified include dir.
             raise AdapterError('unsupported GHCi flag -ignore-dot-ghci; '
                                'no interpreter lane (use -fno-code lane flags)')
+        elif arg.startswith("-ignore-package") and arg != "-ignore-package":
+            # Note [Adapter ignore-package flag] guard: the pinned
+            # longest-match ``HasArg`` name claims every token with
+            # the full ``-ignore-package`` prefix, so glued/``=``
+            # spellings are that flag in another shape -- only the
+            # checked space pair rides (branch below), these refuse
+            # here instead of riding as a glued ``-i`` import path.
+            # A truncated ``-ignore-packag`` lacks the full prefix
+            # and falls through to the genuine ``-i`` grammar below.
+            raise AdapterError(
+                'unsupported -ignore-package spelling %r; only the '
+                'space pair -ignore-package <boot-unit> rides' % (arg,))
         elif _is_include_dir(arg):
             forwarded.append(arg)  # joined -i<dir>; pinned frontend resolves loudly
         elif _is_warning_control(arg):
@@ -4359,6 +4382,42 @@ def compile_arguments(argv: list[str],
                 raise AdapterError(
                     'unsupported -hide-package value %r; only %s ride'
                     % (value, ', '.join('-hide-package ' + unit
+                                        for unit in sorted(
+                                            _W266_BOOT_PACKAGES))))
+            forwarded.extend([arg, value])
+        elif arg == "-ignore-package":
+            # Note [Adapter ignore-package flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # GHC defines ``-ignore-package`` as an ordinary
+            # ``HasArg`` flag (``Session.hs``: ``ignorePackage``)
+            # on its own ``ignorePackageFlags`` lane, applied by
+            # the unit state after the package-flag closure
+            # (``ignoreUnits``): the named unit is ignored and
+            # dependents become unusable (upstream ``T4806``
+            # ignores ``containers`` directly; ``T4806a`` ignores
+            # ``deepseq``, leaving ``containers`` unusable). It is
+            # never reinterpreted as ``-hide-package`` here. The
+            # space pair rides verbatim only when the operand
+            # passes :func:`is_riding_hide_value` -- a bare unit
+            # of the ``-package`` boot universe or ``installed``
+            # evidence, exactly the ``-hide-package`` gate (no
+            # separate ignore helper). Glued/``=`` spellings,
+            # renaming suffixes, version qualifiers, and unknown
+            # names refuse here; the operand is consumed
+            # literally, so a following flag or source is never
+            # eaten as the value (nor read as a glued ``-i``
+            # import path).  This legacy layer is the first gate
+            # on the integrated path, so the checked pair must
+            # ride here; the lane gate (regular compile-only
+            # ``-c``/``-fno-code`` only, never MHU units) belongs
+            # to the production door in
+            # ``unified_testsuite_argv.production_argv``.
+            index += 1
+            value = argv[index] if index < len(argv) else None
+            if not is_riding_hide_value(value, installed):
+                raise AdapterError(
+                    'unsupported -ignore-package value %r; only %s ride'
+                    % (value, ', '.join('-ignore-package ' + unit
                                         for unit in sorted(
                                             _W266_BOOT_PACKAGES))))
             forwarded.extend([arg, value])
@@ -5397,6 +5456,17 @@ def _mhu_elaborate(forwarded, boot_jar):
                     "-this-unit-id on an executable link lane needs a "
                     "sole home unit (multi-unit link lanes take no "
                     "home-unit identity)")
+    # Note [MHU units take no -ignore-package]: admission is for
+    # the regular compile-only lane only (T4806/T4806a); an MHU
+    # unit (outer flags or unit-file tokens, pair-claimed so an
+    # operand spelling never counts) refuses here even on a -c
+    # outer shape, before any per-unit translation runs.
+    for argv_u in argv_units:
+        if "-ignore-package" in _production_flag_positions(argv_u):
+            raise AdapterError(
+                "-ignore-package needs the regular compile-only "
+                "lane (-c/-fno-code); MHU unit lanes take no "
+                "-ignore-package")
     translated = []
     for argv_u, had_reset in zip(argv_units, resets):
         try:

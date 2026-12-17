@@ -2024,6 +2024,27 @@ hideValueRefusal v =
   "unsupported -hide-package value " ++ v
   ++ "; only bare boot packages on the -package lane ride"
 
+-- Note [ignore-package on the regular compile lane]
+-- The pinned @Session.hs@ defines @-ignore-package@ as an ordinary
+-- @HasArg@ flag (@ignorePackage@) recorded on its own
+-- @ignorePackageFlags@ lane, not as a 'HidePackage' pair: the unit
+-- state applies it afterwards ('ignoreUnits', @GHC.Unit.State@),
+-- marking the named unit ignored and its dependents unusable
+-- (upstream @T4806@: @containers@ ignored directly;
+-- @T4806a@: @deepseq@ ignored, so @containers@ is unusable through
+-- it).  Admission is narrow -- the regular unified compile lane
+-- only: the @--make@ parser ('parseMakeOptsFor') records the exact
+-- space pair verbatim (real @-ignore-package@ spelling, never
+-- reinterpreted as @-hide-package@, same bare boot-unit gate as
+-- hide via 'validTrustPkgName' / 'trustValueRefusal', no separate
+-- ignore helpers), and its finish gate keeps it off every shape
+-- except compile-only @-c@ and the typecheck-only (@-fno-code@,
+-- 'noCodeDispatch') parser.  The direct (@parseCompileOpts@),
+-- stage/extract and MHU doors take no @-ignore-package@ and keep
+-- refusing it as before.  Glued and @=@ spellings refuse as
+-- unknown flags; the pinned frontend owns the ignored/unusable
+-- diagnostics. See Note [hide-package on the compile doors].
+
 -- | Record one validated @-package@ operand: the 'ccPackages'
 -- validation\/pkg-config record plus the ordered frontend pair.
 -- See Note [hide-package on the compile doors].
@@ -3164,6 +3185,8 @@ parseCompileOpts = go defaultCompileCfg []
         | validHidePkgName v ->
             go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-hide-package", v]}) inputs more
         | otherwise -> Left (hideValueRefusal v)
+    -- See Note [ignore-package on the regular compile lane]: no
+    -- clause here -- the direct door takes no -ignore-package.
     -- See Note [Safe Haskell trust flags on the compile doors]:
     -- pair forms record both tokens in ccFrontendFlags, in order.
     go cfg inputs ("-trust" : rest) = case rest of
@@ -3327,6 +3350,13 @@ parseCompileOpts = go defaultCompileCfg []
           go (cfg {ccHiDir = Just (drop 6 a)}) inputs rest
       | "-odir" `isPrefixOf` a && length a > 5 =
           go (cfg {ccObjDir = Just (drop 5 a)}) inputs rest
+      -- See Note [ignore-package on the regular compile lane]: the
+      -- direct door takes no @-ignore-package@ (exact pair included);
+      -- the pinned longest-match @HasArg@ prefix refuses cleanly here
+      -- instead of being stripPrefix-swallowed as a glued @-i@ path.
+      -- A truncated @-ignore-packag@ lacks the full prefix and falls
+      -- through to the genuine @-i@ clause below, exactly as pinned.
+      | "-ignore-package" `isPrefixOf` a = Left ("unknown compile flag: " ++ a)
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
       | Just dir <- stripPrefix "-i" a, not (null dir) =
           go (cfg {ccIncludeDirs = ccIncludeDirs cfg ++ [dir]}) inputs rest
@@ -4799,6 +4829,12 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
             Left "-fobject-code refuses compile-only output (executable link mode only)"
+        -- See Note [ignore-package on the regular compile lane]:
+        -- compile-only -c (regular) or the typecheck-only parser
+        -- (-fno-code via 'noCodeDispatch') only; link shapes refuse.
+        | "-ignore-package" `elem` ccFrontendFlags (mkCfg cfg)
+          && not (mkCompileOnly cfg) && not typecheckOnly ->
+            Left "-ignore-package needs the regular compile-only lane (--make -c, or the -fno-code typecheck-only lane)"
         -- See Note [Baked -with-rtsopts on the production link door]:
         -- a payload exists only on a linked executable; compile-only
         -- output has no jar row to bake it into.
@@ -4871,6 +4907,16 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         | validHidePkgName v ->
             go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-hide-package", v]}}) inputs more
         | otherwise -> Left (hideValueRefusal v)
+    -- See Note [ignore-package on the regular compile lane]:
+    -- the only GhcdMain clause; same gate/refusal helpers as
+    -- trust, real spelling recorded in order.  The finish gate
+    -- below keeps it on the compile-only/-fno-code lanes.
+    go cfg inputs ("-ignore-package" : rest) = case rest of
+      [] -> Left "missing argument to flag -ignore-package"
+      (v : more)
+        | validTrustPkgName v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-ignore-package", v]}}) inputs more
+        | otherwise -> Left (trustValueRefusal "-ignore-package" v)
     -- See Note [Safe Haskell trust flags on the compile doors]:
     -- pair forms record both tokens in ccFrontendFlags, in order.
     go cfg inputs ("-trust" : rest) = case rest of
@@ -5056,6 +5102,14 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | "-opt" `isPrefixOf` a = Left ("make: unsupported tool option " ++ a)
       | "-o" `isPrefixOf` a && length a > 2 =
           go (cfg {mkCfg = (mkCfg cfg) {ccOut = Just (drop 2 a)}}) inputs rest
+      -- See Note [ignore-package on the regular compile lane]: the
+      -- pinned longest-match @HasArg@ name claims every token with
+      -- the full @-ignore-package@ prefix; the exact space pair is
+      -- handled by its clause above, so glued/= spellings reaching
+      -- here refuse instead of riding as a glued @-i@ path.  A
+      -- truncated @-ignore-packag@ lacks the full prefix and falls
+      -- through to the genuine @-i@ clause below, exactly as pinned.
+      | "-ignore-package" `isPrefixOf` a = Left ("unknown make flag: " ++ a)
       | "-i" `isPrefixOf` a && length a > 2 =
           go (cfg {mkDirsRev = drop 2 a : mkDirsRev cfg}) inputs rest
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
