@@ -217,6 +217,11 @@ with a published ``.hi-boot`` beside the source (no custom output,
 no ``-fno-code``) likewise omits it: stock OneShot reads the boot
 interface and the verified private ``.hi``, never dependency
 sources (Roles12/T9204 steps 2-3); every other shape keeps it.
+A bare ``-c`` single ``.lhs`` root (same narrow exclusions, no
+sibling required) likewise omits it: stock OneShot prints a
+failed literate preprocessor bare, with no location, while the
+synthesized ``--make`` lane prints the enveloped ``file:1:1``
+form; every other shape keeps it.
 
 Plain explicit ``--make`` with no ``-o`` (superseding the argv303
 synthesized-``-c`` contract): when the input named ``--make`` and
@@ -2341,17 +2346,20 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         except OSError:
             return False
 
-    boot_sibling_shot = compile_only and not seen_make and not no_code \
+    # Bare literate inputs share the same exclusions. Preserve
+    # OneShot for unlit errors even without a boot sibling.
+    bare_source_shot = compile_only and not seen_make and not no_code \
         and len(sources) == 1 and not boot_sources \
         and sources[0].endswith((".hs", ".lhs")) \
         and output is None and not odir_seen and not hidir_seen \
         and not outdir_seen and not seen_working_dir \
         and not seen_this_unit_id and not seen_this_package_name \
         and not seen_reexported_module and "-unit" not in argv \
-        and not seen_main_is and _boot_sibling(sources[0])
+        and not seen_main_is and (sources[0].endswith(".lhs")
+                                  or _boot_sibling(sources[0]))
     single_shot = compile_only and not seen_make and not no_code \
         and (explicit_hi_retention or bool(boot_sources)
-             or boot_sibling_shot)
+             or bare_source_shot)
     result = [] if single_shot else ["--make"]
     result += ["--target=jvm", "--rts-abi=production", "--boot-jar", str(boot)]
     if link:
