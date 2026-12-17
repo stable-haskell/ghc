@@ -154,7 +154,9 @@ public final class ByteArrayPointerOps {
     }
     Addr base = mutable ? mutableBase(carrier, op) : immutableBase(carrier, op);
     // D-110: alignment + registered F-A2 cell first; only raw-word decode
-    // when allowUserFfi and no cell is registered at the offset.
+    // when allowUserFfi and no cell overlaps the word (exact or partial:
+    // an unaligned cell overlapping the aligned word must delegate to the
+    // refusing F-A2 load, never mint a pure token from its raw bits).
     long at;
     try {
       at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
@@ -166,7 +168,7 @@ public final class ByteArrayPointerOps {
     }
     if (base.owner instanceof NativeSegment seg) {
       NativeSegment.PointerCellTable table = seg.pointerCells();
-      if (table != null && table.get(at) != null) {
+      if (table != null && table.firstOverlappingOffset(at) != null) {
         return base.readAddrOff(index);
       }
     }
