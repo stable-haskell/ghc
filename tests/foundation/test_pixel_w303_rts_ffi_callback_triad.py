@@ -28,7 +28,7 @@ class W303RtsFfiCallbackTriad(unittest.TestCase):
             raise unittest.SkipTest("needs javac and built rts classes (make rts-build-fast)")
 
     def test_triad(self):
-        with tempfile.TemporaryDirectory(prefix="w303-", dir="/tmp") as td:
+        with tempfile.TemporaryDirectory(prefix="w303-") as td:
             classes = cached_javac([CHECK], classpath=[BUILD / "rts"])
             env = {k: v for k, v in os.environ.items()
                    if not any(s in k.upper() for s in ("TOKEN", "SECRET", "PASSWORD"))}
