@@ -533,7 +533,7 @@ public final class StackClone {
 
     CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester, boolean holderPinned) {
       this(mvar, snapshotInfo, requester, holderPinned,
-          requester == null ? null : requester.threadId);
+          captureRequesterHolder(requester));
     }
 
     CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester, boolean holderPinned,
@@ -646,19 +646,19 @@ public final class StackClone {
     Scheduler sched;
     ThreadId requesterHolder;
     synchronized (RtsLock.LOCK) {
-      if (tid.retired) {
+      if (tid.retired || tid != target.threadId || tid.id != target.id) {
         // Authentic-retired stale generation (See Note [ThreadId Lifetime
         // Retirement] in ThreadId): cloning would target the replacement
         // generation's stack. Fail closed like every other bad carrier.
         throw refuseBadTid(threadIdCarrier);
       }
-      target.holderPins++;
       sched = target.scheduler;
       // Capture the requesting generation in the same lock section as
       // the target pin: a later delivery failure binds its prepared
       // AsyncReq to exactly this holder, so it can never be delivered
       // into a replacement occupant of the requester's recycled shell.
       requesterHolder = captureRequesterHolder(requester);
+      target.holderPins++;
     }
     try {
       Object payload = StablePtrOps.deRef(stablePtrCarrier);
@@ -691,27 +691,17 @@ public final class StackClone {
     }
   }
 
-  /**
-   * Requesting generation for {@code requester}, caller holding
-   * {@link RtsLock#LOCK}: the fiber's holder memo, minted via
-   * {@link ThreadId#forFiber} only when the fiber is allocator-owned
-   * (scheduler present, id assigned) so legacy/unowned requesters keep
-   * the pre-capture shape (null) instead of gaining a refusal here. A
-   * memo naming another fiber is corrupt and resolves to null; the
-   * failure leg then fails closed rather than stamping a foreign holder.
-   */
+  /** Bind the requesting thread at creation, including direct RTS requests. */
   private static ThreadId captureRequesterHolder(Fiber requester) {
     if (requester == null) {
       return null;
     }
-    ThreadId memo = requester.threadId;
-    if (memo != null) {
-      return memo.fiber == requester ? memo : null;
-    }
-    if (requester.scheduler != null && requester.id >= 1) {
+    synchronized (RtsLock.LOCK) {
+      if (requester.scheduler == null || requester.id < 1) {
+        return null;
+      }
       return ThreadId.forFiber(requester);
     }
-    return null;
   }
 
   /**
@@ -799,11 +789,11 @@ public final class StackClone {
    * @return true when the boxed snapshot was published
    */
   public static boolean deliverClone(Fiber target, CloneRequest request) {
-    // The send leg's holder pin (when present) is released on every exit:
-    // delivery is the last point that can know the request is spent. The
-    // unpin takes only the short RtsLock section; the clone itself runs
-    // unlocked above it.
-    boolean pinned = request != null && request.holderPinned;
+    // Delivery and a failed forward race for all terminal effects, not
+    // just the pin. A stale delivery must never inspect the next stack.
+    if (request == null || !request.trySpendTerminal()) {
+      return false;
+    }
     try {
       Info snapshotInfo = request.snapshotInfo();
       if (!isCanonicalSnapshotInfo(snapshotInfo)) {
@@ -823,8 +813,7 @@ public final class StackClone {
     } finally {
       // Exactly-once terminal spend: a request already spent by the
       // scheduler's forward-drop leg releases nothing here.
-      boolean firstTerminal = request != null && request.trySpendTerminal();
-      if (pinned && firstTerminal) {
+      if (request.holderPinned) {
         releaseClonePin(target);
       }
     }
@@ -893,19 +882,10 @@ public final class StackClone {
     // registered before posting (Scheduler.postPreparedThrowTo), so the
     // owner apply drops it dead if the requester shell has since been
     // recycled — a delayed failure can never raise a replacement occupant.
-    // A request carrying no captured holder (legacy direct construction)
-    // binds to the generation current at failure time instead. A captured
-    // holder naming another fiber, or no longer the fiber's current
-    // holder, means the original waiter is gone: fail closed quietly
-    // (like the DONE edge above), never posting into the replacement.
     ThreadId holder = request.requesterHolder();
     synchronized (RtsLock.LOCK) {
-      if (holder == null) {
-        holder = captureRequesterHolder(requester);
-      }
-      ThreadId current = requester.threadId;
-      if (holder != null
-          && (holder.fiber != requester || (current != null && current != holder))) {
+      if (holder == null || holder.fiber != requester || holder.retired
+          || requester.threadId != holder) {
         return;
       }
     }
@@ -917,7 +897,11 @@ public final class StackClone {
       req.targetGeneration = holder;
       sched.postPreparedThrowTo(requester, msg, req);
     } catch (IllegalArgumentException | NullPointerException | IndexOutOfBoundsException refused) {
-      requester.fault(detail);
+      synchronized (RtsLock.LOCK) {
+        if (!holder.retired && requester.threadId == holder) {
+          requester.fault(detail);
+        }
+      }
     }
   }
 

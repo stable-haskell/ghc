@@ -137,8 +137,14 @@ public final class CloneGenerationDropCheck {
 
   private static StackClone.CloneRequest sendAndPoll(
       Scheduler s, Fiber requester, Fiber target, MVar mv) {
-    int st = StackClone.sendCloneStackMessageOrFault(
-        requester, ThreadId.forFiber(target), StablePtrOps.make(mv), SNAPSHOT_INFO);
+    Object stable = StablePtrOps.make(mv);
+    int st;
+    try {
+      st = StackClone.sendCloneStackMessageOrFault(
+          requester, ThreadId.forFiber(target), stable, SNAPSHOT_INFO);
+    } finally {
+      StablePtrOps.free(stable);
+    }
     if (st != Abi.RETURN) {
       throw new AssertionError("send st=" + st + " fault=" + requester.faultMessage());
     }
@@ -158,6 +164,9 @@ public final class CloneGenerationDropCheck {
     run("p2-regression", CloneGenerationDropCheck::p2BadCapDropTerminal);
     run("p2-positive", CloneGenerationDropCheck::p2OwnerDeliverReleasesPin);
     run("p2-negative", CloneGenerationDropCheck::p2RepeatedDropSpendsOnce);
+    run("duplicate-delivery", CloneGenerationDropCheck::cannotDeliverDroppedClone);
+    run("forged-holder", CloneGenerationDropCheck::forgedHolderRefused);
+    run("lazy-memo", CloneGenerationDropCheck::directRequestKeepsOriginalHolder);
     run("p3-regression", CloneGenerationDropCheck::p3RetiredMainKeyReadsNull);
     if (failures != 0) {
       System.out.println("clone-generation-drop-check FAILURES=" + failures);
@@ -288,6 +297,52 @@ public final class CloneGenerationDropCheck {
     check("p2pos: successful deliver posts no failure",
         s.caps.get(0).inbox.isEmpty() && requester.faultMessage() == null,
         "inbox=" + s.caps.get(0).inbox);
+  }
+
+  private static void cannotDeliverDroppedClone() {
+    Scheduler s = new Scheduler(1);
+    Fiber target = fiber(s, 1);
+    Fiber requester = fiber(s, 2);
+    MVar reply = new MVar();
+    StackClone.CloneRequest req = sendAndPoll(s, requester, target, reply);
+    target.capId = 999;
+    s.applyInboxMessage(s.caps.get(0), new MessageWakeup(target, req));
+    target.capId = 0;
+    check("drop claims all terminal effects",
+        !StackClone.deliverClone(target, req) && reply.isEmpty()
+            && target.holderPins == 0 && countThrowTos(s) == 1,
+        "a terminal clone still delivered a snapshot");
+  }
+
+  private static void forgedHolderRefused() throws Exception {
+    Scheduler s = new Scheduler(1);
+    Fiber target = fiber(s, 1);
+    ThreadId.forFiber(target);
+    Object stable = StablePtrOps.make(new MVar());
+    try {
+      boolean refused = false;
+      try {
+        StackClone.sendCloneStackMessage(freshHolder(target), stable, SNAPSHOT_INFO);
+      } catch (IllegalStateException expected) {
+        refused = true;
+      }
+      check("non-canonical target rejected before publication",
+          refused && target.holderPins == 0 && s.caps.get(0).inbox.isEmpty(),
+          "forged target reached scheduler");
+    } finally {
+      StablePtrOps.free(stable);
+    }
+  }
+
+  private static void directRequestKeepsOriginalHolder() throws Exception {
+    Scheduler s = new Scheduler(1);
+    Fiber target = fiber(s, 1);
+    Fiber requester = fiber(s, 2);
+    StackClone.CloneRequest req = new StackClone.CloneRequest(new MVar(), null, requester);
+    recycleShell(requester);
+    check("no lazy binding to a later occupant", !StackClone.deliverClone(target, req)
+        && countThrowTos(s) == 0 && requester.faultMessage() == null,
+        "clone failure targeted a replacement shell");
   }
 
   private static void p2RepeatedDropSpendsOnce() {
