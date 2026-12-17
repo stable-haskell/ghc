@@ -751,6 +751,11 @@ public final class UnpackClosureOps {
   //     resolved FUNCTION descriptor, which is the function value in
   //     the eager lanes (admitted by HeapAddrOps/HeapClosureOps).
   //     A zero-capture PAP is a bare FUN closure: header only.
+  //     A descriptor-only fun (kind FUNCTION but code null) is not a
+  //     callable entry: the whole observation takes the legacy
+  //     `refusePap` named refusal before any allocation, and a
+  //     reps/lane count drift likewise refuses whole with no
+  //     partial publish.
   //   * AP (mkApUpd0 synthetic thunk): `[ordinal, 0, split(0), fun=0]`,
   //     `r[2] = [bco]`.
   //   * BCO: `[ordinal, instrs=0, literals=0, ptrs=0,
@@ -953,7 +958,21 @@ public final class UnpackClosureOps {
   /** PAP arm (see Note [Wave 303 ghc-heap Carrier Unpack]). */
   private static int unpackPap(Fiber f, Pap pap) {
     Info fun = pap.resolvedFun();
+    // Descriptor-only fun (no Code: the legacy shape pinned by
+    // UnpackThunkPapCheck's pap-unpack legs) has no callable entry to
+    // publish as the fun pointer, so the whole observation takes the
+    // legacy named refusal. A real FUNCTION descriptor (kind FUNCTION
+    // with a Code, the same admission isGuestValue uses for bare FUN
+    // values) unpacks honestly. Guard runs before any ordinal or
+    // image allocation, so a refusal leaks no map entry and touches
+    // no bank.
+    if (fun == null || fun.kind != Abi.FUNCTION || fun.code == null) {
+      return refusePap(f);
+    }
     byte[] reps = pap.argReps();
+    if (reps == null) {
+      return refusePapRef(f, "drifted capture shape");
+    }
     if (reps.length == 0) {
       // Bare FUN closure: header word only, no captured payload.
       return publishCarrier(f, TYPE_FUN, 0, 0, 0, new long[] {ordinal(fun)}, new Object[0]);
@@ -963,6 +982,13 @@ public final class UnpackClosureOps {
       if (rep == Abi.REP_REF) {
         refCount++;
       }
+    }
+    // Capture-shape drift refuses whole, before any lane is read or
+    // image word allocated: the reps classification must account for
+    // exactly the carrier's word and reference lanes (a mismatch
+    // would otherwise publish a prefix of the captures).
+    if (pap.refCount() != refCount || pap.wordCount() != reps.length - refCount) {
+      return refusePapRef(f, "drifted capture shape");
     }
     Object[] ptrValues = new Object[1 + refCount];
     ptrValues[0] = fun;
