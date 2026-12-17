@@ -172,6 +172,76 @@ def _compile_overlay(source_text: str, workdir: Path) -> Path:
     return outdir
 
 
+LABEL_CHECK = ROOT / "jvm/rts/test/ghcjvm/rts/WeakTracePhaseBLabelCheck.java"
+LABEL_CHECK_MAIN = "ghcjvm.rts.WeakTracePhaseBLabelCheck"
+
+# Exact Phase-B label fix spans; the replay restores the pre-fix
+# unconditional label offers. Kept literal so reshaping the fix loudly
+# updates the synthesis instead of silently testing the wrong delta.
+_LABEL_CONTENTS_FIXED = """\
+    // Aliased label (L1) is never traced here: Phase-B content tracing is
+    // not marking, and the label is a conditional edge source, never a
+    // pass root (ADR 0023 H3). It survives only via a genuine slot above
+    // (the same object staged as a stack/register ref), genuine Phase-A
+    // marking in markFiber, or a reached DONE/retired holder edge.
+"""
+_LABEL_CONTENTS_PREFIX = """\
+    // Aliased label (L1): kept exactly when the fiber's contents are traced.
+    traceStrong(fr.label, marked, ledger, ctx);
+"""
+_LABEL_ONTO_FIXED = """\
+    // Aliased label (L1): kept exactly when the fiber is marked outside
+    // Phase B. Under the freezeRetention latch a holder reached solely via
+    // Phase-B tracing (a transitive chain with no census root) still marks
+    // contents above, but must not root its label solely via Phase B
+    // (ADR 0023 H3: conditional edge source, never a pass root).
+    if (!ctx.freezeRetention) {
+      offer(work, fr.label, marked, ledger);
+    }
+"""
+_LABEL_ONTO_PREFIX = """\
+    // Aliased label (L1): kept exactly when the fiber is marked.
+    offer(work, fr.label, marked, ledger);
+"""
+
+
+def _phaseb_label_prefix(source: str) -> str:
+    """Restore the pre-fix unconditional Phase-B label offers."""
+    for fixed, prefix in ((_LABEL_CONTENTS_FIXED, _LABEL_CONTENTS_PREFIX),
+                          (_LABEL_ONTO_FIXED, _LABEL_ONTO_PREFIX)):
+        if fixed not in source:
+            raise AssertionError(
+                "Phase-B label fix span changed; update the synthesis replay")
+        source = source.replace(fixed, prefix, 1)
+    return source
+
+
+def _compile_label_overlay(source_text: str, workdir: Path) -> Path:
+    """Compile one WeakTrace overlay plus the Phase-B label check."""
+    srcdir = workdir / "src"
+    srcdir.mkdir(parents=True, exist_ok=True)
+    outdir = workdir / "classes"
+    outdir.mkdir(parents=True, exist_ok=True)
+    src = srcdir / "WeakTrace.java"
+    src.write_text(source_text, encoding="utf-8")
+    proc = subprocess.run(
+        [str(JAVAC), "-d", str(outdir),
+         "-cp", str(RTS) + os.pathsep + str(BCPROV),
+         str(src), str(LABEL_CHECK)],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+    if proc.returncode != 0:
+        raise AssertionError(
+            "label overlay javac failed:\n" + proc.stdout + proc.stderr)
+    return outdir
+
+
+def _run_label_check(classpath: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(JAVA), "-Xmx1g", "-Xverify:all", "-cp", classpath,
+         LABEL_CHECK_MAIN],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=600)
+
+
 class PixelW180RtsTriad(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -269,6 +339,67 @@ class PixelW180RtsTriad(unittest.TestCase):
                     "gate.running-refuses"):
             with self.subTest(leg=leg):
                 self.assertIn('"%s"' % leg, check_src)
+
+    def test_positive_phaseb_label_boundary_shape(self):
+        """Labels: Phase-A/DONE/retired offers stay; Phase B offers none."""
+        contents = self.source.split(
+            "private static void traceFiberContents(")[1].split(
+                "Shared traceability gate")[0]
+        self.assertNotIn("fr.label", contents)
+        mark_fiber = self.source.split(
+            "private static void markFiber(")[1].split(
+                "Phase-B contents trace")[0]
+        self.assertIn("traceStrong(fr.label, marked, ledger, ctx);",
+                      mark_fiber)
+        mark_onto = self.source.split(
+            "private static void markFiberOnto(")[1].split(
+                "One round of key-conditioned weak activation")[0]
+        self.assertIn("if (!ctx.freezeRetention) {", mark_onto)
+        self.assertIn("offer(work, fr.label, marked, ledger);", mark_onto)
+        # Exactly the markFiber, guarded markFiberOnto, and reached-DONE
+        # holder offers remain; the authentic-retired terminal label is
+        # preserved untouched.
+        self.assertEqual(self.source.count("fr.label"), 3)
+        self.assertIn("offer(work, t.terminalLabel, marked, ledger);",
+                      self.source)
+
+    def test_regression_phaseb_label_runtime_red_then_green(self):
+        """Pre-fix label offers go red; fixed source passes every leg."""
+        with tempfile.TemporaryDirectory(prefix="w180-label-") as tmp:
+            green_overlay = _compile_label_overlay(
+                self.source, Path(tmp) / "green")
+            green = _run_label_check(
+                str(green_overlay) + os.pathsep + str(RTS)
+                + os.pathsep + str(RTS_TEST))
+            red_overlay = _compile_label_overlay(
+                _phaseb_label_prefix(self.source), Path(tmp) / "red")
+            red = _run_label_check(
+                str(red_overlay) + os.pathsep + str(RTS)
+                + os.pathsep + str(RTS_TEST))
+        self.assertEqual(
+            green.returncode, 0,
+            "fixed label overlay must pass:\n" + green.stdout + green.stderr)
+        self.assertIn("weak-phaseb-label-cases ok", green.stdout)
+        for leg in ("ok phaseb-label.alone-dies",
+                    "ok phaseb-label.alone-census-false",
+                    "ok phaseb-label.stack-key-survives",
+                    "ok phaseb-label.stack-key-census-false",
+                    "ok phaseb-label.rooted-holder-survives",
+                    "ok phaseb-label.chain-labels-die",
+                    "ok phaseb-label.neighbor-dies",
+                    "ok phaseb-label.chain-census-false",
+                    "ok phaseb-label.budget-aborts-zero",
+                    "ok phaseb-label.budget-weak-live"):
+            with self.subTest(leg=leg):
+                self.assertIn(leg, green.stdout)
+        self.assertNotEqual(
+            red.returncode, 0,
+            "pre-fix label overlay must fail:\n" + red.stdout + red.stderr)
+        self.assertIn("NOT OK phaseb-label.alone-dies", red.stdout)
+        self.assertIn("NOT OK phaseb-label.chain-labels-die", red.stdout)
+        # Genuine Phase-A holder semantics are untouched by the replay.
+        self.assertIn("ok phaseb-label.rooted-holder-survives", red.stdout)
+        self.assertIn("ok phaseb-label.stack-key-survives", red.stdout)
 
     def test_lane_owns_only_its_files(self):
         """This lane's diff stays inside its three owned files."""

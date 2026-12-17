@@ -128,6 +128,13 @@ import java.util.List;
  * iterates weak activation to a fixed point. Weak-key liveness additionally
  * sees every blocked fiber's stack; the census bitmap handed to {@link
  * PassResult} stays exactly the phase-A fixed point.
+ * <p>Phase B traces stack contents only, never the aliased label: the
+ * label is a conditional edge source, never a pass root (ADR 0023 H3), so
+ * a label keyed weak on a merely blocked waiter still dies even though
+ * the waiter's stack slots stay live, and a holder reached solely through
+ * Phase-B tracing marks contents without rooting its label. Genuine
+ * Phase-A marking, reached DONE holders, and authentic-retired terminal
+ * labels keep their existing label semantics unchanged.
  * <p>INV-STACK-001: both phases walk one explicit deque per trace; the Java
  * stack is never load-bearing. INV-RTS-001/002: scheduling, masking, and
  * {@code throwTo} delivery are untouched; only the mark set (never the
@@ -1096,7 +1103,9 @@ public final class WeakTrace {
    * Phase-B contents trace. See Note [Blocked-fiber stacks stay roots for weak liveness].
    * The same frozen references {@link #markFiber} traces
    * (live register prefix, live stack slots, resume copy, delivery
-   * exceptions, aliased label), without marking the fiber execution-live and
+   * exceptions; never the aliased label, a conditional edge source under
+   * ADR 0023 H3 rather than stack contents), without marking the fiber
+   * execution-live and
    * without touching the latched deadlock-oracle retention flags. Skips
    * fibers the phase-A fixed point already marked (their contents are in the
    * mark set) and never touches {@code DONE} fibers (callers exclude them).
@@ -1126,8 +1135,11 @@ public final class WeakTrace {
     for (HsException e : fr.pendingAsyncExceptions) {
       traceStrong(e, marked, ledger, ctx);
     }
-    // Aliased label (L1): kept exactly when the fiber's contents are traced.
-    traceStrong(fr.label, marked, ledger, ctx);
+    // Aliased label (L1) is never traced here: Phase-B content tracing is
+    // not marking, and the label is a conditional edge source, never a
+    // pass root (ADR 0023 H3). It survives only via a genuine slot above
+    // (the same object staged as a stack/register ref), genuine Phase-A
+    // marking in markFiber, or a reached DONE/retired holder edge.
   }
 
   /** Shared traceability gate: STM/harness state the pass cannot account. */
@@ -1179,8 +1191,14 @@ public final class WeakTrace {
     for (HsException e : fr.pendingAsyncExceptions) {
       offer(work, e, marked, ledger);
     }
-    // Aliased label (L1): kept exactly when the fiber is marked.
-    offer(work, fr.label, marked, ledger);
+    // Aliased label (L1): kept exactly when the fiber is marked outside
+    // Phase B. Under the freezeRetention latch a holder reached solely via
+    // Phase-B tracing (a transitive chain with no census root) still marks
+    // contents above, but must not root its label solely via Phase B
+    // (ADR 0023 H3: conditional edge source, never a pass root).
+    if (!ctx.freezeRetention) {
+      offer(work, fr.label, marked, ledger);
+    }
   }
 
   /**
