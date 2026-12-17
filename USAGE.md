@@ -202,6 +202,20 @@ the boot library and runs the upstream test driver. The installed compiler
 itself needs no Python interpreter. A single passing case only covers that
 case and way.
 
+Installed unified `temurin-jar` runs in the `normal` way start two sandboxed
+`ghc --daemon` workers by default. They share the work of a six-thread run.
+Each worker keeps the validated boot and library index in memory and starts
+a fresh GHC session for each eligible compilation. The harness checks the
+compiler, runtime, libraries, validator and daemon against the pool's SHA-256
+fingerprint and file snapshots. It shuts down the pool when the run ends.
+
+Set `GHC_JVM_PIXEL_DAEMON=0` for a cold comparison. To check actual use,
+set `GHC_JVM_PIXEL_TIMING` to a fresh absolute file path outside the
+installed prefix. Count completed `pixel-request` lines there. A run can
+continue cold if the pool fails to start. Ineligible calls also run cold.
+The harness never retries an already submitted request after a transport
+failure. A dry run does not start workers.
+
 ### Plan a three-Mac rerun of unexpected failures
 
 Use the previous full run's merged JUnit and the current registered test
