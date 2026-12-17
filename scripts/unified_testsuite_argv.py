@@ -176,6 +176,20 @@ glued spellings (``--no-hs-main``, ``-no-hs-main=x``) refuse as
 unsupported.  The checked-C companion path is unchanged: a ``.c``
 root never reaches this lane.
 
+Joined CPP macro tokens (``-DNAME[=value]`` / ``-UNAME``, one argv
+token each) ride verbatim and in argv order on the Haskell-source
+``--make`` lanes to GhcdMain's ``frontendFlag`` whitelist
+(``cppDefineFlag``), whose ``ccFrontendFlags`` reach the pinned
+session's Cpp phase (upstream ``driver:T12752pass`` carries
+``-DSHOULD_PASS=1`` beside ``-Wcpp-undef``).  Admission mirrors the
+intersection of the adapter's ``_CPP_DEFINE_RE`` grammar and
+GhcdMain's ``cppDefineFlag``/``validMacroIdent`` exactly: C-identifier
+names, a nonempty ``-D`` value with no blank/control/DEL bytes, and
+no ``=`` payload on ``-U``.  Bare ``-D``/``-U`` and every pair
+spelling refuse here (pinned ``AnySuffix`` consumes no separate
+token), as does any such token beside a non-Haskell root; the
+Backpack door keeps refusing them unchanged.
+
 Exact ``+RTS`` … ``-RTS`` compiler brackets ride verbatim and in
 argv order to the unified native executable, whose own Haskell RTS
 (linked plain ``-rtsopts``, the safe subset) consumes them exactly
@@ -534,6 +548,29 @@ _UNIT_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\Z")
 _MAIN_IS_MOD_SEG_RE = re.compile(r"[A-Z][A-Za-z0-9_]*\Z")
 _MAIN_IS_FUN_SEG_RE = re.compile(r"[a-z_][A-Za-z0-9_']*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
+# Joined CPP define/undef tokens, the intersection of the adapter's
+# _CPP_DEFINE_RE grammar and GhcdMain's cppDefineFlag/validMacroIdent:
+# ``-D<name>`` / ``-D<name>=<value>`` (nonempty value, every byte
+# past space except DEL, exactly GhcdMain's ``c > ' ' && c /= '\127'``)
+# and ``-U<name>`` (no ``=`` payload, which GhcdMain rejects even
+# though the adapter grammar alone admits it).  Names are C macro
+# identifiers.  Bare/pair spellings (``-D`` / ``-D NAME``) consume no
+# separate token in pinned Session.hs (``AnySuffix``) and refuse.
+_CPP_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def _cpp_define_token(token: str) -> bool:
+    if token.startswith("-D"):
+        name, sep, val = token[2:].partition("=")
+        if _CPP_NAME_RE.fullmatch(name) is None:
+            return False
+        return not sep or (bool(val) and all(
+            ord(c) > 32 and ord(c) != 127 for c in val))
+    if token.startswith("-U"):
+        return _CPP_NAME_RE.fullmatch(token[2:]) is not None
+    return False
+
+
 _JOBS_RE = re.compile(r"-j([0-9]+)?\Z")
 _MODULE_RE = re.compile(r"[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\Z")
 # Literal extensionless source stem (e.g. rn017): one safe path
@@ -1585,6 +1622,7 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     working_dir = None
     seen_no_hs_main = False
     seen_ignore_package = False
+    seen_cpp_define_token = None
     seen_with_rtsopts = False
     with_rtsopts_token = None
     explicit_main = False
@@ -2139,6 +2177,21 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             # never accepted from forwarded argv in any spelling.
             raise _fail(token, "--testsuite-auto-link is "
                                "adapter-generated only")
+        elif token.startswith(("-D", "-U")):
+            # Joined CPP defines only (see _cpp_define_token): the
+            # token rides verbatim, in argv order, to GhcdMain's
+            # frontendFlag whitelist for the pinned session's Cpp
+            # phase (driver T12752pass ``-DSHOULD_PASS=1``).  Bare,
+            # pair and malformed spellings refuse here fail-closed;
+            # the post-scan gate below confines the lane to Haskell
+            # sources.  The Backpack door never reaches this branch.
+            if not _cpp_define_token(token):
+                raise _fail(token, "unsupported joined -D/-U macro "
+                                   "(need -DNAME[=value] or -UNAME "
+                                   "with a C-identifier name)")
+            if seen_cpp_define_token is None:
+                seen_cpp_define_token = token
+            preserved.append(token)
         elif token == "-" or token.startswith("-"):
             raise _fail(token, "unsupported flag for the production --make door")
         elif token.endswith(".hs-boot"):
@@ -2182,6 +2235,13 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         raise _fail(boot_sources[0], ".hs-boot roots need compile-only (-c)")
     if not sources:
         raise _fail(forwarded, "needs at least one .hs/.lhs source")
+    if seen_cpp_define_token is not None and not all(
+            s.endswith((".hs", ".lhs", ".hs-boot")) for s in sources):
+        # Joined -D/-U macros feed the Haskell frontend's Cpp phase
+        # only (see _cpp_define_token); foreign/serialized roots
+        # never carry them on this door.
+        raise _fail(seen_cpp_define_token, "joined -D/-U macros need "
+                                           "Haskell .hs/.lhs sources only")
     if deferred_trust_error is not None:
         raise ValueError(deferred_trust_error)
     # SourceDriver: the output must never overwrite a Haskell source.
