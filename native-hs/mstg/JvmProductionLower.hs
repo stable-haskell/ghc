@@ -3922,6 +3922,14 @@ importRow siblings ident = case sibling of
 -- Closure-tier manifests
 -- ---------------------------------------------------------------------------
 
+-- Note [Declared manifest identities]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A large static table can contain tens of thousands of declared
+-- bindings. Scanning the declarations for each row made classification
+-- quadratic. Index only the membership test by the canonical identity.
+-- Keep the original declaration list for the multiplicity check and
+-- traverse the table in emission order when selecting synthetic rows.
+
 -- | Keep the code labels and static definitions in one manifest.
 planManifest :: ModulePlan -> Either String LM.Manifest
 planManifest plan = do
@@ -3936,6 +3944,8 @@ planManifest plan = do
         ++ map refusedBindingRow (mpRefused plan)
       declared = [LM.identityKey (manifestIdent (binderIdent b))
                  | item <- mstgItems (mpModule plan), b <- boundBindersItem item]
+      -- See Note [Declared manifest identities].
+      declaredSet = Set.fromList declared
       -- Synthetic @$lit@ addr bindings planned by
       -- 'JvmProductionStatics' for expression string literals are
       -- manifest rows with no declared binder; every other
@@ -3944,7 +3954,7 @@ planManifest plan = do
       -- (sort equality + the duplicate check below).
       synthetic = [k | b <- LM.manifestBindings tables
                      , let k = LM.identityKey (LM.bindingId b)
-                     , k `notElem` declared]
+                     , Set.notMember k declaredSet]
       expected = declared ++ synthetic
       actual = map (LM.identityKey . LM.bindingId) bindings
   if sort actual /= sort expected || firstDuplicate actual /= Nothing
