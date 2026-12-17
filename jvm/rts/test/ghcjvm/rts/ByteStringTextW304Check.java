@@ -226,4 +226,137 @@ public final class ByteStringTextW304Check {
       eq("pack-badword-" + bad, ByteStringPackOps.NO_PROGRESS, got);
     }
   }
+
+  /**
+   * Standalone fpsCountAddr SWAR regression entry point, with its own
+   * tally so the 48/48 tally above is preserved exactly. The classic
+   * subtract mask borrow-propagates from a zero lane: for
+   * {@code [0x41, 0x40 x7]} counting {@code 0x41} it reported 8, exact 1.
+   * Run: java -cp <rts>:<bc>:<test>
+   * ghcjvm.rts.ByteStringTextW304Check$FpsCountW304Check
+   */
+  public static final class FpsCountW304Check {
+    private static int checks;
+    private static int failures;
+
+    private static void eq(String name, long want, long got) {
+      checks++;
+      if (want != got) {
+        failures++;
+        System.out.println("FAIL " + name + ": want " + want + ", got " + got);
+      } else {
+        System.out.println("ok " + name);
+      }
+    }
+
+    private static long scalarCount(byte[] p, int needle) {
+      long n = 0;
+      for (byte b : p) {
+        if ((b & 0xFF) == needle) {
+          n++;
+        }
+      }
+      return n;
+    }
+
+    public static void main(String[] args) {
+      // Regression: diff-0x01 lanes after an equal lane must not count.
+      byte[] reg = {0x41, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40};
+      eq("fpscount-regression-diff01", 1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(reg), 8, 0x41));
+      eq("fpscount-regression-diff01-needle40", 7,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(reg), 8, 0x40));
+      byte[] allA = new byte[8];
+      Arrays.fill(allA, (byte) 0x41);
+      eq("fpscount-all-equal", 8, AddrCopyOps.fpsCountAddr(Addr.staticBytes(allA), 8, 0x41));
+      byte[] all40 = new byte[8];
+      Arrays.fill(all40, (byte) 0x40);
+      eq("fpscount-absent", 0, AddrCopyOps.fpsCountAddr(Addr.staticBytes(all40), 8, 0x41));
+      // Positive: multichunk diff-0x01 pattern, unaligned base, boundaries.
+      byte[] multi = new byte[40];
+      for (int i = 0; i < multi.length; i++) {
+        multi[i] = (byte) (i % 8 == 0 ? 0x41 : 0x40);
+      }
+      eq("fpscount-multichunk-diff01", 5,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(multi), multi.length, 0x41));
+      byte[] unal = {9, 9, 9, 0x41, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x41};
+      eq("fpscount-unaligned-prefix3", 2,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(unal).plus(3), 9, 0x41));
+      // Positive differential vs the scalar oracle: every needle, lengths
+      // 0..70 (SWAR chunks plus the scalar tail), needles 0x00/0x41/0xFF.
+      byte[] mixed = new byte[32];
+      for (int i = 0; i < mixed.length; i++) {
+        mixed[i] = (byte) (i * 37 + 11);
+      }
+      mixed[0] = 0x41;
+      mixed[1] = 0x40;
+      long mism256 = 0;
+      for (int needle = 0; needle <= 0xFF; needle++) {
+        if (AddrCopyOps.fpsCountAddr(Addr.staticBytes(mixed), mixed.length, needle)
+            != scalarCount(mixed, needle)) {
+          mism256++;
+        }
+      }
+      eq("fpscount-differential-all256", 0, mism256);
+      long mismLen = 0;
+      int state = 12345;
+      for (int len = 0; len <= 70; len++) {
+        byte[] p = new byte[len];
+        for (int i = 0; i < len; i++) {
+          state = state * 1103515245 + 12345;
+          p[i] = (byte) (state >>> 16);
+        }
+        for (int needle : new int[] {0x41, 0x00, 0xFF}) {
+          if (AddrCopyOps.fpsCountAddr(Addr.staticBytes(p), len, needle)
+              != scalarCount(p, needle)) {
+            mismLen++;
+          }
+        }
+      }
+      eq("fpscount-differential-lengths", 0, mismLen);
+      // Positive: scalar tail crosses the virtual STATIC terminator as 0.
+      byte[] tail = {0x41, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40};
+      eq("fpscount-tail-terminator-needle", 1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(tail), 8, 0x41));
+      eq("fpscount-tail-terminator-zero", 1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(tail), 8, 0));
+      eq("fpscount-empty", 0,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(new byte[0]), 0, 0x41));
+      byte[] allFf = new byte[8];
+      Arrays.fill(allFf, (byte) 0xFF);
+      eq("fpscount-boundary-ff", 8,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(allFf), 8, 0xFF));
+      // Positive end-to-end: ByteStringOps.tryCountByte publishes 1.
+      Info bsI = ByteStringTextW304Check.info("BS", 1, new byte[0]);
+      Info fpI = ByteStringTextW304Check.info("ForeignPtr", 0, new byte[0]);
+      Info idxI = ByteStringTextW304Check.info("I#", 0, new byte[0]);
+      Info w8I = ByteStringTextW304Check.info("W8#", 0, new byte[0]);
+      Scheduler sch = new Scheduler(1);
+      Fiber f = sch.newFiber(0);
+      f.fuel = 1000;
+      Object bs = Con.make(bsI, new long[] {reg.length},
+          new Object[] {Addr.staticBytes(reg)});
+      int rc = ByteStringOps.tryCountByte(
+          f, bs, new Con.W1(w8I, 0x41), bsI, fpI, idxI, true);
+      long published = f.r[0] instanceof Con.W1 w ? w.w0 : -1;
+      eq("fpscount-trycountbyte-diff01", 1, published);
+      eq("fpscount-trycountbyte-done", ByteStringOps.DONE, rc);
+      // Negative: invalid span/needle/length/carrier refuse with -1.
+      eq("fpscount-negative-needle256", -1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(reg), 8, 256));
+      eq("fpscount-negative-needle-neg", -1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(reg), 8, -1));
+      eq("fpscount-negative-len-overrun", -1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(reg), 10, 0x41));
+      eq("fpscount-negative-len-negative", -1,
+          AddrCopyOps.fpsCountAddr(Addr.staticBytes(reg), -1, 0x41));
+      eq("fpscount-negative-pure", -1,
+          AddrCopyOps.fpsCountAddr(Addr.pure(1), 0, 0x41));
+      eq("fpscount-negative-null", -1, AddrCopyOps.fpsCountAddr(null, 0, 0x41));
+      System.out.println("FpsCountW304Check: " + (checks - failures) + "/" + checks);
+      if (failures > 0) {
+        System.exit(1);
+      }
+    }
+  }
 }

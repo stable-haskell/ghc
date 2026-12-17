@@ -468,8 +468,15 @@ public final class AddrCopyOps {
           for (int k = 0; k < 8; k++) {
             x |= (span.bytes[off + (int) i + k] & 0xFFL) << (k << 3);
           }
-          long hit = (x ^ repeated);
-          hit = (hit - 0x0101010101010101L) & ~hit & 0x8080808080808080L;
+          // Exact zero mask, twin of MemchrIntrinsic.swarHit (W304): the
+          // classic (x-ONES)&~x&HIGHS form borrow-propagates from a zero
+          // lane, counting each following diff-0x01 lane as a hit (e.g.
+          // [0x41, 0x40 x7] for needle 0x41 counted 8, exact 1). Here each
+          // low-7 lane plus 0x7F stays within its byte and sets the high
+          // bit iff the lane is nonzero; |x covers lanes >= 0x80.
+          long diff = x ^ repeated;
+          long hit = ~(((diff & 0x7F7F7F7F7F7F7F7FL) + 0x7F7F7F7F7F7F7F7FL) | diff)
+              & 0x8080808080808080L;
           total += Long.bitCount(hit);
           i += 8;
         }
