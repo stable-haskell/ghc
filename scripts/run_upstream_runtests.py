@@ -43,6 +43,7 @@ cleanly out-of-the-box with no Hadrian/Cabal/make involvement:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -1048,6 +1049,18 @@ BACKEND_DRIVER_ENV = "GHC_JVM_BACKEND_DRIVER"
 BACKEND_DRIVER_EXE_GHC = "exe-ghc"
 EXE_GHC_ENV = "GHC_JVM_EXE"
 PRODUCTION_BOOT_JAR_ENV = "GHC_JVM_PRODUCTION_BOOT_JAR"
+
+# Unified warm-daemon Pixel opt-in (see Note [Unified Pixel warm pool
+# lifecycle] at ``_managed_pixel_pool``): only the exact value ``1``
+# arms the managed pool, and only on the validated managed exe-ghc
+# production jar lanes outside ``--dry-run``. The endpoint key is
+# internal to the pool/driver pair (pinned fresh by the pool, never
+# inherited stale); the timing key names a private absolute harness
+# log and is the only pixel key a caller value may ride along.
+PIXEL_DAEMON_ENV = "GHC_JVM_PIXEL_DAEMON"
+PIXEL_ENDPOINT_ENV = "GHC_JVM_PIXEL_ENDPOINT"
+PIXEL_TIMING_ENV = "GHC_JVM_PIXEL_TIMING"
+PIXEL_ENV_PREFIX = "GHC_JVM_PIXEL_"
 
 
 def exe_ghc_route_requested(env=None) -> bool:
@@ -7522,6 +7535,148 @@ def _with_runner_heap_default(env) -> dict:
 # A runner lost to SIGKILL leaves the detached
 # serve child to its idle self-exit (binary default 60s); normal and
 # exception exits always stop it in ``finally`` below.
+# Note [Unified Pixel warm pool lifecycle]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``GHC_JVM_PIXEL_DAEMON=1`` on a validated managed exe-ghc production
+# jar lane (``temurin-jar``/``graal-jar``) outside ``--dry-run`` arms
+# the unified warm pool (``scripts/pixel_daemon.py``,
+# ``managed_pixel_pool(args, env)``): for the one driver run the pool
+# owns a private broker listener and yields a NEW driver env carrying
+# only its fresh internal endpoint, so per-test adapter invocations
+# serve translated sandboxed production compiles from warm workers
+# instead of cold ``exe:ghc`` subprocesses. Every other lane -- dry
+# runs, native/legacy targets, a missing or non-``1`` opt-in, a
+# missing broker module, or a pool that fails to open -- keeps the
+# historical env apart from stripping every stale ``GHC_JVM_PIXEL_*``
+# key (an absolute caller timing log rides only the eligible lane),
+# so no stale endpoint can leak into cold compiles or recursively
+# re-arm them. The older resident daemon/worker lifecycles above are
+# untouched and stay disabled on the exe-ghc route exactly as before;
+# this pool is entered only around the actual driver subprocess in
+# ``main``, inside their scope. Pool-open failure warns once and
+# continues cold (the deterministic fallback), never with a stale or
+# half-pinned endpoint.
+def _strip_pixel_env(env, keep_timing=False, keep_daemon=False):
+    """Copy of ``env`` minus every ``GHC_JVM_PIXEL_*`` key.
+
+    With ``keep_timing``, an absolute-path ``GHC_JVM_PIXEL_TIMING``
+    caller value survives (the eligible lane's private log only);
+    with ``keep_daemon``, the exact ``GHC_JVM_PIXEL_DAEMON=1`` opt-in
+    survives for the pool/driver pair (the eligible lane only, where
+    the gate already proved it). Every other pixel key -- above all a
+    stale endpoint -- is removed. Never mutates its input.
+    """
+    stripped = {key: value for key, value in dict(env or {}).items()
+                if not key.upper().startswith(PIXEL_ENV_PREFIX)}
+    if keep_daemon and env and env.get(PIXEL_DAEMON_ENV, "") == "1":
+        stripped[PIXEL_DAEMON_ENV] = "1"
+    if keep_timing:
+        timing = env.get(PIXEL_TIMING_ENV, "") if env else ""
+        if isinstance(timing, str) and timing \
+                and Path(timing).is_absolute():
+            stripped[PIXEL_TIMING_ENV] = timing
+    return stripped
+
+
+def _pixel_pool_eligible(args, env, exe_ghc) -> bool:
+    """True only for the managed warm-pool lane (see the Note above).
+
+    Requires the exact ``GHC_JVM_PIXEL_DAEMON=1`` opt-in, a validated
+    exe-ghc word (``exe_ghc`` from ``validate_exe_ghc_route``, so the
+    route is the unified production one), a jar-backend ``--target``,
+    and a non-dry run. Carries no filesystem or broker checks: a
+    missing/failing broker degrades to the stripped cold env in
+    :func:`_managed_pixel_pool`.
+    """
+    if getattr(args, "dry_run", False):
+        return False
+    if not exe_ghc:
+        return False
+    if str(getattr(args, "target", "") or "") \
+            not in JAR_BACKEND_VARIANT_KEYS:
+        return False
+    raw = env.get(PIXEL_DAEMON_ENV, "") if env else ""
+    return isinstance(raw, str) and raw == "1"
+
+
+def _load_pixel_daemon():
+    """The sibling ``pixel_daemon`` module, or None when unavailable.
+
+    Plain import first (``scripts/`` is ``sys.path[0]`` for this
+    runner and tests inject fakes through ``sys.modules``); the
+    by-path fallback mirrors the ``unified_testsuite_argv`` load for
+    exec_module'd copies. Unavailable disables the pool (cold env),
+    never an import traceback before the driver run.
+    """
+    try:
+        import pixel_daemon
+        return pixel_daemon
+    except ImportError:
+        pass
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "pixel_daemon", HERE / "pixel_daemon.py")
+        if _spec is None or _spec.loader is None:
+            return None
+        module = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+@contextlib.contextmanager
+def _managed_pixel_pool(args, env, exe_ghc):
+    """Yield the driver env for one run, pool-managed when eligible.
+
+    Eligible (see :func:`_pixel_pool_eligible`): enters the broker's
+    ``managed_pixel_pool(args, base)`` where ``base`` is the env with
+    stale pixel keys stripped (absolute timing kept) and yields the
+    pool's env with the shared runner-heap default ensured. Every
+    other path -- ineligible, no broker module/callable, a pool that
+    fails to open, or a non-mapping yielded env -- warns (where the
+    lane was requested) and yields the stripped cold env, so the
+    driver run proceeds byte-identically to the historical route.
+    The caller's ``env`` is never mutated.
+    """
+    if not _pixel_pool_eligible(args, env, exe_ghc):
+        yield _with_runner_heap_default(_strip_pixel_env(env))
+        return
+    module = _load_pixel_daemon()
+    pool_factory = getattr(module, "managed_pixel_pool", None) \
+        if module is not None else None
+    base = _strip_pixel_env(env, keep_timing=True, keep_daemon=True)
+    if not callable(pool_factory):
+        _warn("unified warm Pixel pool unavailable (no "
+              "pixel_daemon.managed_pixel_pool); continuing with "
+              "the cold compile")
+        yield _with_runner_heap_default(base)
+        return
+    stack = contextlib.ExitStack()
+    try:
+        pooled = stack.enter_context(pool_factory(args, dict(base)))
+    except Exception as exc:
+        _warn("unified warm Pixel pool unavailable (%s); "
+              "continuing with the cold compile" % (exc,))
+        yield _with_runner_heap_default(base)
+        return
+    try:
+        if not isinstance(pooled, dict):
+            _warn("unified warm Pixel pool yielded a malformed env; "
+                  "continuing with the cold compile")
+            yield _with_runner_heap_default(base)
+            return
+        # The pool contract is "unchanged except endpoint"; merge over
+        # ``base`` and re-pin the opt-in so a broker that strips every
+        # pixel key before adding its endpoint cannot disarm the seam.
+        pooled_env = {**base, **pooled}
+        pooled_env[PIXEL_DAEMON_ENV] = "1"
+        yield _with_runner_heap_default(pooled_env)
+    finally:
+        stack.close()
+
+
 def maybe_start_managed_daemon(args, env):
     """Start the per-run daemon; return ``(daemon, env)``.
 
@@ -8704,13 +8859,20 @@ def main(argv=None) -> int:
     worker = None
     try:
         worker, env = maybe_start_resident_worker(args, env)
-        # See Note [w303 stdin parity]: the driver reads no stdin of
-        # its own (per-test input rides files/pipes inside testlib),
-        # so pin DEVNULL -- deterministic EOF -- instead of inheriting
-        # whatever the coordinator's stdin happens to be.
-        proc = subprocess.run(build_driver_launch_argv(argv), env=env,
-                              stdin=subprocess.DEVNULL,
-                              check=False, preexec_fn=_driver_preexec_fn())
+        # See Note [Unified Pixel warm pool lifecycle]: the managed
+        # warm pool (unified exe-ghc production jar lanes only) wraps
+        # the actual driver run; every other lane yields the stripped
+        # cold env and the launch below is unchanged.
+        with _managed_pixel_pool(args, env, exe_ghc) as driver_env:
+            # See Note [w303 stdin parity]: the driver reads no stdin of
+            # its own (per-test input rides files/pipes inside testlib),
+            # so pin DEVNULL -- deterministic EOF -- instead of inheriting
+            # whatever the coordinator's stdin happens to be.
+            proc = subprocess.run(build_driver_launch_argv(argv),
+                                  env=driver_env,
+                                  stdin=subprocess.DEVNULL,
+                                  check=False,
+                                  preexec_fn=_driver_preexec_fn())
     finally:
         if worker is not None:
             worker.stop()

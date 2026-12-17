@@ -135,6 +135,19 @@ BMSTG_ROOT_ENV = 'GHCJVM_TESTSUITE_BMSTG_ROOT'
 BMSTG_EPOCH_ENV = 'GHCJVM_TESTSUITE_BMSTG_EPOCH'
 BMSTG_ENVS = frozenset({BMSTG_ENABLE_ENV, BMSTG_ROOT_ENV, BMSTG_EPOCH_ENV})
 
+# Unified warm-daemon Pixel opt-in (see Note [Unified Pixel warm-daemon
+# seam] at :func:`run_compiler_and_forward`): the runner's managed pool
+# (``pixel_daemon.managed_pixel_pool``) pins a private endpoint into the
+# driver env; only ``GHC_JVM_PIXEL_DAEMON=1`` arms it, and the optional
+# timing log must be an absolute harness path. Every ``GHC_JVM_PIXEL_*``
+# key is stripped by :func:`compiler_environment`, so the cold, legacy
+# daemon and resident-worker routes stay neutral and no stale endpoint
+# can leak or recursively re-arm a cold compile.
+PIXEL_DAEMON_ENV = 'GHC_JVM_PIXEL_DAEMON'
+PIXEL_ENDPOINT_ENV = 'GHC_JVM_PIXEL_ENDPOINT'
+PIXEL_TIMING_ENV = 'GHC_JVM_PIXEL_TIMING'
+PIXEL_ENV_PREFIX = 'GHC_JVM_PIXEL_'
+
 # Upstream way vocabulary for this seam: normal (-O0), opt (-O1), O2 (-O2).
 # optasm names emitted native assembly and is refused on managed/JVM routes
 # with guidance to use opt (mirrors run_upstream_runtests.check_way_for_target).
@@ -5619,7 +5632,8 @@ def compiler_environment(environ: Mapping[str, str],
               if not matches_deny(k, DEFAULT_DENY_PATTERNS) and not deliberately_excluded(k.upper())
               and k.upper() not in excluded and k.upper() not in credentials
               and not re.fullmatch(r'CARGO_REGISTRIES_.+_TOKEN', k.upper())
-              and not k.upper().startswith(('DYLD_', 'LD_', 'GHC_JVM_TEST_'))}
+              and not k.upper().startswith(('DYLD_', 'LD_', 'GHC_JVM_TEST_',
+                                            PIXEL_ENV_PREFIX))}
     extra = {'GHC_ENVIRONMENT': '-'}
     if not isinstance(target, NativeTarget):
         extra.update(GHC_JVM_HOME=str(target.prefix), JAVA_HOME=str(target.java_home))
@@ -6421,6 +6435,150 @@ def _is_production_quiet_c_dump(argv: list[str]) -> bool:
     return any(tok in _PRODUCTION_STREAM_DUMP_FLAGS for tok in argv[9:])
 
 
+# Note [Unified Pixel warm-daemon seam]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The runner's managed warm pool (``scripts/pixel_daemon.py``, shared
+# contract ``managed_pixel_pool`` / ``run_pixel_request``) serves the
+# exact translated sandboxed production shape -- ``[SANDBOX, '-f',
+# <profile>, <exe>, '--make', '--target=jvm', '--rts-abi=production',
+# '--boot-jar', <jar>, ...]`` -- from a private broker listener
+# instead of a cold ``exe:ghc`` subprocess per test. This adapter is
+# only the injection seam: :func:`_pixel_request_env` re-attaches the
+# endpoint/timing keys from the adapter's own environ onto the
+# sanitized compiler environment (cache fields included) for the two
+# production dispatch sites in :func:`main` -- :func:`compiler_environment`
+# strips every ``GHC_JVM_PIXEL_*`` key, so cold, legacy-daemon and
+# resident-worker routes and the cold fallback below stay neutral and
+# no stale endpoint leaks or recursively re-arms. ``run_pixel_request``
+# returns ``None`` only when disabled/ineligible (never submitted:
+# the cold subprocess below then runs unchanged on a pixel-stripped
+# env); a returned ``CompletedProcess[bytes]`` is authoritative and is
+# forwarded through the identical merged/split handling, exit-code
+# and signal semantics as a cold result -- a submitted request is
+# NEVER replayed cold. The broker re-binds argv/env/epoch itself;
+# this seam adds no timing output to the measured streams (the
+# private ``GHC_JVM_PIXEL_TIMING`` log is the sink) and fails closed:
+# a malformed result raises ``AdapterError`` and a broker ``OSError``
+# propagates to :func:`main`'s clean refusal, never a traceback or a
+# second compile.
+def _pixel_request_env(clean: dict[str, str],
+                       environ: Mapping[str, str]) -> dict[str, str]:
+    """Sanitized env plus the live pixel keys from ``environ``.
+
+    Starts from ``clean`` minus every ``GHC_JVM_PIXEL_*`` key (stale
+    values never survive), then re-attaches only the daemon opt-in,
+    the runner-pinned endpoint and an absolute timing-log path.
+    Returns a fresh dict; neither input is mutated.
+    """
+    result = {key: value for key, value in clean.items()
+              if not key.upper().startswith(PIXEL_ENV_PREFIX)}
+    for key in (PIXEL_DAEMON_ENV, PIXEL_ENDPOINT_ENV,
+                'GHC_JVM_PIXEL_CLIENT_EPOCH'):
+        raw = environ.get(key, '')
+        if isinstance(raw, str) and raw:
+            result[key] = raw
+    timing = environ.get(PIXEL_TIMING_ENV, '')
+    if isinstance(timing, str) and timing and Path(timing).is_absolute():
+        result[PIXEL_TIMING_ENV] = timing
+    return result
+
+
+def _without_pixel_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Copy of ``env`` with every ``GHC_JVM_PIXEL_*`` key removed."""
+    return {key: value for key, value in env.items()
+            if not key.upper().startswith(PIXEL_ENV_PREFIX)}
+
+
+def _is_pixel_production_argv(argv: list[str]) -> bool:
+    """True only for the translated sandboxed production shape.
+
+    Structural mirror of the dispatch in :func:`main` (sandbox prefix
+    ``[SANDBOX, '-f', <profile>, <exe>]`` then the exact production
+    prefix ``--make --target=jvm --rts-abi=production --boot-jar
+    <jar>``); the broker revalidates the bound executable, profile,
+    boot jar and toolchain against its epoch before serving.
+    """
+    if not all(isinstance(arg, str) for arg in argv):
+        return False
+    if len(argv) < 9:
+        return False
+    if not argv[0] or argv[0].startswith('-') or argv[1] != '-f' \
+            or not argv[2] or argv[2].startswith('-') \
+            or not argv[3] or argv[3].startswith('-'):
+        return False
+    if argv[4:8] != ['--make', '--target=jvm', '--rts-abi=production',
+                     '--boot-jar']:
+        return False
+    boot = argv[8]
+    return bool(boot) and not boot.startswith('-') \
+        and not any(c in boot for c in '\0\r\n\t')
+
+
+def _load_pixel_daemon():
+    """The sibling ``pixel_daemon`` module, or None when unavailable.
+
+    Plain import first (the runner/coordinator puts ``scripts/`` on
+    the path and tests inject fakes through ``sys.modules``); the
+    by-path fallback mirrors the top-level sibling loads for
+    file-loaded adapters. An unavailable broker disables the seam
+    (cold route), never an import traceback on a compile.
+    """
+    try:
+        import pixel_daemon
+        return pixel_daemon
+    except ImportError:
+        pass
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            'pixel_daemon', Path(__file__).resolve().parent
+            / 'pixel_daemon.py')
+        if _spec is None or _spec.loader is None:
+            return None
+        module = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+def _try_pixel_request(argv: list[str], env: dict[str, str],
+                       merged: bool) -> subprocess.CompletedProcess | None:
+    """One warm-pool request, or None when disabled/ineligible.
+
+    ``None`` means the broker never submitted the request (disabled,
+    ineligible argv/env, or no broker module), so the caller runs the
+    cold subprocess exactly as before. A returned result is
+    authoritative; broker ``OSError`` propagates (fail closed -- a
+    submitted request is never replayed) and a malformed result
+    raises ``AdapterError``.
+    """
+    if env.get(PIXEL_DAEMON_ENV) != '1':
+        return None
+    endpoint = env.get(PIXEL_ENDPOINT_ENV, '')
+    if not isinstance(endpoint, str) or not endpoint:
+        return None
+    if not _is_pixel_production_argv(argv):
+        return None
+    module = _load_pixel_daemon()
+    request = getattr(module, 'run_pixel_request', None) \
+        if module is not None else None
+    if not callable(request):
+        return None
+    result = request(list(argv), dict(env), bool(merged))
+    if result is None:
+        return None
+    if not isinstance(result, subprocess.CompletedProcess) \
+            or isinstance(result.returncode, bool) \
+            or not isinstance(result.returncode, int) \
+            or not isinstance(result.stdout, (bytes, bytearray)) \
+            or not isinstance(result.stderr, (bytes, bytearray)):
+        raise AdapterError('warm-daemon result is malformed')
+    return subprocess.CompletedProcess(
+        result.args, result.returncode,
+        bytes(result.stdout), bytes(result.stderr))
+
+
 def run_compiler_and_forward(argv: list[str], env: dict[str, str],
                              backpack_elaborate_stem=None) -> int:
     """Run the bound compiler, forward its output, preserve its exit.
@@ -6458,10 +6616,17 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str],
             or _is_production_backpack_typecheck(argv)
             or quiet_c_dump) \
             and _stdout_stderr_joined():
-        merged = subprocess.run(argv, stdin=sys.stdin,
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, env=env,
-                                check=False)
+        # See Note [Unified Pixel warm-daemon seam]: one warm-pool
+        # request first; None (never submitted) keeps the cold merged
+        # subprocess on a pixel-stripped env, a result is forwarded
+        # exactly as the cold merged bytes below.
+        merged = _try_pixel_request(argv, env, True)
+        if merged is None:
+            merged = subprocess.run(argv, stdin=sys.stdin,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,
+                                    env=_without_pixel_env(env),
+                                    check=False)
         merged_out = merged.stdout
         if quiet_c_dump and merged_out:
             merged_out = strip_make_progress(merged_out)
@@ -6476,8 +6641,15 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str],
                 os.kill(os.getpid(), signum)
             return 128 + signum
         return merged.returncode
-    proc = subprocess.run(argv, stdin=sys.stdin, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, env=env, check=False)
+    # See Note [Unified Pixel warm-daemon seam]: the split-stream twin
+    # of the merged attempt above; None keeps the cold subprocess on a
+    # pixel-stripped env, a result flows through the identical
+    # strip/forward/exit handling below with no replay.
+    proc = _try_pixel_request(argv, env, False)
+    if proc is None:
+        proc = subprocess.run(argv, stdin=sys.stdin, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE,
+                              env=_without_pixel_env(env), check=False)
     keep = _keep_make_progress(argv)
     out = proc.stdout if keep else strip_make_progress(proc.stdout)
     err = forward_compiler_stderr(proc.stderr, keep_progress=keep)
@@ -7429,9 +7601,13 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                 if cmdline_diag_out.get('cmdline_diag'):
                     sys.stderr.write(cmdline_diag_out['cmdline_diag'])
                     sys.stderr.flush()
+                # See Note [Unified Pixel warm-daemon seam]: the
+                # pixel keys ride only this production dispatch env;
+                # the cold fallback inside strips them again.
+                pixel_clean = _pixel_request_env(clean, env)
                 for translated_unit in translated_units:
                     rc_unit = run_compiler_and_forward(
-                        [*sandbox_prefix, *translated_unit], clean)
+                        [*sandbox_prefix, *translated_unit], pixel_clean)
                     if rc_unit != 0:
                         return rc_unit
                 return 0
@@ -7481,8 +7657,12 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                 # compiler output, exactly as stock emits them.
                 sys.stderr.write(cmdline_diag_out['cmdline_diag'])
                 sys.stderr.flush()
+            # See Note [Unified Pixel warm-daemon seam]: built only
+            # here, after the BMSTG cache and checked-C updates above,
+            # so the warm request carries the complete sanitized env.
             return run_compiler_and_forward(
-                [*sandbox_prefix, *translated], clean)
+                [*sandbox_prefix, *translated],
+                _pixel_request_env(clean, env))
         _, prefix = compiler_exec(env, target, profile)
         # Resident daemon route (see Note [Adapter resident daemon
         # routing] below): the installed native compiler self-routes
