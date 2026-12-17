@@ -103,9 +103,6 @@ public final class SignalWaitOps {
   /** SIGKILL: unblockable on both pinned profiles. */
   static final int SIGKILL = 9;
 
-  /** SIGSTOP: unblockable on both pinned profiles. */
-  static final int SIGSTOP = 19;
-
   /** One parked {@code sigsuspend}. Fields guarded by {@link RtsLock#LOCK}. */
   static final class Waiter {
     final Fiber fiber;
@@ -325,6 +322,10 @@ public final class SignalWaitOps {
     return f.fault("REFUSED: SignalWaitOps could not park the fiber");
   }
 
+  // Note [Host signal numbers in sigsuspend]
+  // Match SignalInstallOps on both supported signal tables. Signal 19
+  // is SIGSTOP on Linux but SIGCONT on Darwin, where a mask may block
+  // it. The shared nsig() check refuses an unsupported host.
   /**
    * Snapshot membership test: bit {@code signo-1} of the guest
    * sigset bytes (Darwin 4-byte and Linux 128-byte layouts both
@@ -333,7 +334,9 @@ public final class SignalWaitOps {
    * blocked. Pure: no errno cell is touched.
    */
   static boolean maskContains(byte[] mask, int signo) {
-    if (signo == SIGKILL || signo == SIGSTOP) {
+    // See Note [Host signal numbers in sigsuspend].
+    int sigStop = SignalHandlerStore.nsig() == 32 ? 17 : 19;
+    if (signo == SIGKILL || signo == sigStop) {
       return false;
     }
     int bit = signo - 1;

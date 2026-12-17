@@ -9,7 +9,12 @@ import java.util.concurrent.locks.LockSupport;
  * occupied; only a delivered unmasked signo wakes, masked/SIGKILL-bit
  * semantics follow the snapshot); positive = FIFO wake, snapshot
  * immutability, EINTR landing; negative = corrupt signi refuse, faults
- * pre-park, detach drops waiters. Deliveries use the ingress dispatch
+ * pre-park, detach drops waiters. SIGSTOP/SIGCONT host pinning triad
+ * (independent expected constants): regression = Darwin SIGSTOP (17)
+ * blocked by a fixed Linux 19 and SIGCONT (19) treated unblockable;
+ * positive = host SIGSTOP wakes despite its mask bit; negative =
+ * host SIGCONT masked stays parked and the nsig bound still refuses.
+ * Deliveries use the ingress dispatch
  * seam with synthetic pipe bytes — no host signal is ever sent.
  * Run: timeout 120 java --enable-native-access=ALL-UNNAMED -cp <classes> ghcjvm.rts.PosixSuspendSigwait65Check */
 public final class PosixSuspendSigwait65Check {
@@ -72,6 +77,65 @@ public final class PosixSuspendSigwait65Check {
     check("sigkill.unblockable", SignalWaitOps.onDeliveredSigno(SignalWaitOps.SIGKILL), "SIGKILL bit blocked");
     check("sigkill.settles", awaitReady(g) && g.w[0] == -1L, "w0=" + g.w[0]);
   }
+  private static byte[] maskWith(int signo) {
+    byte[] m = new byte[16];
+    int bit = signo - 1;
+    m[bit >>> 3] = (byte) (1 << (bit & 7));
+    return m;
+  }
+  private static void sigstopSigcontMask() {
+    // Independent platform expected constants (os.name pinning, not the
+    // production nsig() derivation): Darwin SIGSTOP=17/SIGCONT=19 with
+    // nsig 32; Linux SIGSTOP=19/SIGCONT=18 with nsig 65.
+    String os = System.getProperty("os.name", "");
+    boolean darwin = os.startsWith("Mac");
+    int expectedSigstop = darwin ? 17 : 19;
+    int expectedSigcont = darwin ? 19 : 18;
+    int bound = SignalHandlerStore.nsig();
+    check("sigstop.bound-intact", bound == (darwin ? 32 : 65), "nsig=" + bound);
+    check("sigstop.mask-ignored",
+        !SignalWaitOps.maskContains(maskWith(expectedSigstop), expectedSigstop),
+        "host SIGSTOP treated as blockable");
+    check("sigcont.mask-respected",
+        SignalWaitOps.maskContains(maskWith(expectedSigcont), expectedSigcont),
+        "host SIGCONT treated as unblockable");
+    SignalWaitOps.detach(sched);
+    check("sigstop.clean-start", SignalWaitOps.waiterCount() == 0
+        && SignalWaitOps.pendingMask() == 0L, "stale waiter/pending at start");
+    // Positive/regression: host SIGSTOP wakes despite its mask bit set.
+    clearMask(); blockSigno(expectedSigstop);
+    Fiber f = park();
+    boolean stopWoke = SignalWaitOps.onDeliveredSigno(expectedSigstop);
+    check("sigstop.positive-unblockable", stopWoke, "masked host SIGSTOP did not wake");
+    if (stopWoke) {
+      check("sigstop.settles", awaitReady(f) && f.w[0] == -1L, "w0=" + f.w[0]);
+    } else {
+      SignalWaitOps.detach(sched);
+    }
+    check("sigstop.no-pollution", SignalWaitOps.pendingMask() == 0L
+        && SignalWaitOps.waiterCount() == 0, "pending/waiter leaked after SIGSTOP leg");
+    // Negative: host SIGCONT is blockable, so a masked delivery pends
+    // without waking; an unmasked delivery then settles the waiter.
+    clearMask(); blockSigno(expectedSigcont);
+    Fiber g = park();
+    long pendingBefore = SignalWaitOps.pendingMask();
+    boolean contWoke = SignalWaitOps.onDeliveredSigno(expectedSigcont);
+    check("sigcont.negative-masked", !contWoke && stillBlocked(g)
+        && SignalWaitOps.pendingMask() == (pendingBefore | (1L << (expectedSigcont - 1))),
+        "masked host SIGCONT woke or did not pend, woke=" + contWoke);
+    boolean settled = SignalWaitOps.onDeliveredSigno(12);
+    check("sigcont.unmasked-settles", settled && awaitReady(g) && g.w[0] == -1L,
+        "unmasked signo refused, w0=" + g.w[0]);
+    check("sigcont.no-pollution", SignalWaitOps.pendingMask() == 0L
+        && SignalWaitOps.waiterCount() == 0, "pending/waiter leaked after SIGCONT leg");
+    // Negative: the signal-table bound still refuses at nsig(), cleanly.
+    boolean refusedBound = false;
+    try { SignalWaitOps.onDeliveredSigno(bound); }
+    catch (IllegalStateException e) { refusedBound = e.getMessage().startsWith("REFUSED:"); }
+    check("neg.bound-refused", refusedBound && SignalWaitOps.pendingMask() == 0L
+        && SignalWaitOps.waiterCount() == 0, "signo==nsig() accepted or polluted");
+    SignalWaitOps.detach(sched);
+  }
   private static void fifoAndCancel() {
     clearMask();
     Fiber a = park(), b = park();
@@ -109,6 +173,7 @@ public final class PosixSuspendSigwait65Check {
     try {
       maskedThenUnmasked();
       snapshotImmutableAndSigkill();
+      sigstopSigcontMask();
       fifoAndCancel();
       negativesAndDetach();
     } finally {
