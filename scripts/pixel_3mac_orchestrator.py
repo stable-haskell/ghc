@@ -909,10 +909,15 @@ def validate_shard_xml(path) -> int:
                          "shard" % raw_path)
     # Narrow raw-GHC path: only the exact upstream header shape may
     # explain ``tests`` != rows, and only with its paired summary.
+    # The attribute keys alone are not enough: an ordinary suite
+    # carrying the same six keys under another id/package stays on
+    # the generic ``tests`` == rows path below.
     if tag == "testsuites":
         suites = [e for e in root
                   if e.tag.rsplit("}", 1)[-1] == "testsuite"]
-        if len(suites) == 1 and set(suites[0].attrib) == _RAW_SUITE_ATTRS:
+        if len(suites) == 1 and set(suites[0].attrib) == _RAW_SUITE_ATTRS \
+                and suites[0].get("id") == "0" \
+                and suites[0].get("package") == "ghc":
             return _validate_raw_ghc_shard(raw_path, root)
     # Declared-vs-actual completeness: a well-formed shard whose
     # ``tests`` attributes promise more cases than it carries is a
@@ -1177,27 +1182,63 @@ def cmd_collect(args) -> int:
         if not remote_dir.strip():
             fail("refusing: collect needs --remote-dir (or --shard-xml "
                  "for local shards)")
+        # Full (non-fail-only) remote shards land in a fresh private
+        # per-run directory, one subdir per shard holding that
+        # shard's own junit.xml + summary.txt pair.  A raw GHC shard
+        # is only admissible with its sibling summary, so fetching
+        # summaries separately per shard -- never reusing a stale
+        # or cross-shard file already in out_dir -- is what makes
+        # the pairing trustworthy.  Fail-only deltas keep the
+        # legacy flat fetch exactly.
+        run_dir = None
+        if not args.dry_run and not fail_only:
+            run_dir = Path(tempfile.mkdtemp(prefix="collect-",
+                                            dir=out_dir))
         for k, host in enumerate(hosts, start=1):
             remote_junit = "%s/shard-%d/%s/junit.xml" \
                 % (remote_dir.rstrip("/"), k, out_segment)
             stem = "failonly-shard" if fail_only else "shard"
-            dest = str(out_dir / ("%s-%d-junit.xml" % (stem, k)))
-            fetch = build_fetch_argv(host, remote_junit, dest)
-            if args.dry_run:
-                print("FETCH shard-%d: %s -> %s (host %s)"
-                      % (k, remote_junit, dest, host))
-                print("FETCH-CMD: " + " ".join(
-                    shlex.quote(a) for a in fetch))
+            shard_summary = None
+            if fail_only:
+                dest = str(out_dir / ("%s-%d-junit.xml" % (stem, k)))
+            elif args.dry_run:
+                dest = str(out_dir / "collect-run" / ("shard-%d" % k)
+                           / "junit.xml")
+                shard_summary = str(Path(dest).with_name("summary.txt"))
             else:
-                proc = subprocess.run(fetch, capture_output=True,
-                                      text=True,
-                                      timeout=SYNC_TIMEOUT_S + 60)
-                if proc.returncode != 0:
-                    tail = ((proc.stderr or proc.stdout or "").strip()
-                            .splitlines())
-                    fail("fetch shard-%d from %s failed: %s"
-                         % (k, host, tail[-1] if tail else "exit %d"
-                            % proc.returncode))
+                shard_dir = run_dir / ("shard-%d" % k)
+                shard_dir.mkdir()
+                dest = str(shard_dir / "junit.xml")
+                shard_summary = str(shard_dir / "summary.txt")
+            fetches = [(remote_junit, dest, True)]
+            if shard_summary is not None:
+                remote_summary = "%s/shard-%d/%s/summary.txt" \
+                    % (remote_dir.rstrip("/"), k, out_segment)
+                fetches.append((remote_summary, shard_summary, False))
+            for remote_path, fetch_dest, required in fetches:
+                fetch = build_fetch_argv(host, remote_path, fetch_dest)
+                if args.dry_run:
+                    print("FETCH shard-%d: %s -> %s (host %s)"
+                          % (k, remote_path, fetch_dest, host))
+                    print("FETCH-CMD: " + " ".join(
+                        shlex.quote(a) for a in fetch))
+                else:
+                    proc = subprocess.run(fetch, capture_output=True,
+                                          text=True,
+                                          timeout=SYNC_TIMEOUT_S + 60)
+                    if proc.returncode != 0:
+                        if not required:
+                            # A generic shard has no summary.txt;
+                            # tolerate its absence and let shard
+                            # validation refuse a raw shard (which
+                            # needs the pair) fail-closed instead.
+                            Path(fetch_dest).unlink(missing_ok=True)
+                            continue
+                        tail = ((proc.stderr or proc.stdout or "").strip()
+                                .splitlines())
+                        fail("fetch shard-%d from %s failed: %s"
+                             % (k, host, tail[-1] if tail else "exit %d"
+                                % proc.returncode))
             local_shards.append(dest)
     if args.dry_run:
         if args.shard_xml:

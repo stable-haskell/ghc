@@ -16,9 +16,14 @@ is unchanged.
 
 import hashlib
 import importlib.util
+import io
+import subprocess
+import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 ORCH = REPO / "scripts" / "pixel_3mac_orchestrator.py"
@@ -278,6 +283,209 @@ class RawGhcJunitTriad(unittest.TestCase):
                 '</testsuite></testsuites>', encoding="utf-8")
             with self.assertRaises(ValueError):
                 orch.validate_shard_xml(str(p))
+
+
+def _collect_args(**over):
+    kw = {"target": "temurin-jar", "way": "normal", "hosts": None,
+          "remote_dir": "~/campaign", "shard_xml": None,
+          "out_dir": None, "commit": None, "no_ingest": True,
+          "skip_dashboard_refresh": True, "dry_run": False,
+          "fail_only": False}
+    kw.update(over)
+    return type("Args", (), kw)()
+
+
+def _fake_run(remote_root, *, summary_mode="ok", calls=None):
+    """Fake ``remote_ssh.sh --rsync`` copying from a fixture tree.
+
+    ``summary_mode``: ``ok`` copy the shard's own summary, ``cross``
+    copy the next shard's summary, ``missing`` fail like rsync on an
+    absent remote file (rc 23, no destination written).
+    """
+    def run(argv, **_kw):
+        if calls is not None:
+            calls.append(list(argv))
+        src, dest = argv[-2], argv[-1]
+        remote_path = src.split(":", 1)[1]
+        parts = Path(remote_path).parts
+        shard = [p for p in parts if p.startswith("shard-")][0]
+        name = parts[-1]
+        if name == "summary.txt" and summary_mode == "missing":
+            return mock.Mock(returncode=23, stdout="",
+                               stderr="rsync: no such file")
+        fixture_dir = Path(remote_root) / shard / "pixel-out"
+        if name == "summary.txt" and summary_mode == "cross":
+            k = int(shard.split("-")[1])
+            fixture_dir = (Path(remote_root)
+                           / ("shard-%d" % (k % 3 + 1)) / "pixel-out")
+        src_file = fixture_dir / name
+        if not src_file.is_file():
+            return mock.Mock(returncode=23, stdout="",
+                               stderr="rsync: no such file")
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(src_file.read_bytes())
+        return mock.Mock(returncode=0, stdout="", stderr="")
+    return run
+
+
+def _raw_remote_tree(root: Path) -> None:
+    for k in (1, 2, 3):
+        _build(root / ("shard-%d" % k) / "pixel-out", counts=FULL,
+               exp_fail=1, fragile_pass=1, skipped=2, total_tests=8,
+               tag="s%d" % k)
+
+
+def _generic_remote_tree(root: Path) -> None:
+    for k in (1, 2, 3):
+        d = root / ("shard-%d" % k) / "pixel-out"
+        d.mkdir(parents=True, exist_ok=True)
+        suite = ET.Element("testsuite", {"name": "shard",
+                                         "tests": "1"})
+        ET.SubElement(suite, "testcase",
+                      {"classname": "normal",
+                       "name": "t%d(normal)" % k})
+        doc = ET.Element("testsuites")
+        doc.append(suite)
+        ET.ElementTree(doc).write(str(d / "junit.xml"),
+                                  encoding="utf-8")
+
+
+class GenericPackageGate(unittest.TestCase):
+    def test_regression_generic_other_package_not_raw(self):
+        # All six raw attribute keys, tests==rows, package="other":
+        # before the fix this entered the raw branch and was
+        # rejected for id/package != 0/ghc despite being a valid
+        # generic shard claiming exactly the rows it carries.
+        xml = ('<testsuites><testsuite id="0" package="other" tests="1" '
+               'failures="0" errors="0" '
+               'timestamp="2026-12-17T05:31:55.831846">'
+               '<testcase classname="normal" name="a(normal)"/>'
+               '</testsuite></testsuites>')
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "junit.xml"
+            p.write_text(xml, encoding="utf-8")
+            self.assertEqual(orch.validate_shard_xml(str(p)), 1)
+
+    def test_positive_only_id0_package_ghc_enters_raw(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = _build(Path(td) / "d", counts=FULL, exp_fail=1,
+                       fragile_pass=1, skipped=2, total_tests=8)
+            self.assertEqual(orch.validate_shard_xml(str(p)), 9)
+
+    def test_negative_other_package_keeps_generic_equality(self):
+        # A non-ghc suite must not use the raw path to explain a
+        # tests/rows gap, even beside a summary.txt.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "d"
+            _build(d, counts=FULL, exp_fail=1, fragile_pass=1,
+                   skipped=2, total_tests=8)
+            tree = ET.parse(str(d / "junit.xml"))
+            tree.getroot().find("testsuite").set("package", "other")
+            tree.write(str(d / "junit.xml"), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                orch.validate_shard_xml(str(d / "junit.xml"))
+            # id != 0 with package ghc is likewise generic-only.
+            tree.getroot().find("testsuite").set("package", "ghc")
+            tree.getroot().find("testsuite").set("id", "7")
+            tree.write(str(d / "junit.xml"), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                orch.validate_shard_xml(str(d / "junit.xml"))
+
+
+class RemoteCollectRawPairing(unittest.TestCase):
+    def test_positive_remote_raw_pairs_fetch_into_fresh_private_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _raw_remote_tree(remote)
+            out = Path(td) / "out"
+            out.mkdir()
+            # Stale leftovers a naive flat fetch could pair against.
+            (out / "summary.txt").write_text("stale", encoding="utf-8")
+            (out / "shard-1-junit.xml").write_text("stale",
+                                                   encoding="utf-8")
+            calls = []
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(
+                                       remote, calls=calls)):
+                rc = orch.cmd_collect(_collect_args(out_dir=str(out)))
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(list(
+                ET.parse(out / "merged-junit.xml").iter("testcase"))), 27)
+            self.assertEqual((out / "summary.txt").read_text(
+                encoding="utf-8"), "stale")
+            dests = [a[-1] for a in calls]
+            self.assertEqual(len(calls), 6)
+            run_dirs = {Path(d).parents[1] for d in dests}
+            self.assertEqual(len(run_dirs), 1)
+            run_dir = run_dirs.pop()
+            self.assertEqual(run_dir.parent, out)
+            self.assertEqual(run_dir.stat().st_mode & 0o777, 0o700)
+            for k in (1, 2, 3):
+                self.assertTrue(
+                    (run_dir / ("shard-%d" % k) / "junit.xml").is_file())
+                self.assertTrue(
+                    (run_dir / ("shard-%d" % k) / "summary.txt").is_file())
+            for argv in calls:
+                host = [a for a in argv if ":" in a][0].split(":", 1)[0]
+                remote_path = argv[-2].split(":", 1)[1]
+                self.assertEqual(
+                    argv, orch.build_fetch_argv(host, remote_path,
+                                                argv[-1]))
+
+    def test_positive_remote_generic_tolerates_absent_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _generic_remote_tree(remote)
+            out = Path(td) / "out"
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(
+                                       remote, summary_mode="missing")):
+                rc = orch.cmd_collect(_collect_args(out_dir=str(out)))
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(list(
+                ET.parse(out / "merged-junit.xml").iter("testcase"))), 3)
+
+    def test_positive_remote_dry_run_plans_pairs_without_creating(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf), \
+                    mock.patch.object(
+                        subprocess, "run",
+                        side_effect=AssertionError("transport")):
+                rc = orch.cmd_collect(_collect_args(
+                    out_dir=str(out), dry_run=True))
+            self.assertEqual(rc, 0)
+            self.assertFalse(out.exists())
+            plan = buf.getvalue()
+            self.assertEqual(plan.count("FETCH shard-"), 6)
+            self.assertIn("summary.txt", plan)
+
+    def test_negative_remote_raw_cross_shard_summary_refuses(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _raw_remote_tree(remote)
+            out = Path(td) / "out"
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(
+                                       remote, summary_mode="cross")):
+                with self.assertRaises(SystemExit) as ctx:
+                    orch.cmd_collect(_collect_args(out_dir=str(out)))
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertFalse((out / "merged-junit.xml").exists())
+
+    def test_negative_remote_raw_missing_summary_refuses(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _raw_remote_tree(remote)
+            out = Path(td) / "out"
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(
+                                       remote, summary_mode="missing")):
+                with self.assertRaises(SystemExit) as ctx:
+                    orch.cmd_collect(_collect_args(out_dir=str(out)))
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertFalse((out / "merged-junit.xml").exists())
 
 
 if __name__ == "__main__":
