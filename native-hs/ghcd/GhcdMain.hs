@@ -1959,8 +1959,8 @@ trustBootPackages =
   [ "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc"
   , "ghc-bignum", "stm", "containers", "array", "binary", "deepseq"
   , "directory", "exceptions", "filepath", "ghc-boot", "ghc-boot-th"
-  , "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty", "process"
-  , "text", "time", "transformers", "unix", "base" ]
+  , "ghc-compact", "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty"
+  , "process", "text", "time", "transformers", "unix", "base" ]
 
 -- | One validated @-trust@ \\/ @-distrust@ operand: a bare boot
 -- package name on this lane (grammar of 'validPkgName' plus the
