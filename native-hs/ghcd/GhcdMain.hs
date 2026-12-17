@@ -111,10 +111,10 @@ import GHC.Utils.Encoding (utf8DecodeByteString)
 import qualified GHC.Driver.CheckedCompanion as Companion
 import Data.IORef (newIORef, readIORef, writeIORef)
 #if __GLASGOW_HASKELL__ >= 914
-import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
+import GHC.Driver.MstgCapture (BmstgStagingOverride, CaptureMode (..), bmstgAbsentNamespace, captureWith, captureWithStaging)
 import GHC.Driver.NativeSession (backpackCliExtensionFlag, nativeBackpackCompile, nativeBackpackTypecheck, nativeSession, noCodeSession)
 import Control.Exception (bracket, fromException)
-import System.Directory (getCurrentDirectory, getTemporaryDirectory, removePathForcibly)
+import System.Directory (getCurrentDirectory, getTemporaryDirectory, removePathForcibly, renameDirectory)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (isAbsolute, splitDirectories)
@@ -3573,7 +3573,16 @@ captureSourcesImpl onLoadFailure graphCb cfg paths = do
 
 capturePinnedSources :: CaptureMode -> (Maybe String -> IO ()) -> CompileCfg
                      -> [FilePath] -> IO (Either String [MstgModule])
-capturePinnedSources mode onLoadFailure cfg paths = do
+capturePinnedSources = capturePinnedSourcesStaged Nothing
+
+-- | As 'capturePinnedSources', with an optional BMSTG staging
+-- override threaded to 'captureWithStaging' (see Note [Deferred
+-- boot-index validation on the fresh private lane] in
+-- GHC.Driver.MstgCapture): the deferred lane's capture writes
+-- only into the override's staging directory.
+capturePinnedSourcesStaged :: Maybe BmstgStagingOverride -> CaptureMode -> (Maybe String -> IO ()) -> CompileCfg
+                           -> [FilePath] -> IO (Either String [MstgModule])
+capturePinnedSourcesStaged mStaging mode onLoadFailure cfg paths = do
   -- See Note [Working-dir paths resolved once, never chdir]:
   -- backstop guard on the actual paths before the pinned
   -- capture (or its existence preflight) touches any of them.
@@ -3584,36 +3593,51 @@ capturePinnedSources mode onLoadFailure cfg paths = do
   case guarded of
     Left e -> pure (Left e)
     Right () -> do
-      libdir <- libdirCandidates >>= pickLibdir >>= canonPath
-      -- See Note [Working-dir paths resolved once, never chdir]:
-      -- raw spellings and intact -working-dir tokens ride to
-      -- the pinned capture, which offsets exactly once inside
-      -- its session (and answers qGetPackageRoot for TH); the
-      -- capture's preflight offsets once for its own probes.
-      -- Callers on the deferred lanes strip the tokens and
-      -- pass actuals, so pinned offsets nothing there.
-      let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
-          -- See Note [hide-package on the compile doors]: show/hide pairs
-          -- ride ccFrontendFlags in argv order; no separate package lane.
-          pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
-                  ++ ["-hide-all-packages" | ccHideAll cfg]
-      jobs <- resolveJobs cfg
-      -- See Note [Goal 0037 -main-is production entry]: forward the raw
-      -- operand so the pinned session's DynFlags parse records
-      -- mainModuleNameIs/mainFunIs and GHC generates :Main.main.
-      let mainIsFlags = case ccMainIs cfg of
-            Nothing -> []
-            Just v -> ["-main-is", v]
-          -- See Note [Goal 0037 -this-unit-id home unit identity]: forward
-          -- the validated operand so the pinned session's DynFlags parse
-          -- records the real homeUnitId (never a synthesized unit here).
-          thisUnitFlags = case ccThisUnitId cfg of
-            Nothing -> []
-            Just v -> ["-this-unit-id", v]
-          flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
+      (libdir, optArg, flags, dirs) <- captureParamsOf cfg paths
       -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
       -- and Note [Warm daemon capture stays in-process] above.
-      captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
+      case mStaging of
+        Nothing -> captureWith mode onLoadFailure libdir optArg flags dirs paths
+        Just override ->
+          captureWithStaging override mode onLoadFailure libdir optArg flags dirs paths
+
+-- | The exact libdir\/opt\/flags\/include parameters one pinned
+-- capture of @cfg@ over @paths@ runs with. Factored out because
+-- the fresh-private-lane predicate (see Note [Deferred
+-- boot-index validation on the fresh private lane] in
+-- GHC.Driver.MstgCapture) must hash the identical namespace the
+-- capture itself will resolve.
+captureParamsOf :: CompileCfg -> [FilePath]
+                -> IO (FilePath, String, [String], [FilePath])
+captureParamsOf cfg paths = do
+  libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- raw spellings and intact -working-dir tokens ride to
+  -- the pinned capture, which offsets exactly once inside
+  -- its session (and answers qGetPackageRoot for TH); the
+  -- capture's preflight offsets once for its own probes.
+  -- Callers on the deferred lanes strip the tokens and
+  -- pass actuals, so pinned offsets nothing there.
+  let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
+      -- See Note [hide-package on the compile doors]: show/hide pairs
+      -- ride ccFrontendFlags in argv order; no separate package lane.
+      pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
+              ++ ["-hide-all-packages" | ccHideAll cfg]
+  jobs <- resolveJobs cfg
+  -- See Note [Goal 0037 -main-is production entry]: forward the raw
+  -- operand so the pinned session's DynFlags parse records
+  -- mainModuleNameIs/mainFunIs and GHC generates :Main.main.
+  let mainIsFlags = case ccMainIs cfg of
+        Nothing -> []
+        Just v -> ["-main-is", v]
+      -- See Note [Goal 0037 -this-unit-id home unit identity]: forward
+      -- the validated operand so the pinned session's DynFlags parse
+      -- records the real homeUnitId (never a synthesized unit here).
+      thisUnitFlags = case ccThisUnitId cfg of
+        Nothing -> []
+        Just v -> ["-this-unit-id", v]
+      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
+  pure (libdir, "-O" ++ show (ccOptLevel cfg), flags, dirs)
 #else
 captureSourcesImpl _onLoadFailure _graphCb cfg paths
   | ccTestsuiteImplicitOutput cfg =
@@ -3640,6 +3664,66 @@ captureSourcesImpl _onLoadFailure _graphCb cfg paths
         Right bs -> case utf8ToString bs of
           Left e -> Left (p ++ ": " ++ e)
           Right txt -> Right (p, txt)
+#endif
+
+-- | The absent private BMSTG namespace (expected final
+-- directory, owned root) for the compile-only @--make -c@
+-- capture of @cfg@ over @roots@, or 'Nothing' when this command
+-- is not on the deferred-validation lane (see Note [Deferred
+-- boot-index validation on the fresh private lane] in
+-- GHC.Driver.MstgCapture). The search dirs are the no-link
+-- lane's own expression, so the namespace computed here is the
+-- one the capture itself resolves.
+#if __GLASGOW_HASKELL__ >= 914
+bmstgAbsentNamespaceFor :: MakeCfg -> CompileCfg -> [FilePath]
+                        -> IO (Maybe (FilePath, FilePath))
+bmstgAbsentNamespaceFor mcfg cfg roots = do
+  let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory roots ++ ["."])
+      rootCfg = cfg {ccIncludeDirs = searchDirs}
+  (libdir, optArg, flags, dirs) <- captureParamsOf rootCfg roots
+  bmstgAbsentNamespace libdir optArg flags dirs (ccObjDir cfg == Nothing)
+#else
+bmstgAbsentNamespaceFor :: MakeCfg -> CompileCfg -> [FilePath]
+                        -> IO (Maybe (FilePath, FilePath))
+bmstgAbsentNamespaceFor _mcfg _cfg _roots = pure Nothing
+#endif
+
+-- | Dispatch to 'makeProductionNoLink', bracketing the deferred
+-- lane's brand-new private staging directory across the capture
+-- and the boot-index validation inside it (see Note [Deferred
+-- boot-index validation on the fresh private lane] in
+-- GHC.Driver.MstgCapture). Only that temporary staging directory
+-- is ever removed by the bracket; publication into the final
+-- namespace is a rename 'makeProductionNoLink' performs after
+-- validation, never a delete. If the staging directory cannot be
+-- created, the ordinary archive-first order is restored instead.
+#if __GLASGOW_HASKELL__ >= 914
+runProductionNoLink :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
+                    -> [FilePath] -> Maybe [LM.Manifest] -> Bool
+                    -> Maybe (FilePath, FilePath) -> IO ()
+runProductionNoLink abi mcfg cfg targets hsInputs mBoot tsTiming mAbsent =
+  case (mAbsent, mBoot) of
+    (Just (expected, root), Nothing) -> do
+      rTmp <- try (mkdtemp (root </> "bmstg-staging-"))
+              :: IO (Either SomeException FilePath)
+      case rTmp of
+        Left _e -> do
+          ms <- loadBootJarIndexOn tsTiming (ccBootJar cfg)
+          makeProductionNoLink abi mcfg cfg targets hsInputs Nothing ms
+        Right staging ->
+          bracket (pure staging)
+            (\dir -> (try (removePathForcibly dir)
+                      :: IO (Either SomeException ())) >> pure ())
+            (\_dir -> makeProductionNoLink abi mcfg cfg targets hsInputs
+                        (Just (expected, staging)) Nothing)
+    _other ->
+      makeProductionNoLink abi mcfg cfg targets hsInputs Nothing mBoot
+#else
+runProductionNoLink :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
+                    -> [FilePath] -> Maybe [LM.Manifest] -> Bool
+                    -> Maybe (FilePath, FilePath) -> IO ()
+runProductionNoLink abi mcfg cfg targets hsInputs mBoot _tsTiming mStaging =
+  makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot
 #endif
 
 -- Note [Goal 0037 testsuite implicit executable output]
@@ -4340,16 +4424,27 @@ loadBootJarIndexOn timing (Just path) =
   timedGhcdPhase timing "boot-index" (loadBootJarIndexJust path)
 
 loadBootJarIndexJust :: FilePath -> IO (Maybe [LM.Manifest])
-loadBootJarIndexJust path = do
+loadBootJarIndexJust path =
+  fmap Just <$> readBootJarIndex path >>= eitherOrRefuse
+
+-- | The boot-index read and validation as a value, with refusal
+-- texts identical to 'loadBootJarIndexJust'. The deferred
+-- fresh-private-lane load (see Note [Deferred boot-index
+-- validation on the fresh private lane] in
+-- GHC.Driver.MstgCapture) needs the 'Left' shape so it can
+-- refuse with the upfront load's own text after its capture;
+-- its staging directory is removed by the caller's bracket.
+readBootJarIndex :: FilePath -> IO (Either String [LM.Manifest])
+readBootJarIndex path = do
   r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
-  case r of
-    Left e -> refuseBackend ("--boot-jar: cannot read " ++ path ++ ": " ++ show e) >> exitFailure
+  pure (case r of
+    Left e -> Left ("--boot-jar: cannot read " ++ path ++ ": " ++ show e)
     Right bs
-      | B.null bs -> refuseBackend ("--boot-jar: empty boot archive: " ++ path) >> exitFailure
+      | B.null bs -> Left ("--boot-jar: empty boot archive: " ++ path)
       | otherwise -> case readProductionBootIndex bs of
-          Left e -> refuseBackend ("--boot-jar: " ++ path ++ ": " ++ e) >> exitFailure
-          Right [] -> refuseBackend ("--boot-jar: empty boot index: " ++ path) >> exitFailure
-          Right ms -> pure (Just ms)
+          Left e -> Left ("--boot-jar: " ++ path ++ ": " ++ e)
+          Right [] -> Left ("--boot-jar: empty boot index: " ++ path)
+          Right ms -> Right ms)
 
 -- Note [Archive timing integration]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5640,11 +5735,41 @@ makeMain mroot raw = do
   -- production doors the read is bracketed as @boot-index@.
   timingOn <- archiveTimingOn
   let tsTiming = timingOn && (bootAppMode || bootLibMode)
-  (mBoot, mSnap) <- case (bootAppMode, ccBootJar cfg) of
-    (True, Just bootPath) -> do
+  -- See Note [Deferred boot-index validation on the fresh private
+  -- lane] in GHC.Driver.MstgCapture: on exactly this narrow
+  -- shape -- production compile-only ('bootLibMode'), a single
+  -- .hs root (no boot roots, no multi-root), no explicit output
+  -- (-o/--out-dir/-odir/-hidir/--stem), no custom dumps or
+  -- in-session .hie placement, no -working-dir -- with an absent
+  -- adapter-owned private BMSTG namespace, the boot index is
+  -- validated after the capture instead of before it, so a
+  -- pinned-frontend rejection surfaces first with its exact
+  -- diagnostic. Every other shape keeps the archive-first load.
+  let bootRoots = [p | p <- inputs, isHsInput p || isBootInput p]
+      deferShape = bootLibMode
+        && length bootRoots == 1 && all isHsInput bootRoots
+        && ccOut cfg == Nothing && ccOutDir cfg == Nothing
+        && ccObjDir cfg == Nothing && ccHiDir cfg == Nothing
+        && ccStem cfg == Nothing
+        && not (ccDumpHi cfg) && not (ccDumpMstg cfg)
+        && workingDirOfFlags (ccFrontendFlags cfg) == Nothing
+        && not (any (\f -> "-ddump" `isPrefixOf` f
+                         || "-hiedir" `isPrefixOf` f
+                         || f == "-fwrite-hie") (ccFrontendFlags cfg))
+  mAbsent <- if deferShape
+             then bmstgAbsentNamespaceFor mcfg cfg bootRoots
+             else pure Nothing
+  (mBoot, mSnap) <- case (bootAppMode, ccBootJar cfg, mAbsent) of
+    (True, Just bootPath, _ns) -> do
       snap <- timedGhcdPhase tsTiming "boot-index"
                 (loadPinnedProductionJarSnapshot bootPath) >>= eitherOrRefuse
       pure (Just (pjsManifests snap), Just snap)
+    (_app, _boot, Just _absentNs) ->
+      -- Deferred: 'runProductionNoLink' brackets a private
+      -- staging directory across the capture and the boot-index
+      -- validation 'makeProductionNoLink' runs after it, before
+      -- any lowering or publication.
+      pure (Nothing, Nothing)
     _other -> do
       ms <- loadBootJarIndexOn tsTiming (ccBootJar cfg)
       pure (ms, Nothing)
@@ -5653,8 +5778,8 @@ makeMain mroot raw = do
   if bootLibMode
     -- Keep boot and ordinary roots in argv order. Repartitioning them
     -- here would also reorder the implicit include path.
-    then makeProductionNoLink abi mcfg cfg targets
-           [p | p <- inputs, isHsInput p || isBootInput p] mBoot
+    then runProductionNoLink abi mcfg cfg targets
+           [p | p <- inputs, isHsInput p || isBootInput p] mBoot tsTiming mAbsent
     else makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs
 
 -- | Pinned GHC selects the home modules for production executable links.
@@ -5992,10 +6117,57 @@ checkProductionRootDuplicates = go Map.empty
 -- from the graph. Scanned imports are not the graph, and a root's
 -- filename is not its module name.
 #if __GLASGOW_HASKELL__ >= 914
+-- | The deferred boot-index load of the fresh private lane (see
+-- Note [Deferred boot-index validation on the fresh private
+-- lane] in GHC.Driver.MstgCapture): runs after a successful
+-- capture, bracketed as @boot-index@ exactly as the upfront
+-- load is, and before any lowering or publication. On refusal
+-- nothing is deleted here: the caller's bracket removes only
+-- its own brand-new staging directory, so no reusable private
+-- cache entry survives a boot failure and no real namespace is
+-- ever removed. The refusal text is the upfront load's own.
+loadDeferredBootIndex :: CompileCfg -> Bool -> IO [LM.Manifest]
+loadDeferredBootIndex cfg timingOn = case ccBootJar cfg of
+  Nothing -> refuseBackend "make: --boot-jar index missing" >> exitFailure
+  Just bootPath ->
+    timedGhcdPhase timingOn "boot-index" (readBootJarIndex bootPath)
+      >>= eitherOrRefuse
+
+-- | True iff the path does not exist at all: a symbolic-link
+-- status reporting does-not-exist. Any present path, and every
+-- other error, is not absent. (The same absent test the capture
+-- predicate uses; kept local so publication never deletes or
+-- overwrites a namespace someone else created.)
+namespacePathAbsent :: FilePath -> IO Bool
+namespacePathAbsent dir = do
+  r <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
+  pure (either isDoesNotExistError (const False) r)
+
+-- | Publish the deferred lane's staging directory into its
+-- final namespace, only after the boot index has validated and
+-- only if the final namespace is still absent. A namespace a
+-- concurrent writer populated in the meantime is a winner: it
+-- is never removed, merged or overwritten, and the staging
+-- directory is left for the caller's bracket to remove. This
+-- is the only operation that ever touches the final namespace
+-- on this lane, and it is a rename, never a delete.
+publishBmstgStaging :: Maybe (FilePath, FilePath) -> IO ()
+publishBmstgStaging Nothing = pure ()
+publishBmstgStaging (Just (expected, staging)) = do
+  absent <- namespacePathAbsent expected
+  when absent $ do
+    r <- try (renameDirectory staging expected)
+         :: IO (Either SomeException ())
+    case r of
+      Left e ->
+        refuseBackend ("make: cannot publish private BMSTG cache "
+                       ++ expected ++ ": " ++ show e) >> exitFailure
+      Right () -> pure ()
+
 makeProductionNoLink
   :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
-  -> [FilePath] -> Maybe [LM.Manifest] -> IO ()
-makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
+  -> [FilePath] -> Maybe (FilePath, FilePath) -> Maybe [LM.Manifest] -> IO ()
+makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot = do
   when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
     (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
   checkCompileOnlyShape (length hsInputs) cfg targets
@@ -6035,9 +6207,13 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
         refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
                        ++ " are the same file") >> exitFailure
       Nothing -> pure ()
-  ms <- case mBoot of
-    Just manifests -> pure manifests
-    Nothing -> refuseBackend "make: --boot-jar index missing" >> exitFailure
+  -- A 'Nothing' boot index here is the deferred fresh-private
+  -- lane only ('runProductionNoLink' is the sole caller and
+  -- passes it only with an explicit --boot-jar, together with
+  -- the staging override): the capture runs first into staging
+  -- and 'loadDeferredBootIndex' validates before the staging
+  -- rename and any publication below. The final namespace is
+  -- neither recomputed nor touched here.
   reported <- newIORef Nothing
   let report paths rows boots = do
         prev <- readIORef reported
@@ -6066,13 +6242,20 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
                     , ccFrontendFlags = ccFrontendFlags cfg
                                         ++ lookupFlags }
   modules <- timedGhcdPhase timingOn "capture"
-               (capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
+               (capturePinnedSourcesStaged mStaging (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
                 cliCaptureAbort rootCfg hsInputs) >>= eitherOrRefuse
   got <- readIORef reported
   (sourcePaths, rows, boots) <- case got of
     Just (Right rs) -> pure rs
     Just (Left why) -> eitherOrRefuse (Left why)
     Nothing -> eitherOrRefuse (Left "make: module graph was never reported (fail closed)")
+  ms <- case mBoot of
+    Just manifests -> pure manifests
+    Nothing -> loadDeferredBootIndex cfg timingOn
+  -- Only now, after the boot index has validated, may the
+  -- staging directory be renamed into the still-absent final
+  -- namespace (a concurrent winner is never removed).
+  publishBmstgStaging mStaging
   publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows boots
 
 -- | Per-root no-link publication from one already-captured load:
@@ -6372,8 +6555,8 @@ firstSame eq = go []
 #else
 makeProductionNoLink
   :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
-  -> [FilePath] -> Maybe [LM.Manifest] -> IO ()
-makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _mBoot =
+  -> [FilePath] -> Maybe (FilePath, FilePath) -> Maybe [LM.Manifest] -> IO ()
+makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _mStaging _mBoot =
   refuseBackend "production --make -c --boot-jar needs the pinned GHC 9.14 frontend (capture unavailable)"
     >> exitFailure
 

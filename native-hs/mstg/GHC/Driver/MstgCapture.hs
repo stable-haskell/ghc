@@ -7,11 +7,14 @@ module GHC.Driver.MstgCapture
   , captureExecutableSources
   , CaptureMode (..)
   , captureWith
+  , captureWithStaging
+  , BmstgStagingOverride
   , runCapture
+  , bmstgAbsentNamespace
   ) where
 
 import Control.Exception (IOException, SomeException, bracket, fromException, throwIO, try)
-import Control.Monad (filterM, forM_, unless)
+import Control.Monad (filterM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, group, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
@@ -21,7 +24,13 @@ import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, removePathForcibly, renameFile)
 import System.Environment (getProgName, lookupEnv)
 import System.FilePath ((</>), isAbsolute, splitExtension, takeDirectory)
+import System.Posix.Files
+  ( FileStatus, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus
+  , groupExecuteMode, groupReadMode
+  , groupWriteMode, intersectFileModes, isDirectory, nullFileMode
+  , otherExecuteMode, otherReadMode, otherWriteMode, unionFileModes )
 import System.Posix.Temp (mkdtemp)
+import System.Posix.User (getEffectiveUserID)
 import MstgAst
   ( MstgAlt (..)
   , MstgArg (..)
@@ -298,7 +307,25 @@ captureOffset (Just wd) p
 captureWith
   :: CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
   -> IO (Either String [MstgModule])
-captureWith mode onLoadFailure libdir optArg flags includes sources
+captureWith = captureWithOverride Nothing
+
+-- | As 'captureWith', but every private-cache artifact is written
+-- under the caller-owned staging directory of the override
+-- instead of the computed final namespace, and only when that
+-- computed namespace exactly matches the override's expected
+-- canonical final directory (see Note [Deferred boot-index
+-- validation on the fresh private lane]).  Nothing is created
+-- in the final namespace; the caller publishes the staging
+-- directory by rename only after its own validation succeeds.
+captureWithStaging
+  :: BmstgStagingOverride -> CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
+  -> IO (Either String [MstgModule])
+captureWithStaging override = captureWithOverride (Just override)
+
+captureWithOverride
+  :: Maybe BmstgStagingOverride -> CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
+  -> IO (Either String [MstgModule])
+captureWithOverride mStaging mode onLoadFailure libdir optArg flags includes sources
   | optArg `notElem` ["-O0", "-O1", "-O2"] =
       pure (Left ("capture: unsupported optimization flag " ++ optArg ++ " (want -O0, -O1 or -O2)"))
   | null libdir =
@@ -337,7 +364,7 @@ captureWith mode onLoadFailure libdir optArg flags includes sources
                         NoLinkWithGraph _ _ _ -> nub sources
                   tmp <- getTemporaryDirectory
                   bracket (mkdtemp (tmp </> "ghc-capture-")) removePathForcibly
-                    (runCaptureWith mode onLoadFailure libdir optArg flags includes roots)
+                    (runCaptureWith mode onLoadFailure libdir optArg flags includes roots mStaging)
 
 -- | The shared capture core: one 'G.runGhc' session over actual target
 -- paths with every artifact isolated under @scratch@. The caller owns
@@ -346,12 +373,13 @@ captureWith mode onLoadFailure libdir optArg flags includes sources
 runCapture
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
   -> IO (Either String [MstgModule])
-runCapture = runCaptureWith Library (const (pure ()))
+runCapture libdir optArg flags includes sources scratch =
+  runCaptureWith Library (const (pure ())) libdir optArg flags includes sources Nothing scratch
 
 runCaptureWith
-  :: CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
+  :: CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> Maybe BmstgStagingOverride -> FilePath
   -> IO (Either String [MstgModule])
-runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch = do
+runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging scratch = do
   let objDir = scratch </> "obj"
       hiDirS = scratch </> "hi"
       hieDirS = scratch </> "hie"
@@ -403,11 +431,11 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     -- env (validated shape, private namespace) on the supported
     -- production lanes, and only with no custom output dirs.
     -- Ambient or malformed values neutralize to no cache.
-    eligibleLane <- liftIO (resolveBmstgCache libdir optArg flags includes
+    eligibleLane <- liftIO (resolveBmstgCacheStaged mStaging libdir optArg flags includes
       (case mode of
          AutoWithGraph _ -> True
          NoLinkWithGraph Nothing _ _ -> True
-         _ -> False))
+         _ -> False)) >>= either (liftIO . ioError . userError) pure
     let cacheLane = case eligibleLane of
           Just _ | not (any isCustomDirToken flags) -> True
           _ -> False
@@ -948,12 +976,20 @@ collectForeignExportRow rows decl = case unLoc decl of
 -- lanes keep the scratch redirect and forced recompilation
 -- unchanged.
 
+-- | A staging override for one capture on the deferred lane:
+-- (expected canonical final namespace, caller-owned private
+-- staging directory).  The staging directory must be a brand-new
+-- @mkdtemp@ child of the adapter-owned root; the final namespace
+-- is never created or written by the capture.
+type BmstgStagingOverride = (FilePath, FilePath)
+
 -- | Validated private cache configuration for one capture.
 data BmstgCacheCfg = BmstgCacheCfg
   { bcDir :: FilePath
   , bcHiDir :: FilePath
   , bcObjDir :: FilePath
   , bcEpoch :: String
+  , bcRoot :: FilePath
   }
 
 -- | The seal of one cached module.  Compared with derived 'Eq'
@@ -1034,7 +1070,16 @@ joinNul = intercalate "\0"
 -- private directory instead of refusing against a stale seal.
 resolveBmstgCache :: FilePath -> String -> [String] -> [FilePath] -> Bool
                   -> IO (Maybe BmstgCacheCfg)
-resolveBmstgCache libdir optArg flags includes eligible
+resolveBmstgCache = bmstgResolve True
+
+-- | Shared namespace resolution. With @createRoot@ the root and the
+-- @hi@\/@obj@ directories are created exactly as the capture lane
+-- always has; without it nothing is created and a missing root
+-- simply resolves to 'Nothing' (the deferred-validation predicate
+-- below must be side-effect free).
+bmstgResolve :: Bool -> FilePath -> String -> [String] -> [FilePath] -> Bool
+             -> IO (Maybe BmstgCacheCfg)
+bmstgResolve createRoot libdir optArg flags includes eligible
   | not eligible = pure Nothing
   | otherwise = do
       mEnable <- lookupEnv "GHCJVM_TESTSUITE_BMSTG_ENABLE"
@@ -1043,18 +1088,20 @@ resolveBmstgCache libdir optArg flags includes eligible
       case (mEnable, mRoot, mEpoch) of
         (Just "1", Just rootRaw, Just epoch)
           | isHex64 epoch, isAbsolutePath rootRaw -> do
-              r <- try (do createDirectoryIfMissing True rootRaw
+              r <- try (do when createRoot (createDirectoryIfMissing True rootRaw)
                            rootCanon <- canonicalizePath rootRaw
                            cwdCanon <- canonicalizePath =<< getCurrentDirectory
                            pure (rootCanon, cwdCanon))
                    :: IO (Either SomeException (FilePath, FilePath))
               case either (const Nothing) (build epoch) r of
                 Nothing -> pure Nothing
-                Just cfg -> do
-                  r2 <- try (createDirectoryIfMissing True (bcHiDir cfg)
-                             >> createDirectoryIfMissing True (bcObjDir cfg))
-                        :: IO (Either SomeException ())
-                  pure (either (const Nothing) (const (Just cfg)) r2)
+                Just cfg
+                  | not createRoot -> pure (Just cfg)
+                  | otherwise -> do
+                      r2 <- try (createDirectoryIfMissing True (bcHiDir cfg)
+                                 >> createDirectoryIfMissing True (bcObjDir cfg))
+                            :: IO (Either SomeException ())
+                      pure (either (const Nothing) (const (Just cfg)) r2)
         _ -> pure Nothing
   where
     isAbsolutePath p = "/" `isPrefixOf` p
@@ -1072,8 +1119,134 @@ resolveBmstgCache libdir optArg flags includes eligible
               cfg = BmstgCacheCfg { bcDir = dir
                                   , bcHiDir = dir </> "hi"
                                   , bcObjDir = dir </> "obj"
-                                  , bcEpoch = epoch }
+                                  , bcEpoch = epoch
+                                  , bcRoot = rootCanon }
           in Just cfg
+
+-- Note [Deferred boot-index validation on the fresh private lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite adapter's private BMSTG lane (validated env
+-- triple, adapter-owned @0700@ root, no custom output dirs) may
+-- run the pinned capture BEFORE the expensive boot-index
+-- validation on exactly one narrow shape: a compile-only
+-- single-source no-explicit-output command whose namespace is
+-- still absent (a 'getSymbolicLinkStatus' does-not-exist answer;
+-- any other status or error keeps the archive-first order). A
+-- frontend rejection (the T8431 parse-error shape) then surfaces
+-- in milliseconds instead of after the full archive validation,
+-- with the identical diagnostic and no duplicated message. This
+-- predicate is the guard, and it is deliberately stricter than
+-- the capture lane's own shape check: presence of the env triple
+-- alone never suffices. The namespace must resolve through the
+-- same computation the capture will use (same libdir, opt,
+-- semantic flags and includes), the root must be the adapter's
+-- own directory (owned by the effective user, no group/other
+-- permission bits -- the invariant the adapter stamps when it
+-- creates the root), no custom-dir token may be present, and
+-- the namespace must not exist yet. Any existing namespace --
+-- populated or merely an empty directory a concurrent writer
+-- created -- keeps the archive-first order, so reusable-cache
+-- runs (Check04/Roles12/ImpSafe03 shapes) are untouched. On the
+-- deferred lane the capture writes only into a brand-new private
+-- staging directory (a @mkdtemp@ child of the owned root) via
+-- 'captureWithStaging'; the driver brackets that staging
+-- directory across capture and boot-index validation, removes
+-- only the staging directory on any failure, and publishes it by
+-- rename into the still-absent final namespace only after the
+-- boot index validates. No non-staging directory is ever
+-- deleted, and a namespace a concurrent writer populated in the
+-- meantime is never removed or overwritten.
+bmstgAbsentNamespace :: FilePath -> String -> [String] -> [FilePath] -> Bool
+                     -> IO (Maybe (FilePath, FilePath))
+bmstgAbsentNamespace libdir optArg flags includes eligible
+  | not eligible = pure Nothing
+  | any isCustomDirToken flags = pure Nothing
+  | otherwise = do
+      mCfg <- bmstgResolve False libdir optArg flags includes True
+      case mCfg of
+        Nothing -> pure Nothing
+        Just cfg -> do
+          owned <- bmstgRootOwned cfg
+          absent <- namespaceAbsent (bcDir cfg)
+          pure (if owned && absent
+                then Just (bcDir cfg, bcRoot cfg) else Nothing)
+
+-- | True iff the path does not exist at all: a symbolic-link
+-- status reporting does-not-exist. A present path of any kind
+-- (file, directory or link), and every other error, is not
+-- absent, so its caller keeps the ordinary archive-first order
+-- (and never deletes it).
+namespaceAbsent :: FilePath -> IO Bool
+namespaceAbsent dir = do
+  r <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
+  pure (either isDoesNotExistError (const False) r)
+
+-- | Cache resolution with an optional staging override. Without
+-- one this is exactly 'resolveBmstgCache'. With one, the final
+-- namespace is resolved without creating anything: when the
+-- computed canonical namespace does not exactly match the
+-- override's expected final directory (or the staging directory
+-- is not a direct child of the computed owned root), resolution
+-- fails closed and nothing is created anywhere. Only on an exact
+-- match are the staging @hi@/@obj@ directories created, and
+-- the returned configuration addresses the staging directory,
+-- never the final namespace.
+resolveBmstgCacheStaged :: Maybe BmstgStagingOverride
+                        -> FilePath -> String -> [String] -> [FilePath] -> Bool
+                        -> IO (Either String (Maybe BmstgCacheCfg))
+resolveBmstgCacheStaged Nothing libdir optArg flags includes eligible =
+  Right <$> resolveBmstgCache libdir optArg flags includes eligible
+resolveBmstgCacheStaged (Just (expected, staging)) libdir optArg flags includes eligible
+  | not eligible =
+      pure (Left "bmstg-cache: staging override supplied for an ineligible capture lane (refusing)")
+  | any isCustomDirToken flags =
+      pure (Left "bmstg-cache: staging override with a custom output directory (refusing)")
+  | otherwise = do
+      mCfg <- bmstgResolve False libdir optArg flags includes True
+      case mCfg of
+        Nothing ->
+          pure (Left ("bmstg-cache: staging override mismatch: no private BMSTG namespace resolves for expected "
+                      ++ expected ++ " (refusing)"))
+        Just cfg
+          | bcDir cfg /= expected ->
+              pure (Left ("bmstg-cache: staging override mismatch: computed namespace "
+                          ++ bcDir cfg ++ " /= expected " ++ expected ++ " (refusing)"))
+          | otherwise -> do
+              r <- try (canonicalizePath staging) :: IO (Either SomeException FilePath)
+              case r of
+                Left e ->
+                  pure (Left ("bmstg-cache: staging override: cannot canonicalise staging directory "
+                              ++ staging ++ ": " ++ show e ++ " (refusing)"))
+                Right canonStaging
+                  | takeDirectory canonStaging /= bcRoot cfg || canonStaging == expected ->
+                      pure (Left ("bmstg-cache: staging override: staging directory "
+                                  ++ canonStaging ++ " is not a private staging child of "
+                                  ++ bcRoot cfg ++ " (refusing)"))
+                  | otherwise -> do
+                      let staged = cfg { bcDir = canonStaging
+                                       , bcHiDir = canonStaging </> "hi"
+                                       , bcObjDir = canonStaging </> "obj" }
+                      r2 <- try (createDirectoryIfMissing True (bcHiDir staged)
+                                 >> createDirectoryIfMissing True (bcObjDir staged))
+                            :: IO (Either SomeException ())
+                      pure (either
+                        (\e -> Left ("bmstg-cache: staging override: cannot create staging directories under "
+                                     ++ canonStaging ++ ": " ++ show e ++ " (refusing)"))
+                        (const (Right (Just staged))) r2)
+
+-- | The adapter-owned root invariant: an existing directory owned
+-- by the effective user with no group/other permission bits.
+bmstgRootOwned :: BmstgCacheCfg -> IO Bool
+bmstgRootOwned cfg = do
+  euid <- getEffectiveUserID
+  r <- try (getFileStatus (bcRoot cfg)) :: IO (Either SomeException FileStatus)
+  pure (either (const False) (check euid) r)
+  where
+    check owner st = isDirectory st && fileOwner st == owner
+      && (fileMode st `intersectFileModes` groupOtherModes) == nullFileMode
+    groupOtherModes = foldl unionFileModes nullFileMode
+      [ groupReadMode, groupWriteMode, groupExecuteMode
+      , otherReadMode, otherWriteMode, otherExecuteMode ]
 
 -- | The cache file beside one module's private @.hi@.
 cachePathOf :: ModSummary -> FilePath
