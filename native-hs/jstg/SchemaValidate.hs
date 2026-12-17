@@ -1091,7 +1091,20 @@ boundedFuel limit root = walk limit [(0 :: Int, root)]
           _ -> walk (fuel - 1) rest
       where
         next children = walk (fuel - 1) (map (\x -> (depth + 1, x)) children ++ rest)
-    badString value = length value > 1048576 || any (\c -> ord c >= 0xd800 && ord c <= 0xdfff) value
+    -- The 1048576 bound is a UTF-8 BYTE bound (1 MiB of encoded text),
+    -- not a character bound: a string of 262145 astral characters is
+    -- 1048580 UTF-8 bytes and must refuse here, where 'length' counted
+    -- 262145 characters and admitted it. ASCII strings, the only shape
+    -- the historical boundary vector exercised, count identically.
+    badString value = utf8Bytes value > 1048576 || any (\c -> ord c >= 0xd800 && ord c <= 0xdfff) value
+    utf8Bytes :: String -> Int
+    utf8Bytes = sum . map charBytes
+    charBytes :: Char -> Int
+    charBytes c
+      | ord c < 0x80 = 1
+      | ord c < 0x800 = 2
+      | ord c < 0x10000 = 3
+      | otherwise = 4
 
 prepare :: JVal -> Either String [(String, JVal)]
 prepare root = do

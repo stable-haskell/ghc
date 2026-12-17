@@ -16,6 +16,7 @@ module T1Encoder
   , selectTopWorker
   ) where
 
+import Data.Char (ord)
 import Jstg.Json (JVal (..))
 import Lowerer (IrNode (..))
 
@@ -52,7 +53,7 @@ renderT1 name nodes
         Left why -> Left why
         Right parts ->
           let line = "(irv0 0 " ++ name ++ concatMap (' ' :) parts ++ ")"
-           in if length line > maxT1Bytes
+           in if utf8Bytes line > maxT1Bytes
                 then Left "T1 refused: over 4096 bytes"
                 else Right line
 
@@ -134,6 +135,22 @@ field name kvs =
   case lookup name kvs of
     Just v -> Right v
     Nothing -> Left ("selectTopWorker refused: missing field: " ++ name)
+
+-- | UTF-8 byte count of a rendered line. The frozen cap is in bytes;
+-- counting 'length' (characters) would silently admit up to 4x the
+-- cap on non-ASCII text. Valid T1 lines are ASCII today (the name
+-- grammar and node renderings admit nothing else), so byte and
+-- character counts agree on every currently renderable line; the
+-- byte count keeps the stated contract literal if either widens.
+utf8Bytes :: String -> Int
+utf8Bytes = sum . map charBytes
+  where
+    charBytes :: Char -> Int
+    charBytes c
+      | ord c < 0x80 = 1
+      | ord c < 0x800 = 2
+      | ord c < 0x10000 = 3
+      | otherwise = 4
 
 -- | Render one node; operands and literals must fit the frozen
 -- @uint@ (0..63) and @int64@ ranges.
