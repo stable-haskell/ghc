@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -252,7 +253,10 @@ public final class StmOrElseRetryLitmusCheck {
       final TVar counter = Stm.newTVar(Integer.valueOf(0));
       final int workers = 4;
       final int perWorker = 250;
-      final CountDownLatch gate = new CountDownLatch(1);
+      // A start gate alone lets a fast carrier finish all 250 increments
+      // before another worker reads the counter. Hold the first snapshots
+      // until all workers have seen version zero, then let commits race.
+      final CountDownLatch firstReads = new CountDownLatch(workers);
       final AtomicLong conflicts = new AtomicLong();
       final AtomicReference<Throwable> err = new AtomicReference<>();
       List<Thread> threads = new ArrayList<>();
@@ -261,7 +265,6 @@ public final class StmOrElseRetryLitmusCheck {
             new Thread(
                 () -> {
                   try {
-                    gate.await();
                     Fiber self = s.newFiber(0);
                     for (int i = 0; i < perWorker; i++) {
                       for (int attempt = 0; ; attempt++) {
@@ -270,6 +273,12 @@ public final class StmOrElseRetryLitmusCheck {
                         }
                         StmTxn txn = StmTxn.acquire(self, StmTxn.NO_TRACE);
                         int v = ((Integer) txn.read(counter)).intValue();
+                        if (i == 0 && attempt == 0) {
+                          firstReads.countDown();
+                          if (!firstReads.await(30, TimeUnit.SECONDS) || v != 0) {
+                            throw new AssertionError("workers did not share the initial snapshot");
+                          }
+                        }
                         txn.write(counter, Integer.valueOf(v + 1));
                         StmTxn.Outcome out = txn.finish(self, false);
                         if (out == StmTxn.Outcome.COMMITTED) {
@@ -288,13 +297,12 @@ public final class StmOrElseRetryLitmusCheck {
       for (Thread t : threads) {
         t.start();
       }
-      gate.countDown();
       for (Thread t : threads) {
         joinGuarded(t, "counter-" + t.getName());
       }
       check("sor:contended-noError", err.get() == null,
           err.get() == null ? "" : err.get().toString());
-      check("sor:contended-saw-conflicts", conflicts.get() > 0,
+      check("sor:contended-saw-conflicts", conflicts.get() >= workers - 1,
           "conflicts=" + conflicts.get());
       check("sor:contended-sum-conserved",
           Integer.valueOf(workers * perWorker).equals(readCommitted(counter)),
