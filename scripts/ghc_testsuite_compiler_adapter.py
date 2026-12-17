@@ -6206,6 +6206,66 @@ def _stdout_stderr_joined() -> bool:
     return os.path.samestat(out_stat, err_stat)
 
 
+# Note [Production quiet -c dump joined-stream order]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A frontend dump (``-ddump-tc`` and siblings) rides stdout while a
+# warning rides stderr, emitted first; goldens pin that merged
+# emission order. The separate-pipe route below writes stdout
+# first unconditionally (outside the depanal ``<no location info>:``
+# exception), inverting warning-then-dump. No diagnostic-shape
+# heuristic may reorder them: when the caller's own stdout/stderr
+# are already joined, the exact cold unified production shape --
+# sandbox prefix + ``--make --target=jvm --rts-abi=production
+# --boot-jar <boot> ... -c ...`` with a supported stream dump flag
+# and quiet verbosity (``_keep_make_progress`` false, so ``-v>0``
+# stays legacy) -- instead rides the merged branch below on one
+# pipe, preserving emission order exactly, with only the quiet
+# ``[N of M]`` progress lines stripped (the same strip the
+# separate route applies to that shape). Head/direct shapes, the
+# legacy CLI wrapper route (never the cold sandbox prefix), and
+# dump-free shapes keep the legacy route byte for byte; exit and
+# signal semantics are the merged branch's own, unchanged.
+_PRODUCTION_STREAM_DUMP_FLAGS = frozenset(
+    _ORACLE_DUMP_FLAGS + _UNBOUNDED_DUMP_FLAGS
+    + _FLAGS8_DUMP_FLAGS + _JSON_DUMP_FLAGS)
+
+
+def _is_production_quiet_c_dump(argv: list[str]) -> bool:
+    """True only for the cold production quiet ``-c`` dump shape.
+
+    Anchored on the cold sandbox prefix (``<sb> -f <profile>
+    <compiler>``) followed by the exact translated production
+    prefix ``--make --target=jvm --rts-abi=production --boot-jar
+    <boot>``, exactly one ``-c``, no ``-fno-code``/``--backpack``/
+    ``--testsuite-auto-link`` (those lanes keep their own merged
+    semantics), quiet verbosity, and at least one supported
+    stream dump flag in the tail. File-redirecting dump controls
+    (``-ddump-to-file``, ``-ddump-hie``) are not stream dumps and
+    never qualify.
+    """
+    if not all(isinstance(arg, str) for arg in argv):
+        return False
+    if len(argv) < 12:
+        return False
+    if not argv[0] or argv[0].startswith('-') or argv[1] != '-f' \
+            or not argv[2] or argv[2].startswith('-') \
+            or not argv[3] or argv[3].startswith('-'):
+        return False
+    if argv[4:8] != ['--make', '--target=jvm', '--rts-abi=production',
+                     '--boot-jar']:
+        return False
+    boot = argv[8]
+    if not boot or boot.startswith('-') \
+            or any(c in boot for c in '\0\r\n\t'):
+        return False
+    if argv.count('-c') != 1 or '-fno-code' in argv \
+            or '--backpack' in argv or '--testsuite-auto-link' in argv:
+        return False
+    if _keep_make_progress(argv):
+        return False
+    return any(tok in _PRODUCTION_STREAM_DUMP_FLAGS for tok in argv[9:])
+
+
 def run_compiler_and_forward(argv: list[str], env: dict[str, str],
                              backpack_elaborate_stem=None) -> int:
     """Run the bound compiler, forward its output, preserve its exit.
@@ -6234,16 +6294,24 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str],
     # argv) and the exact production Backpack shape forward one
     # merged pipe verbatim when this process's own stdout/stderr
     # are already joined, preserving the compiler's emission
-    # order. Every other route is unchanged.
+    # order. See Note [Production quiet -c dump joined-stream
+    # order]: the exact cold production quiet ``-c`` dump shape
+    # joins them, with only quiet progress stripped from the
+    # merged bytes. Every other route is unchanged.
+    quiet_c_dump = _is_production_quiet_c_dump(argv)
     if ('--testsuite-auto-link' in argv
-            or _is_production_backpack_typecheck(argv)) \
+            or _is_production_backpack_typecheck(argv)
+            or quiet_c_dump) \
             and _stdout_stderr_joined():
         merged = subprocess.run(argv, stdin=sys.stdin,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, env=env,
                                 check=False)
-        if merged.stdout:
-            sys.stdout.buffer.write(merged.stdout)
+        merged_out = merged.stdout
+        if quiet_c_dump and merged_out:
+            merged_out = strip_make_progress(merged_out)
+        if merged_out:
+            sys.stdout.buffer.write(merged_out)
             sys.stdout.buffer.flush()
         if merged.returncode < 0:
             signum = -merged.returncode
