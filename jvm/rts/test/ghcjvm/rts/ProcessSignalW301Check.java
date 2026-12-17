@@ -214,12 +214,25 @@ public final class ProcessSignalW301Check {
       PosixTermOps.sigaddset(set, USR1);
       PosixTermOps.sigprocmask(PosixTermOps.sigBlock(), set, old);
     }
-    String sigScript = "python3 -c 'import signal,sys;"
-        + " sys.stdout.write(str(signal.getsignal(" + WINCH + ")) + \"|\""
-        + " + str(sorted(signal.pthread_sigmask(signal.SIG_BLOCK, []))))'";
+    // str(SIG_DFL) varies across Python versions. Check the signal state in
+    // the child, then change each condition separately as a negative control.
+    String sigScript = """
+        python3 -c 'import signal, sys
+        def is_reset():
+            return (signal.getsignal(signal.SIGWINCH) is signal.SIG_DFL
+                    and not signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        inherited = is_reset()
+        signal.signal(signal.SIGWINCH, signal.SIG_IGN)
+        ignored = is_reset()
+        signal.signal(signal.SIGWINCH, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1])
+        blocked = is_reset()
+        sys.stdout.write(f"{inherited}|{ignored}|{blocked}")'
+        """;
     interact(sigScript, 0L, Addr.nullAddr(), Addr.nullAddr(), out, ec, h);
     ck("pos-sigdef-sigmask-child", ec[0] == 0 && priorIgn == SignalHandlerStore.STG_SIG_DFL
-        && out[0].contains("Handlers.SIG_DFL") && out[0].contains("|[]"), out[0]);
+        && out[0].startsWith("True|"), out[0]);
+    ck("neg-sigdef-sigmask-predicate", "True|False|False|ERR:".equals(out[0]), out[0]);
     {
       Addr empty = seg(PosixTermOps.sigsetBytes());
       PosixTermOps.sigemptyset(empty);

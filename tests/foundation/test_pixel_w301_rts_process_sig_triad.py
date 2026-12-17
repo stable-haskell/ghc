@@ -26,7 +26,7 @@ LEGS = ("reg-executablePath-guest", "pos-executablePath-buffer",
   "pos-env-replace", "pos-fd-inherit", "pos-closefds", "pos-chain-cats",
   "pos-sighup-decode", "pos-exit3", "pos-terminate-sigterm",
   "pos-killpg-probe", "pos-tophandler-rst-pipe")
-NEGS = ("neg-spawn-enoent", "neg-unknown-flag", "neg-bad-fd",
+NEGS = ("neg-sigdef-sigmask-predicate", "neg-spawn-enoent", "neg-unknown-flag", "neg-bad-fd",
   "neg-execvpe-enoent", "neg-execvpe-empty-path", "neg-execvpe-empty-argv",
   "neg-install-badspi", "neg-install-badsig", "neg-badcwd",
   "reg-executablePath-deleted")
