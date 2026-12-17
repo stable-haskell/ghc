@@ -75,6 +75,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -579,11 +580,304 @@ def build_fetch_argv(host: str, remote_junit: str, dest: str) -> list:
             "--rsync", "-az", host + ":" + remote_junit, dest]
 
 
+#: Exact attribute set of a raw upstream GHC ``<testsuite>`` header
+#: (``testsuite/driver/junit.py``): nothing more, nothing less.
+_RAW_SUITE_ATTRS = frozenset(
+    {"id", "package", "tests", "failures", "errors", "timestamp"})
+
+#: Canonical non-negative integer spelling (no sign/space/leading
+#: zeroes), as ``str(int)`` / ``repr(int)`` emit upstream.
+_CANON_INT_RE = re.compile(r"^(0|[1-9][0-9]*)$")
+
+#: Upstream ``datetime.now().isoformat()`` timestamp shape.
+_RAW_TIMESTAMP_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$")
+
+#: ``failure``/``error`` ``type`` spellings ``junit.py`` emits, mapped
+#: to the summary counter each kind must match exactly.
+_RAW_FAILURE_KINDS = {
+    "unexpected failure": "unexpfail",
+    "unexpected pass": "unexppass",
+    "stat failure": "stat",
+    "fragile failure": "fragilefail",
+}
+
+#: Summary counter labels (``testlib.summary``), each exactly once.
+_RAW_SUMMARY_COUNTERS = (
+    ("total_tests", "total tests, which gave rise to"),
+    ("total_cases", "test cases, of which"),
+    ("skipped", "were skipped"),
+    ("missing", "had missing libraries"),
+    ("exp_pass", "expected passes"),
+    ("exp_fail", "expected failures"),
+    ("framework", "caused framework failures"),
+    ("warnings", "caused framework warnings"),
+    ("unexp_pass", "unexpected passes"),
+    ("unexp_fail", "unexpected failures"),
+    ("stat", "unexpected stat failures"),
+    ("fragile", "fragile tests"),
+)
+
+#: Summary detail-section headings (``testlib.summary``) per kind.
+_RAW_SECTION_HEADS = {
+    "Unexpected passes:": "unexppass",
+    "Unexpected failures:": "unexpfail",
+    "Unexpected stat failures:": "stat",
+    "Framework failures:": "framework",
+}
+
+_RAW_SECTION_ENTRY_RE = re.compile(
+    r"^   .*?\s{2}(\S+) \[.*\] \(([^()]*)\)\s*$")
+
+
+def _raw_fail(raw_path, message):
+    raise ValueError("shard %s: raw GHC JUnit: %s" % (raw_path, message))
+
+
+def _parse_raw_summary(raw_path, text) -> dict:
+    """Parse the sibling ``summary.txt`` counters fail-closed.
+
+    Each upstream counter line must appear exactly once with a
+    canonical integer spelling; a missing or duplicated counter
+    makes the summary ambiguous and refuses.
+    """
+    if text.count("SUMMARY for test run started at ") != 1:
+        _raw_fail(raw_path, "summary.txt must carry exactly one "
+                  "SUMMARY header; refusing an ambiguous summary")
+    counters = {}
+    for key, label in _RAW_SUMMARY_COUNTERS:
+        hits = re.findall(r"^[ \t]*(\S+) %s[ \t]*$" % re.escape(label),
+                          text, flags=re.MULTILINE)
+        if len(hits) != 1:
+            _raw_fail(raw_path, "summary.txt counter %r appears %d "
+                      "times (want exactly 1); refusing an ambiguous "
+                      "summary" % (label, len(hits)))
+        if not _CANON_INT_RE.match(hits[0]):
+            _raw_fail(raw_path, "summary.txt counter %r value %r is "
+                      "not a canonical non-negative integer"
+                      % (label, hits[0]))
+        counters[key] = int(hits[0], 10)
+    return counters
+
+
+def _check_raw_summary_details(raw_path, text, counters, rows_by_kind):
+    """Cross-check summary detail sections against emitted rows.
+
+    When any upstream detail section (or the ``TEST=`` header) is
+    present it must name exactly the emitted rows of that kind --
+    a fake or dropped row cannot hide behind matching counters.
+    Summaries carrying no sections at all are checked by counters
+    and arithmetic only.
+    """
+    lines = text.splitlines()
+    present = {head: _RAW_SECTION_HEADS[head]
+               for head in _RAW_SECTION_HEADS
+               if any(line.strip() == head for line in lines)}
+    test_hits = re.findall(r'^TEST="(.*)"$', text, flags=re.MULTILINE)
+    if len(test_hits) > 1:
+        _raw_fail(raw_path, "summary.txt carries %d TEST= headers; "
+                  "refusing an ambiguous summary" % len(test_hits))
+    if not present and not test_hits:
+        return
+    entries = {kind: [] for kind in _RAW_SECTION_HEADS.values()}
+    current = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped in _RAW_SECTION_HEADS:
+            current = _RAW_SECTION_HEADS[stripped]
+            continue
+        if stripped.startswith("WARNING:"):
+            current = None
+            continue
+        if line and line[0] not in " \t":
+            # Any other unindented heading (e.g. Framework
+            # warnings, which has no JUnit rows) ends the section.
+            current = None
+            continue
+        if current is None or not stripped:
+            continue
+        if line.startswith("   "):
+            match = _RAW_SECTION_ENTRY_RE.match(line)
+            if not match:
+                _raw_fail(raw_path, "summary.txt %s detail line %r "
+                          "is not an upstream entry; refusing"
+                          % (current, line))
+            entries[current].append((match.group(1), match.group(2)))
+    counter_of = {"unexppass": "unexp_pass", "unexpfail": "unexp_fail",
+                  "stat": "stat", "framework": "framework"}
+    for kind, counter in counter_of.items():
+        want = counters[counter]
+        if kind not in present.values():
+            if want:
+                _raw_fail(raw_path, "summary.txt lacks the detail "
+                          "section for %d %s entries; refusing"
+                          % (want, kind))
+            continue
+        got = entries[kind]
+        if len(got) != len(set(got)) or set(got) != set(rows_by_kind[kind]):
+            _raw_fail(raw_path, "summary.txt %s details do not match "
+                      "the emitted rows; refusing" % kind)
+    listed = [name for kind in counter_of
+              for name, _way in rows_by_kind[kind]
+              if not name.endswith(".T")]
+    if test_hits:
+        names = test_hits[0].split()
+        if len(names) != len(set(names)) or set(names) != set(listed):
+            _raw_fail(raw_path, "summary.txt TEST= header does not "
+                      "match the listed unexpected results; refusing")
+    elif present:
+        _raw_fail(raw_path, "summary.txt detail sections without "
+                  "the TEST= header are ambiguous; refusing")
+
+
+def _validate_raw_ghc_shard(raw_path, root) -> int:
+    """Validate a raw upstream GHC shard paired with ``summary.txt``.
+
+    ``junit.py`` sets ``tests=total_tests`` but emits rows only for
+    expected passes, unexpected failures/passes, stat failures,
+    fragile failures and framework failures; expected failures,
+    fragile passes and skipped ways are counter-only.  Admission
+    therefore requires the exact upstream schema AND a sibling
+    ``summary.txt`` (read-only; never modified, never synthesised
+    from the XML) whose non-duplicated counters match the header
+    and every emitted row kind, and whose case arithmetic
+    ``total_cases == skipped + expected_passes + expected_failures
+    + unexpected_passes + unexpected_failures +
+    unexpected_stat_failures + fragile`` holds exactly.
+    Framework failures/warnings are additive annotations in
+    ``testlib`` (they do not consume a test case) and missing-lib
+    tests are already counted under skipped, so neither enters
+    the case identity.  Any deviation refuses fail-closed.
+    """
+    if root.tag != "testsuites":
+        _raw_fail(raw_path, "root is <%s>, want <testsuites>" % root.tag)
+    suites = list(root)
+    if len(suites) != 1 or suites[0].tag != "testsuite":
+        _raw_fail(raw_path, "want exactly one <testsuite> child")
+    suite = suites[0]
+    if set(suite.attrib) != _RAW_SUITE_ATTRS:
+        _raw_fail(raw_path, "testsuite attributes %r, want exactly %r"
+                  % (sorted(suite.attrib), sorted(_RAW_SUITE_ATTRS)))
+    if suite.get("id") != "0" or suite.get("package") != "ghc":
+        _raw_fail(raw_path, "testsuite id/package must be 0/ghc, got "
+                  "%r/%r" % (suite.get("id"), suite.get("package")))
+    header = {}
+    for key in ("tests", "failures", "errors"):
+        if not _CANON_INT_RE.match(suite.get(key) or ""):
+            _raw_fail(raw_path, "testsuite %s=%r is not a canonical "
+                      "non-negative integer" % (key, suite.get(key)))
+        header[key] = int(suite.get(key), 10)
+    stamp = suite.get("timestamp") or ""
+    if not _RAW_TIMESTAMP_RE.match(stamp):
+        _raw_fail(raw_path, "testsuite timestamp %r is not an "
+                  "upstream isoformat timestamp" % stamp)
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        _raw_fail(raw_path, "testsuite timestamp %r does not parse"
+                  % stamp)
+    rows_by_kind = {"pass": [], "unexpfail": [], "unexppass": [],
+                    "stat": [], "fragilefail": [], "framework": []}
+    seen_keys = set()
+    for testcase in suite:
+        if testcase.tag != "testcase":
+            _raw_fail(raw_path, "testsuite carries a non-testcase "
+                      "<%s> child" % testcase.tag)
+        if set(testcase.attrib) != {"classname", "name"}:
+            _raw_fail(raw_path, "testcase attributes %r, want exactly "
+                      "classname/name" % sorted(testcase.attrib))
+        name = testcase.get("name") or ""
+        way = testcase.get("classname") or ""
+        match = _TESTCASE_NAME_RE.match(name)
+        if not match or not match.group("way") or \
+                match.group("way") != way:
+            _raw_fail(raw_path, "testcase name/classname %r/%r is not "
+                      "upstream <test>(<way>) shape" % (name, way))
+        key = (name, way)
+        if key in seen_keys:
+            _raw_fail(raw_path, "duplicate testcase %r" % name)
+        seen_keys.add(key)
+        entry = (match.group("test"), way)
+        children = list(testcase)
+        if not children:
+            rows_by_kind["pass"].append(entry)
+            continue
+        if len(children) != 1:
+            _raw_fail(raw_path, "testcase %r carries %d outcome "
+                      "children; refusing a fake row" % (name, len(children)))
+        child = children[0]
+        if list(child) or set(child.attrib) != {"type", "message"}:
+            _raw_fail(raw_path, "testcase %r outcome is not one "
+                      "upstream failure/error element" % name)
+        ctype = child.get("type")
+        if child.tag == "failure" and ctype in _RAW_FAILURE_KINDS:
+            rows_by_kind[_RAW_FAILURE_KINDS[ctype]].append(entry)
+        elif child.tag == "error" and ctype == "framework failure":
+            rows_by_kind["framework"].append(entry)
+        else:
+            _raw_fail(raw_path, "testcase %r outcome <%s type=%r> is "
+                      "not an upstream junit.py kind"
+                      % (name, child.tag, ctype))
+    summary_path = Path(raw_path).with_name("summary.txt")
+    try:
+        text = summary_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        _raw_fail(raw_path, "cannot read sibling summary.txt %s: %s; "
+                  "refusing raw GHC evidence without its paired "
+                  "summary" % (summary_path, exc))
+    counters = _parse_raw_summary(raw_path, text)
+    expect = {"pass": counters["exp_pass"],
+              "unexpfail": counters["unexp_fail"],
+              "unexppass": counters["unexp_pass"],
+              "stat": counters["stat"],
+              "framework": counters["framework"]}
+    for kind, want in expect.items():
+        got = len(rows_by_kind[kind])
+        if got != want:
+            _raw_fail(raw_path, "summary.txt counts %d %s but the "
+                      "XML emits %d rows; refusing" % (want, kind, got))
+    if len(rows_by_kind["fragilefail"]) > counters["fragile"]:
+        _raw_fail(raw_path, "XML emits %d fragile failure rows but "
+                  "summary.txt counts %d fragile tests; refusing"
+                  % (len(rows_by_kind["fragilefail"]), counters["fragile"]))
+    if header["tests"] != counters["total_tests"]:
+        _raw_fail(raw_path, "header tests=%d but summary.txt total "
+                  "tests is %d; refusing"
+                  % (header["tests"], counters["total_tests"]))
+    want_failures = (counters["unexp_fail"] + counters["unexp_pass"]
+                     + counters["stat"])
+    if header["failures"] != want_failures:
+        _raw_fail(raw_path, "header failures=%d but unexpected "
+                  "failure/pass/stat counts sum to %d; refusing"
+                  % (header["failures"], want_failures))
+    if header["errors"] != counters["framework"]:
+        _raw_fail(raw_path, "header errors=%d but summary.txt "
+                  "framework failures are %d; refusing"
+                  % (header["errors"], counters["framework"]))
+    want_cases = (counters["skipped"] + counters["exp_pass"]
+                  + counters["exp_fail"] + counters["unexp_pass"]
+                  + counters["unexp_fail"] + counters["stat"]
+                  + counters["fragile"])
+    if counters["total_cases"] != want_cases:
+        _raw_fail(raw_path, "summary.txt test cases=%d but "
+                  "skipped+passes+expected failures+unexpected+"
+                  "fragile arithmetic gives %d; refusing"
+                  % (counters["total_cases"], want_cases))
+    _check_raw_summary_details(raw_path, text, counters, rows_by_kind)
+    return sum(len(v) for v in rows_by_kind.values())
+
+
 def validate_shard_xml(path) -> int:
     """Validate one shard JUnit fail-closed; return its testcase count.
 
     Refuses (``ValueError``) on a missing/unreadable file, malformed
     XML, a non-JUnit root, a nameless testcase, or zero testcases.
+    Ordinary shards keep the strict declared ``tests`` == emitted
+    rows check.  A shard carrying the exact raw upstream GHC header
+    (``testsuite/driver/junit.py``) instead takes the narrow paired
+    path in :func:`_validate_raw_ghc_shard`, which admits it only
+    with a sibling ``summary.txt`` exactly accounting for the
+    ``tests`` total; no other shard may use that path.
     """
     raw_path = str(path)
     try:
@@ -613,6 +907,13 @@ def validate_shard_xml(path) -> int:
     if count == 0:
         raise ValueError("shard %s: zero testcases; refusing an empty "
                          "shard" % raw_path)
+    # Narrow raw-GHC path: only the exact upstream header shape may
+    # explain ``tests`` != rows, and only with its paired summary.
+    if tag == "testsuites":
+        suites = [e for e in root
+                  if e.tag.rsplit("}", 1)[-1] == "testsuite"]
+        if len(suites) == 1 and set(suites[0].attrib) == _RAW_SUITE_ATTRS:
+            return _validate_raw_ghc_shard(raw_path, root)
     # Declared-vs-actual completeness: a well-formed shard whose
     # ``tests`` attributes promise more cases than it carries is a
     # truncated/epoch-mismatched shard, not a healthy one. Refuse
