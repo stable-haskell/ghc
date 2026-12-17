@@ -19,6 +19,16 @@ import java.util.List;
  * edge exactly once on cancel, and a wake-claimed group keeps its AWAKE
  * canonical edge across a late cancel. Negative: null waiter/kind edges
  * and null-parent/null-raised catchSTM entries refuse deterministically.
+ *
+ * <p>W308 follow-up (AsyncHarness.currentWaitInterruptible omission): the
+ * same watch-less group park reported non-interruptible because it fell
+ * through to the {@code stmWatchTokens} check, which is empty by
+ * construction — masked-interruptible delivery was stranded even though
+ * {@code Fiber.clearBlockForAsync} settles the shape REMOVED via
+ * {@code Stm.cancel}. Regression leg drives actual delivery and cleanup
+ * under MASKED_INTERRUPTIBLE; positives cover unmasked watch-less and
+ * watched delivery with no lost watches; the negative leg proves a fully
+ * masked (MASKED_UNINTERRUPTIBLE) fiber is left untouched and pending.
  */
 public final class StmRetryW308Check {
   private StmRetryW308Check() {}
@@ -54,6 +64,125 @@ public final class StmRetryW308Check {
         "reg-watchless-double-cancel",
         edge.state() == WaitEdge.State.CANCELLED,
         "edge=" + edge.state());
+  }
+
+  /** Park {@code f} exactly as the watch-less empty-read-set retry does. */
+  private static Fiber parkWatchless(Scheduler s, long seq) {
+    Fiber f = s.newFiber(0);
+    if (f.asyncHarness == null) {
+      f.asyncHarness = new AsyncHarness();
+    }
+    WaitEdge edge =
+        new WaitEdge(WaitEdge.Kind.STM_RETRY, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, null, f, seq);
+    StmRetryGroup group = new StmRetryGroup(f, edge);
+    edge.resource = group;
+    f.blockedOn = group;
+    f.waitToken = edge;
+    f.state = FiberState.BLOCKED;
+    return f;
+  }
+
+  /**
+   * Regression: masked-interruptible delivery to a watch-less group park
+   * must actually raise and settle group+edge+park (not just predicate-ok).
+   */
+  private static void maskedInterruptibleWatchlessDelivers() {
+    Fiber f = parkWatchless(new Scheduler(1), 310L);
+    f.mask = Abi.MASKED_INTERRUPTIBLE;
+    StmRetryGroup group = (StmRetryGroup) f.blockedOn;
+    WaitEdge edge = group.canonical();
+    check("reg-mi-watchless-interruptible",
+        AsyncHarness.currentWaitInterruptible(f) && AsyncHarness.maskAllows(f),
+        "interruptible=" + AsyncHarness.currentWaitInterruptible(f)
+            + " maskAllows=" + AsyncHarness.maskAllows(f));
+    HsException ex = new HsException(HsException.USER, "w308-mi");
+    f.asyncHarness.throwTo(f, ex, "w308-reg");
+    check("reg-mi-watchless-deliverable", AsyncHarness.deliverable(f),
+        "pending=" + f.pendingAsyncCount());
+    int rc = f.asyncHarness.tryDeliver(f, "w308-reg");
+    check("reg-mi-watchless-delivers", rc == Abi.RAISE && f.raised == ex,
+        "rc=" + rc + " raised=" + (f.raised == ex));
+    check("reg-mi-watchless-cleanup",
+        group.isCancelled() && edge.state() == WaitEdge.State.CANCELLED
+            && f.blockedOn == null && f.waitToken == null && f.state == FiberState.READY,
+        "cancelled=" + group.isCancelled() + " edge=" + edge.state()
+            + " blockedOn=" + f.blockedOn + " state=" + f.state);
+  }
+
+  /** Positive: unmasked watch-less delivery raises with the same cleanup. */
+  private static void unmaskedWatchlessDelivers() {
+    Fiber f = parkWatchless(new Scheduler(1), 311L);
+    f.mask = Abi.UNMASKED;
+    StmRetryGroup group = (StmRetryGroup) f.blockedOn;
+    WaitEdge edge = group.canonical();
+    HsException ex = new HsException(HsException.USER, "w308-unmasked");
+    f.asyncHarness.throwTo(f, ex, "w308-pos");
+    int rc = f.asyncHarness.tryDeliver(f, "w308-pos");
+    check("pos-unmasked-watchless-delivers", rc == Abi.RAISE && f.raised == ex,
+        "rc=" + rc + " raised=" + (f.raised == ex));
+    check("pos-unmasked-watchless-cleanup",
+        group.isCancelled() && edge.state() == WaitEdge.State.CANCELLED
+            && f.blockedOn == null && f.waitToken == null && f.state == FiberState.READY,
+        "cancelled=" + group.isCancelled() + " edge=" + edge.state()
+            + " blockedOn=" + f.blockedOn + " state=" + f.state);
+  }
+
+  /** Positive: watched sibling park delivers under MI with no lost watches. */
+  private static void watchedParkDeliversNoLostWatches() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    TVar a = Stm.newTVar(0, t);
+    TVar b = Stm.newTVar(0, t);
+    Fiber f = s.newFiber(0);
+    if (f.asyncHarness == null) {
+      f.asyncHarness = new AsyncHarness();
+    }
+    f.mask = Abi.MASKED_INTERRUPTIBLE;
+    StmTxn txn = new StmTxn(t);
+    txn.read(a);
+    txn.read(b);
+    boolean parked = txn.finish(f, true) == StmTxn.Outcome.RETRY;
+    List<WaitEdge> edges = new ArrayList<>(a.waitEdges());
+    edges.addAll(b.waitEdges());
+    StmRetryGroup group =
+        f.stmWatchTokens == null || f.stmWatchTokens.isEmpty() ? null : f.stmWatchTokens.get(0).group;
+    HsException ex = new HsException(HsException.USER, "w308-watched");
+    if (parked) {
+      f.asyncHarness.throwTo(f, ex, "w308-pos-watched");
+    }
+    int rc = parked ? f.asyncHarness.tryDeliver(f, "w308-pos-watched") : -99;
+    boolean settled = edges.stream().allMatch(e -> e.state() == WaitEdge.State.CANCELLED);
+    check("pos-watched-delivers-cleanup",
+        parked && rc == Abi.RAISE && f.raised == ex && settled
+            && a.waitEdges().isEmpty() && b.waitEdges().isEmpty()
+            && (f.stmWatchTokens == null || f.stmWatchTokens.isEmpty())
+            && (group == null || group.isCancelled())
+            && f.blockedOn == null && f.state == FiberState.READY,
+        "parked=" + parked + " rc=" + rc + " settled=" + settled
+            + " watches=" + (f.stmWatchTokens == null ? -1 : f.stmWatchTokens.size())
+            + " blockedOn=" + f.blockedOn + " state=" + f.state);
+  }
+
+  /** Negative: fully masked watch-less park refuses delivery, stays pending. */
+  private static void fullyMaskedWatchlessRefuses() {
+    Fiber f = parkWatchless(new Scheduler(1), 312L);
+    f.mask = Abi.MASKED_UNINTERRUPTIBLE;
+    StmRetryGroup group = (StmRetryGroup) f.blockedOn;
+    WaitEdge edge = group.canonical();
+    HsException ex = new HsException(HsException.USER, "w308-mu");
+    f.asyncHarness.throwTo(f, ex, "w308-neg");
+    int rc = f.asyncHarness.tryDeliver(f, "w308-neg");
+    check("neg-mu-watchless-refuses",
+        rc == -1 && f.raised == null && !AsyncHarness.maskAllows(f)
+            && !AsyncHarness.deliverable(f),
+        "rc=" + rc + " raised=" + f.raised
+            + " maskAllows=" + AsyncHarness.maskAllows(f));
+    check("neg-mu-watchless-untouched",
+        !group.isCancelled() && edge.state() == WaitEdge.State.BLOCKED
+            && f.blockedOn == group && f.waitToken == edge
+            && f.state == FiberState.BLOCKED && f.pendingAsyncCount() == 1,
+        "cancelled=" + group.isCancelled() + " edge=" + edge.state()
+            + " pending=" + f.pendingAsyncCount() + " state=" + f.state);
   }
 
   /** Regression: Stm.cancel(null) is a no-op, not an NPE. */
@@ -133,6 +262,10 @@ public final class StmRetryW308Check {
 
   public static void main(String[] args) {
     watchlessGroupSettlesOnCancel();
+    maskedInterruptibleWatchlessDelivers();
+    unmaskedWatchlessDelivers();
+    watchedParkDeliversNoLostWatches();
+    fullyMaskedWatchlessRefuses();
     cancelNullIsNoop();
     watchedParkDeregisters();
     claimedWakeSurvivesCancel();

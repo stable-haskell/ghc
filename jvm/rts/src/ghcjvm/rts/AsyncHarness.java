@@ -261,9 +261,19 @@ public final class AsyncHarness {
     if (block instanceof Fiber) {
       return true;
     }
+    // W308 follow-up: a watch-less STM retry park pins the StmRetryGroup
+    // itself in blockedOn (StmTxn parkRetry empty-read-set arm) and by
+    // construction registers no stmWatchTokens, so it fell through to the
+    // watch-token check below and reported non-interruptible, stranding
+    // masked-interruptible delivery. The shape is the TVar park's twin:
+    // Fiber.clearBlockForAsync settles it REMOVED via Stm.cancel ->
+    // StmTxn.cancelWatches (group + canonical edge, park cleared), and
+    // ThreadOps/Scheduler classify it with TVar. Returning the legacy
+    // watch-token test stays correct for any other non-Blocker wait.
     if (block instanceof TimerService.Handle
         || block instanceof NioWait.Registration
-        || block instanceof TVar) {
+        || block instanceof TVar
+        || block instanceof StmRetryGroup) {
       return true;
     }
     // Legacy STM retry may pin blockedOn to a non-TVar watch object.

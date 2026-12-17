@@ -11,6 +11,14 @@ multi-TVar park still deregisters every edge exactly once, and a
 wake-claimed group keeps its AWAKE canonical edge across a late cancel.
 Negative: null waiter/kind edges and null-parent/null-raised catchSTM
 entries fail closed deterministically.
+
+W308 follow-up: AsyncHarness.currentWaitInterruptible omitted the
+watch-less StmRetryGroup shape (blockedOn is the group, no watch tokens
+by construction), stranding masked-interruptible delivery while
+Fiber.clearBlockForAsync/StmTxn.cancelWatches already settle that shape
+REMOVED. Regression drives actual MI delivery+cleanup; positives cover
+unmasked watch-less and watched MI delivery with no lost watches;
+negative proves MASKED_UNINTERRUPTIBLE leaves the park pending/untouched.
 """
 from __future__ import annotations
 import os, shutil, subprocess, tempfile, unittest
@@ -45,18 +53,27 @@ class TriadTests(unittest.TestCase):
         self.assertIn("ok reg-watchless-group-settles", out)
         self.assertIn("ok reg-cancel-null-noop", out)
         self.assertIn("ok reg-watchless-double-cancel", out)
+        for leg in ("reg-mi-watchless-interruptible", "reg-mi-watchless-deliverable",
+                    "reg-mi-watchless-delivers", "reg-mi-watchless-cleanup"):
+            self.assertIn("ok " + leg, out)
         src = (RTS_SRC / "Stm.java").read_text(encoding="utf-8")
         self.assertIn("watch-less", src)
+        harness = (RTS_SRC / "AsyncHarness.java").read_text(encoding="utf-8")
+        self.assertIn("block instanceof StmRetryGroup", harness)
 
     def test_positive(self) -> None:
         out = _run(self)
         self.assertIn("ok pos-cancel-settles", out)
         self.assertIn("ok pos-claimed-wake-survives", out)
+        for leg in ("pos-unmasked-watchless-delivers", "pos-unmasked-watchless-cleanup",
+                    "pos-watched-delivers-cleanup"):
+            self.assertIn("ok " + leg, out)
         self.assertIn("w308-stm-retry PASS", out)
 
     def test_negative_and_hygiene(self) -> None:
         out = _run(self)
-        for leg in ("neg-edge-null-waiter/kind", "neg-rerun-null-parent", "neg-handler-null-raised"):
+        for leg in ("neg-edge-null-waiter/kind", "neg-rerun-null-parent", "neg-handler-null-raised",
+                    "neg-mu-watchless-refuses", "neg-mu-watchless-untouched"):
             self.assertIn("ok " + leg, out)
         self.assertLessEqual(len(Path(__file__).read_text().splitlines()), 140)
 
