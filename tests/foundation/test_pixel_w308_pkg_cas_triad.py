@@ -99,7 +99,8 @@ class W308PkgCasTriad(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ghc = shutil.which("ghc"); assert ghc, "ghc 9.14 not on PATH"
-        cls.td = Path(tempfile.mkdtemp(prefix="w308-", dir="/tmp"))
+        # The compiler sandbox grants writes only in the assigned scratch tree.
+        cls.td = Path(tempfile.mkdtemp(prefix="w308-"))
         cls.addClassCleanup(shutil.rmtree, cls.td, ignore_errors=True)
         src = cls.td / "Harness.hs"; src.write_text(HARNESS, encoding="utf-8")
         cls.exe = cls.td / "harness"
@@ -119,6 +120,10 @@ class W308PkgCasTriad(unittest.TestCase):
                            text=True, timeout=120, env=clean_env())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
+    def test_harness_uses_runner_scratch(self):
+        self.assertEqual(self.td.resolve().parent, Path(tempfile.gettempdir()).resolve())
+        self.assertTrue(self.pack.is_file())
+
     def test_regression_epoch_and_semhash_aliasing(self):
         self.assertIn("checks=ok", self.checks_out)
     def test_positive_canonical_roundtrip(self):
