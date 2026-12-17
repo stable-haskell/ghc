@@ -87,7 +87,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (unless, when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, bracketOnError, throwIO, try)
+import Control.Exception (IOException, SomeException, bracketOnError, finally, throwIO, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, stripPrefix)
@@ -4320,8 +4320,21 @@ compileJvmArchive RtsAbiBridge jobs modules =
 -- any unreadable, empty, corrupt or empty-index archive. Called
 -- before source capture and before any output write on both doors.
 loadBootJarIndex :: Maybe FilePath -> IO (Maybe [LM.Manifest])
-loadBootJarIndex Nothing = pure Nothing
-loadBootJarIndex (Just path) = do
+loadBootJarIndex = loadBootJarIndexOn False
+
+-- | 'loadBootJarIndex' with the boot-index phase bracketed by
+-- archive-timing events when the flag is set (see Note [Archive
+-- timing integration] and Note [Testsuite production-path timing
+-- phases] below). The read and index parse run inside the bracket,
+-- and a refusal still emits the @end@ line before the process
+-- exits. Semantics, diagnostics and results are otherwise identical.
+loadBootJarIndexOn :: Bool -> Maybe FilePath -> IO (Maybe [LM.Manifest])
+loadBootJarIndexOn _timing Nothing = pure Nothing
+loadBootJarIndexOn timing (Just path) =
+  timedGhcdPhase timing "boot-index" (loadBootJarIndexJust path)
+
+loadBootJarIndexJust :: FilePath -> IO (Maybe [LM.Manifest])
+loadBootJarIndexJust path = do
   r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
   case r of
     Left e -> refuseBackend ("--boot-jar: cannot read " ++ path ++ ": " ++ show e) >> exitFailure
@@ -4354,12 +4367,59 @@ loadBootJarIndex (Just path) = do
 -- See Note [Archive phase timing (instrumentation only)] in
 -- 'JvmProductionLower'.
 
+-- Note [Testsuite production-path timing phases]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The archive phases above attribute lowering time once capture
+-- has produced modules, but a testsuite production compile that
+-- times out before lowering (the T8431 shape: a bare @-c@ of a
+-- one-token parse error killed with empty stderr) leaves no phase
+-- attribution at all. On the @--make@ production doors only
+-- (@makeMain@ boot-app and boot-lib modes -- the lanes the
+-- testsuite adapter drives), three further phases bracket the
+-- observable pre-lowering work in this module, under the same
+-- @GHC_JVM_ARCHIVE_TIMING=1@ protocol and line format:
+-- @preflight@ (the post-classification root-identity and
+-- duplicate checks in 'makeGraphMain'/'makeProductionNoLink'),
+-- @boot-index@ ('loadBootJarIndexOn', including the archive read;
+-- on the boot-app door the single snapshot read that supplies the
+-- same index), and @capture@ (the pinned GHC capture calls).
+-- Each bracket emits its @end@ line from a 'finally' handler, so
+-- a failed frontend -- a capture abort or a boot-index refusal
+-- exiting nonzero -- still logs the completed phase before the
+-- process exits, and a @start@ line flushed before the work
+-- survives a later timeout kill. Doors that never classify as
+-- @--make@ production (the direct @--target=jvm@ door, no-code and
+-- Backpack doors, the resident daemon) keep the untimed
+-- 'loadBootJarIndex' and capture call sites, so their timing
+-- output is unchanged. Instrumentation only: no result,
+-- diagnostic, ordering or output change, with or without timing.
+
+-- | The archive-timing gate: exact env value @1@ only.
+archiveTimingOn :: IO Bool
+archiveTimingOn = (== Just "1") <$> lookupEnv "GHC_JVM_ARCHIVE_TIMING"
+
+-- | Bracket an action with @start@\/@end@ archive-timing events
+-- when enabled; run it untouched when disabled. The @end@ line is
+-- emitted in a 'finally' handler, so exits and exceptions from
+-- the action (capture aborts, refusals) still log the phase and
+-- propagate unchanged. See Note [Testsuite production-path
+-- timing phases].
+timedGhcdPhase :: Bool -> String -> IO a -> IO a
+timedGhcdPhase False _phase action = action
+timedGhcdPhase True phase action = do
+  t0 <- atNowNs ioArchiveTimer
+  atEmit ioArchiveTimer (archiveTimingEvent "start" phase "" t0 0 Nothing)
+  let ending = do
+        t1 <- atNowNs ioArchiveTimer
+        atEmit ioArchiveTimer (archiveTimingEvent "end" phase "" t1 (t1 - t0) Nothing)
+  action `finally` ending
+
 -- | Production archive lowering against a prebuilt boot index.
 -- See Note [Goal 0037 --boot-jar production boot index] and
 -- Note [Archive timing integration].
 compileJvmArchiveWith :: [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
 compileJvmArchiveWith manifests modules = do
-  timingOn <- (== Just "1") <$> lookupEnv "GHC_JVM_ARCHIVE_TIMING"
+  timingOn <- archiveTimingOn
   lowered <- if timingOn
     then lowerProductionArchiveWithTimed ioArchiveTimer manifests (map lambdaLift modules)
     else pure (lowerProductionArchiveWith manifests (map lambdaLift modules))
@@ -4391,7 +4451,7 @@ compileJvmArchiveWith manifests modules = do
 -- | 'compileJvmArchiveWith' carrying the optional checked-C binding.
 compileJvmArchiveWithCheckedC :: Maybe CheckedCBinding -> [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
 compileJvmArchiveWithCheckedC binding manifests modules = do
-  timingOn <- (== Just "1") <$> lookupEnv "GHC_JVM_ARCHIVE_TIMING"
+  timingOn <- archiveTimingOn
   lowered <- if timingOn
     then lowerProductionArchiveWithTimedCheckedC binding ioArchiveTimer manifests (map lambdaLift modules)
     else pure (lowerProductionArchiveWithCheckedC binding manifests (map lambdaLift modules))
@@ -5562,12 +5622,17 @@ makeMain mroot raw = do
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the
   -- index-only load and never package.
+  -- See Note [Testsuite production-path timing phases]: on these
+  -- production doors the read is bracketed as @boot-index@.
+  timingOn <- archiveTimingOn
+  let tsTiming = timingOn && (bootAppMode || bootLibMode)
   (mBoot, mSnap) <- case (bootAppMode, ccBootJar cfg) of
     (True, Just bootPath) -> do
-      snap <- loadPinnedProductionJarSnapshot bootPath >>= eitherOrRefuse
+      snap <- timedGhcdPhase tsTiming "boot-index"
+                (loadPinnedProductionJarSnapshot bootPath) >>= eitherOrRefuse
       pure (Just (pjsManifests snap), Just snap)
     _other -> do
-      ms <- loadBootJarIndex (ccBootJar cfg)
+      ms <- loadBootJarIndexOn tsTiming (ccBootJar cfg)
       pure (ms, Nothing)
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
   -- See Note [Production --make -c single load].
@@ -5594,7 +5659,11 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       wd = workingDirOfFlags (ccFrontendFlags cfg)
       discDirs = map (offsetByWorkingDir wd) searchDirs
       discRoots = map (offsetByWorkingDir wd) hsInputs
-  when productionLink $ checkProductionRootDuplicates discRoots
+  -- See Note [Testsuite production-path timing phases].
+  timingOn <- archiveTimingOn
+  when productionLink $
+    timedGhcdPhase (timingOn && productionLink) "preflight"
+      (checkProductionRootDuplicates discRoots)
   (topo, byName, rootNames) <-
     if productionLink
       then pure ([], Map.empty, [])
@@ -5654,7 +5723,14 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- 'ccIncludeDirs'). The explicit-output production link takes
       -- the same canonical roots (see Note [Production executable roots]); only non-production lanes keep the
       -- whole discovered topo.
-      modules <- if ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg
+      -- See Note [Testsuite production-path timing phases]: the
+      -- capture bracket covers the pinned frontend call on the
+      -- production/testsuite branches (including the canonical-root
+      -- dedup that feeds it); the deferred non-production branch
+      -- keeps the untimed call. A capture abort exits inside the
+      -- bracket, so the @capture@ end line is still emitted.
+      modules <- timedGhcdPhase (timingOn && bootAppMode) "capture" $
+        if ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg
         then do
           -- See Note [Auto-link graph report]. Bare --make passes the
           -- target list intact so depanal can diagnose repeated roots
@@ -5933,12 +6009,17 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
       -- under a -working-dir.  Flags stay lane-local;
       -- verbosity/trust stripping is the cache's.
       searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
-  idents <- mapM canonFileIdent actualRoots >>= eitherOrRefuse . sequence
-  case firstSame sameRoot idents of
-    Just ((p1, _, _), (p2, _, _)) ->
-      refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
-                     ++ " are the same file") >> exitFailure
-    Nothing -> pure ()
+  -- See Note [Testsuite production-path timing phases]: this lane
+  -- is the --make -c production door, so its root-identity
+  -- preflight is bracketed (refusals still emit the end line).
+  timingOn <- archiveTimingOn
+  timedGhcdPhase timingOn "preflight" $ do
+    idents <- mapM canonFileIdent actualRoots >>= eitherOrRefuse . sequence
+    case firstSame sameRoot idents of
+      Just ((p1, _, _), (p2, _, _)) ->
+        refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
+                       ++ " are the same file") >> exitFailure
+      Nothing -> pure ()
   ms <- case mBoot of
     Just manifests -> pure manifests
     Nothing -> refuseBackend "make: --boot-jar index missing" >> exitFailure
@@ -5969,8 +6050,9 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
       rootCfg = cfg { ccIncludeDirs = searchDirs
                     , ccFrontendFlags = ccFrontendFlags cfg
                                         ++ lookupFlags }
-  modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
-               cliCaptureAbort rootCfg hsInputs >>= eitherOrRefuse
+  modules <- timedGhcdPhase timingOn "capture"
+               (capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
+                cliCaptureAbort rootCfg hsInputs) >>= eitherOrRefuse
   got <- readIORef reported
   (sourcePaths, rows, boots) <- case got of
     Just (Right rs) -> pure rs
