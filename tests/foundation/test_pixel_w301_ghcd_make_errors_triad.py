@@ -28,11 +28,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GHC = Path(os.environ.get("GHC_JVM_EXE_GHC", ROOT / ".build/goal0037/stage1/ghc"))
-LIBDIR = os.environ.get(
-    "GHC_JVM_GHC_LIBDIR",
-    subprocess.run(["/Users/angerman/.ghcup/bin/ghc-9.14.1", "--print-libdir"],
-                   capture_output=True, text=True).stdout.strip()
-    if Path("/Users/angerman/.ghcup/bin/ghc-9.14.1").exists() else "")
+# Honor the selected stage's libdir. Avoid probing a developer-local
+# installation at import time, including when the caller supplied a pin.
+LIBDIR = os.environ.get("GHC_JVM_GHC_LIBDIR")
 
 
 def run(args, cwd):

@@ -5682,11 +5682,7 @@ pickMakeEntry entrySet defEntry modules
       (n : _n) -> n
       [] -> defEntry
   where
-    names = [ miName (binderIdent b)
-            | mm <- modules
-            , MBindGroup _rec binds <- mstgItems mm
-            , MstgBind b _rhs <- binds
-            ]
+    names = topBinderNames modules
 
 -- | The @--make@\/@-c@ door. See Note [W272 --make source-graph dispatch].
 makeMain :: Maybe FilePath -> [String] -> IO ()
