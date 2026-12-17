@@ -134,12 +134,37 @@ class Jarstamp70Triad(unittest.TestCase):
                       "production boot companion", problems)
 
     def test_negative_duplicate_module_refuses(self):
+        # Genuine same-unit duplicate: a second copy of the exact
+        # spec document (same filename, same registered unit
+        # ghc-internal) under a different directory. The former
+        # ghc-internal-9.1401_-prefixed spelling was not a
+        # registered identity for this bare spec row.
         present = [self.dir / n for n in self.expected]
-        present.append(shaped_doc(self.dir / f"ghc-internal-9.1401_{FIRST_SPEC}"))
+        present.append(shaped_doc(self.dir / "dup" / FIRST_SPEC))
         problems = self.gate(present=present)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith(
             "duplicate-module:GHC.Internal.Conc.Bound"))
+
+    def test_positive_distinct_registered_units_share_module(self):
+        # Approved named-unit policy: two separately verified
+        # registered unit ids may share a module (filepath vs the
+        # template-haskell vendored copy of System.FilePath).
+        docs = [shaped_doc(self.dir / "a" /
+                           "filepath-1.5.4.0_System.FilePath.jstg.json"),
+                shaped_doc(self.dir / "b" /
+                           "template-haskell-2.24.0.0_System.FilePath.jstg.json")]
+        self.assertEqual(jar.doc_identity_problems(docs), [])
+
+    def test_negative_same_unit_duplicate_refuses(self):
+        docs = [shaped_doc(self.dir / "a" /
+                           "filepath-1.5.4.0_System.FilePath.jstg.json"),
+                shaped_doc(self.dir / "b" /
+                           "filepath-1.5.4.0_System.FilePath.jstg.json")]
+        problems = jar.doc_identity_problems(docs)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith(
+            "duplicate-module:System.FilePath"))
 
 
 if __name__ == "__main__":

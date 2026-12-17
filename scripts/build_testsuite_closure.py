@@ -72,7 +72,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # every recipe invokes ``exe:ghc --ghc-libdir <pinned libdir>
 # --jstg-out <stage> ...`` and never requires or invokes the legacy
 # bootstrap ``ghc-jvm-frontend``. Its stamp is a fresh cryptographic
-# version (``closure-frontend-exe-unified-3``) hashing the exe bytes,
+# version (``closure-frontend-exe-unified-4``) hashing the exe bytes,
 # the pinned oracle identity, the pinned libdir path AND its
 # ``settings``/``package.conf.d`` contents, the argv recipe tag and
 # this file's bytes, so an old dual-provider
@@ -1163,15 +1163,21 @@ def exact_unit_map(libdir,
 
 
 def unified_producer_fingerprint(exe: Path | None,
-                                 libdir: Path | None = None) -> str | None:
+                                 libdir: Path | None = None,
+                                 hsc2hs_bin: Path | None = None,
+                                 hsc_template: Path | None = None) -> str | None:
     """Fresh stamp identity for the ``exe:ghc``-as-producer route.
 
     Hashes the stage1 exe bytes, the pinned oracle (``PINNED_GHC``)
     path and bytes, the ``--ghc-libdir`` value plus the contents of
     its ``settings`` file and ``package.conf.d/*.conf`` entries, the
-    ``--ghc-libdir ... --jstg-out`` argv recipe tag and this
-    builder's own bytes under the fresh
-    ``closure-frontend-exe-unified-3`` domain, so a legacy
+    ``--ghc-libdir ... --jstg-out`` argv recipe tag, the resolved
+    `hsc2hs` executable and `template-hsc.h` path/bytes (whose
+    spelling behaviour is load-bearing for generated `.hs`
+    locations), and this builder's own bytes under the fresh
+    ``closure-frontend-exe-unified-4`` domain (bumped when hsc2hs
+    staging moved to the normative relative ``libraries/...``
+    spelling, invalidating absolute-path stamps), so a legacy
     dual-provider stamp (``closure-frontend-exe-1``), a path-only
     unified-2 stamp, a single-provider stamp or a missing stamp can
     never match, and mutated libdir contents at the same path change
@@ -1197,7 +1203,7 @@ def unified_producer_fingerprint(exe: Path | None,
     if not lib.is_dir():
         return None
     digest = hashlib.sha256()
-    digest.update(b"closure-frontend-exe-unified-3\0")
+    digest.update(b"closure-frontend-exe-unified-4\0")
     digest.update(b"exe\0")
     digest.update(_sha256_file(exe_path).encode("ascii"))
     digest.update(b"\0")
@@ -1231,7 +1237,23 @@ def unified_producer_fingerprint(exe: Path | None,
     else:
         digest.update(b"absent\0")
     digest.update(b"producer\0--ghc-libdir\0--jstg-out\0")
-    digest.update(b"recipe\0")
+    digest.update(b"hsc2hs\0")
+    tool = hsc2hs_bin if hsc2hs_bin is not None else _find_hsc2hs()
+    if tool is not None and Path(tool).is_file():
+        digest.update(str(Path(tool).resolve()).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(_sha256_file(Path(tool)).encode("ascii"))
+    else:
+        digest.update(b"absent")
+    digest.update(b"\0hsc2hs-template\0")
+    template = hsc_template if hsc_template is not None else _hsc_template()
+    if template is not None and Path(template).is_file():
+        digest.update(str(Path(template).resolve()).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(_sha256_file(Path(template)).encode("ascii"))
+    else:
+        digest.update(b"absent")
+    digest.update(b"\0recipe\0")
     digest.update(_sha256_file(Path(__file__).resolve()).encode("ascii"))
     return digest.hexdigest()
 
@@ -1521,21 +1543,38 @@ def _find_hsc2hs() -> Path | None:
     `.hsc` to a generated `.hs`. Preference: `$HSC2HS_BIN`, the pinned
     oracle's libdir bin, PATH, then a stock ghc-9.14 store closure.
     """
+    def _resolved(cand: Path) -> Path | None:
+        # Validate a resolved executable: a regular, executable file
+        # made absolute now (against the builder cwd), never a
+        # relative spelling that breaks under the isolated hsc cwd.
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand.resolve()
+        except OSError:
+            pass
+        return None
+
     override = os.environ.get("HSC2HS_BIN", "")
-    if override and Path(override).is_file():
-        return Path(override)
+    if override:
+        found = _resolved(Path(override))
+        if found is not None:
+            return found
     oracle = PINNED_GHC.parent.parent
     for cand in sorted(oracle.glob("lib/*/bin/hsc2hs")) + sorted(
             oracle.glob("lib/ghc-*/bin/hsc2hs")):
-        if cand.is_file():
-            return cand
+        found = _resolved(cand)
+        if found is not None:
+            return found
     on_path = shutil.which("hsc2hs")
     if on_path:
-        return Path(on_path)
+        found = _resolved(Path(on_path))
+        if found is not None:
+            return found
     try:
         for cand in sorted(Path("/nix/store").glob("*-ghc-9.14.1/bin/hsc2hs")):
-            if cand.is_file():
-                return cand
+            found = _resolved(cand)
+            if found is not None:
+                return found
     except OSError:
         pass
     return None
@@ -1544,6 +1583,143 @@ def _find_hsc2hs() -> Path | None:
 def _hsc_template() -> Path | None:
     cand = PINNED_GHC.parent.parent / "lib" / "template-hsc.h"
     return cand if cand.is_file() else None
+
+
+def _invoke_hsc2hs(hargv: list[str], gen: Path, cwd: str) -> None:
+    """A failed preprocessing attempt must leave no usable Haskell target."""
+    try:
+        gen.unlink(missing_ok=True)
+        subprocess.run(hargv, check=True, capture_output=True,
+                       text=True, timeout=300, cwd=cwd)
+        if gen.is_symlink() or not gen.is_file() or not gen.stat().st_size:
+            raise ValueError(f"hsc2hs emitted no regular output at {gen}")
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        try:
+            gen.unlink(missing_ok=True)
+        except OSError as cleanup:
+            raise ValueError(f"cannot discard hsc2hs output {gen}: {cleanup}") from exc
+        # TimeoutExpired may carry bytes even with text=True.
+        detail = (getattr(exc, "stderr", None) or "")[-400:]
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
+        raise ValueError(f"hsc2hs failed for {gen}: {exc} {detail}".rstrip()) from exc
+
+
+def _preprocess_hsc_modules(
+    gen_specs: list[tuple[str, str, Path, str]], *,
+    unit_id: str, gen_root: Path, hsc2hs: Path | None,
+    template: Path | None, inc_dirs: list[str],
+    required_mods: set[str],
+) -> None:
+    """Preprocess every `.hsc` in `gen_specs` into fresh `gen_root`.
+
+    Note [hsc retry salvage]: a full-unit batch requires every module
+    (`required_mods` is the whole batch), so the first generation
+    failure fails the batch closed and the caller retries per module.
+    A per-module retry passes the full unit as `gen_specs` (so same-unit
+    imports resolve via the generated `-i` root) but requires only its
+    target module: a different, optional sibling whose generation
+    fails is discarded and skipped loudly, letting the retry generate
+    and compile its independent target instead of being poisoned by
+    the sibling (regression: the fail-fast batch path aborted every
+    retry at the first bad sibling before the frontend ever ran).
+    A target failure always raises. Failed output is discarded in
+    both cases, so no stale or partial generated `.hs` can be picked
+    up through the fresh per-attempt `gen_root`.
+    """
+    for _out_name, _unit, pkg_root, mod_name in gen_specs:
+        src = _oot_module_source(pkg_root, unit_id, mod_name)
+        if src is None or src.suffix != ".hsc":
+            continue
+        gen = gen_root / (mod_name.replace(".", "/") + ".hs")
+        try:
+            hsc_cwd, hsc_rel = _prepare_hsc_relative_source(
+                src, pkg_root, unit_id, mod_name, gen_root / "hsc-cwd")
+            macros = _unit_cabal_macros(unit_id)
+            paths = [hsc2hs, gen, template, macros, *inc_dirs]
+            if hsc2hs is None or any(path is not None and not Path(path).is_absolute()
+                                     for path in paths):
+                raise ValueError(f"missing hsc2hs or relative tool/header/output for {src}")
+            try:
+                gen.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ValueError(f"cannot prepare hsc2hs target {gen}: {exc}") from exc
+            hargv = [str(hsc2hs)]
+            if template is not None:
+                hargv.append("--template=%s" % template)
+            if macros is not None:
+                hargv.append(f"--include={macros}")
+            hargv += [f"-I{inc}" for inc in inc_dirs]
+            hargv += [str(hsc_rel), "-o", str(gen)]
+            _invoke_hsc2hs(hargv, gen, cwd=str(hsc_cwd))
+        except (ValueError, OSError) as exc:
+            # Discard any partial/stale output first (a sibling's
+            # leftover could otherwise be picked up via `-i{gen_root}`);
+            # failing to discard fails closed either way.
+            try:
+                gen.unlink(missing_ok=True)
+            except OSError as cleanup:
+                raise ValueError(
+                    f"cannot discard hsc2hs output {gen}: {cleanup}") from exc
+            if mod_name in required_mods:
+                if isinstance(exc, ValueError):
+                    raise
+                raise ValueError(f"hsc2hs failed for {gen}: {exc}") from exc
+            print("build_testsuite_closure: hsc2hs refused %s (%s): %s; "
+                  "skipping optional sibling for %s"
+                  % (src, unit_id, exc, ", ".join(sorted(required_mods))),
+                  file=sys.stderr)
+
+
+def _prepare_hsc_relative_source(
+    src: Path, pkg_root: Path, unit_id: str, mod_name: str, cwd_root: Path,
+) -> tuple[Path, Path]:
+    """Give hsc2hs the source spelling used by GHC in HasCallStack.
+
+    Note [Source locations in preprocessed library modules]
+    hsc2hs records its input path in LINE pragmas. The package can live
+    under a checkout, store path or extracted tarball. Use the registered
+    library root plus the actual package source subdirectory, e.g.
+    libraries/time/lib. Keep that spelling independent of the cache path.
+    Only stage the input. Headers still come from the original package.
+    """
+    roots = {Path(root) for _, unit, root, mod in CLOSURE_SPECS
+             if (unit, mod) == (unit_id, mod_name)}
+    if len(roots) != 1:
+        raise ValueError(f"expected one source root for {unit_id}:{mod_name}")
+    root = roots.pop()
+    if root.parts[:1] != ("libraries",) or ".." in root.parts:
+        raise ValueError(f"invalid library source root {root}")
+    try:
+        if src.is_symlink() or not src.is_file():
+            raise ValueError(f"expected a regular .hsc input at {src}")
+        pkg = pkg_root.resolve(strict=True)
+        rel = src.resolve(strict=True).relative_to(pkg)
+        stem = Path(mod_name.replace(".", "/") + ".hsc")
+        if rel not in {(base / stem).relative_to(pkg)
+                       for base in _oot_bases(pkg, unit_id)}:
+            raise ValueError(f"{src} does not match {unit_id}:{mod_name}")
+        spelling = root / rel
+        dest = cwd_root / spelling
+        # The builder owns the fresh temporary directory. Never follow
+        # links inside it or replace a different input on a retry.
+        parent = cwd_root
+        for part in (".", *spelling.parts[:-1]):
+            parent /= part
+            if parent.is_symlink():
+                raise ValueError(f"symlink in hsc2hs staging path {parent}")
+            parent.mkdir(exist_ok=True)
+        if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+            raise ValueError(f"invalid hsc2hs input destination {dest}")
+        digest = _sha256_file(src)
+        if not dest.exists():
+            with src.open("rb") as source, dest.open("xb") as target:
+                shutil.copyfileobj(source, target)
+        if _sha256_file(dest) != digest:
+            raise ValueError(f"conflicting hsc2hs inputs at {spelling}")
+        return cwd_root, spelling
+    except OSError as exc:
+        raise ValueError(f"cannot stage {src} for hsc2hs: {exc}") from exc
 
 
 def _unit_cabal_macros(unit_id: str) -> Path | None:
@@ -3244,37 +3420,24 @@ def ensure_testsuite_closure(build: Path | None = None,
                 if inc not in seen_incs:
                     seen_incs.add(inc); inc_dirs.append(inc)
             targets = []
-            gen_root = tmp_path / "hsc-gen" / unit_id
-            gen_root.mkdir(parents=True, exist_ok=True)
+            # See Note [Source locations in preprocessed library modules].
+            # Each batch and per-module retry gets a fresh generation
+            # directory. A refused sibling cannot be picked up by -i.
+            try:
+                gen_root = Path(tempfile.mkdtemp(prefix="hsc-gen-", dir=tmp_path))
+            except OSError as exc:
+                raise ValueError(f"cannot create hsc2hs staging directory: {exc}") from exc
             hsc2hs = _find_hsc2hs() if unit_id in OOT_HSC_UNITS else None
             template = _hsc_template()
-            # Per-module retries pass the full unit as gen_specs so every
-            # sibling `.hsc` is preprocessed into gen_root (the frontend
-            # cannot read the pkg-root `.hsc` files as sources).
-            for _out_name, _unit, pkg_root, mod_name in (gen_specs or batch):
-                src = _oot_module_source(pkg_root, unit_id, mod_name)
-                if src is not None and src.suffix == ".hsc":
-                    if hsc2hs is None:
-                        raise subprocess.CalledProcessError(
-                            127, "hsc2hs (required for %s)" % src)
-                    gen = gen_root / (mod_name.replace(".", "/") + ".hs")
-                    gen.parent.mkdir(parents=True, exist_ok=True)
-                    hargv = [str(hsc2hs)]
-                    if template is not None:
-                        hargv.append("--template=%s" % template)
-                    macros = _unit_cabal_macros(unit_id)
-                    if macros is not None:
-                        hargv.append(f"--include={macros}")
-                    hargv += [f"-I{inc}" for inc in inc_dirs]
-                    hargv += [str(src), "-o", str(gen)]
-                    try:
-                        subprocess.run(hargv, check=True, capture_output=True,
-                                       text=True, timeout=300)
-                    except subprocess.CalledProcessError as exc:
-                        print("build_testsuite_closure: hsc2hs refused %s "
-                              "(%s): %s" % (src, unit_id,
-                                           ((exc.stderr or "")[-400:])),
-                              file=sys.stderr)
+            # See Note [hsc retry salvage]: this invocation requires
+            # exactly its `batch` targets. A full batch therefore
+            # fails closed on any sibling, while a per-module retry
+            # (`batch=[spec]`, `gen_specs=batch`) skips a different
+            # optional sibling so its independent target can generate.
+            _preprocess_hsc_modules(
+                gen_specs or batch, unit_id=unit_id, gen_root=gen_root,
+                hsc2hs=hsc2hs, template=template, inc_dirs=inc_dirs,
+                required_mods={mod for _o, _u, _r, mod in batch})
             for _out_name, _unit, pkg_root, mod_name in batch:
                 src = _oot_module_source(pkg_root, unit_id, mod_name)
                 if src is not None and src.suffix == ".hsc":
