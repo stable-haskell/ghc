@@ -72,6 +72,7 @@ import GHC.Driver.Session
   , flagSuggestions
   , gopt
   , gopt_set
+  , gopt_unset
   , pgm_L
   )
 import GHC.Settings (ToolSettings (toolSettings_pgm_L))
@@ -544,7 +545,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     (depErrs, graph0) <- case bootOnlySummaries of
                            Just _ -> pure (emptyMessages, bootOnlyGraph)
                            Nothing -> G.depanalE mkUnknownDiagnostic (Just logMessager) [] False
-    graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
+    (graph, privateByteCodeProviders) <-
+      either (liftIO . ioError . userError) pure (spliceGraph graph0)
     -- Note [Implicit-output link progress in capture]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     -- Capture always runs '-no-link', so the pinned downsweep adds
@@ -582,9 +584,17 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
           LibraryWithGraph _ -> messager
           Executable -> messager
           ExecutableWithGraph _ -> messager
+    -- See Note [Private splice bytecode progress].
+    let reportingMessager env idx recomp node
+          | Set.member (mkNodeKey node) privateByteCodeProviders =
+              loadMessager
+                (hscSetFlags
+                  (gopt_unset (hsc_dflags env) Opt_ByteCodeAndObjectCode) env)
+                idx recomp node
+          | otherwise = loadMessager env idx recomp node
     res <- case bootOnlySummaries of
              Just _ -> pure G.Succeeded
-             Nothing -> Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just loadMessager) graph
+             Nothing -> Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just reportingMessager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
     -- Note [Implicit output follows the pinned module graph]
     -- Match GHC.Driver.Make.guessOutputFile using the selected home
@@ -719,20 +729,37 @@ resolveCaptureUnlit libdir configured df
 -- let pinned GHC itself diagnose it in 'Make.load''; no custom
 -- diagnostic is invented and the interpreter refusal above keeps
 -- its precedence.
-spliceGraph :: ModuleGraph -> Either String ModuleGraph
+-- Note [Private splice bytecode progress]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @spliceGraph@ privately adds @Opt_ByteCodeAndObjectCode@ to
+-- providers lacking it, and the upsweep installs @ms_hspp_opts@
+-- as the reporting env, so pinned @showModMsg@ would append
+-- @interpreted@ where stock prints plain @( P.hs, P.o )@.
+-- It also returns those providers' 'NodeKey's; the
+-- @reportingMessager@ wrapper reports them through an env copy
+-- with the flag unset.  An explicit flag (session or
+-- @OPTIONS_GHC@, already in @ms_hspp_opts@) is user-owned and
+-- keeps the suffix.  Compilation graph and other output are
+-- unchanged; no progress text is synthesized or filtered.
+spliceGraph :: ModuleGraph -> Either String (ModuleGraph, Set.Set NodeKey)
 spliceGraph graph
-  | null consumers = Right graph
+  | null consumers = Right (graph, Set.empty)
   | any (gopt Opt_ExternalInterpreter . ms_hspp_opts) summaries =
       Left "capture: Template Haskell requires the in-process interpreter"
-  | hasCycle = Right graph
+  | hasCycle = Right (graph, Set.empty)
   | otherwise = do
       providers <- Set.unions <$> mapM dependencies consumers
-      let enable ms
-            | ms_hsc_src ms == HsSrcFile && Set.member (key ms) providers =
+      let isProvider ms =
+            ms_hsc_src ms == HsSrcFile && Set.member (key ms) providers
+          enable ms
+            | isProvider ms =
                 ms { ms_hspp_opts = gopt_set (gopt_set (ms_hspp_opts ms)
                        Opt_WriteIfSimplifiedCore) Opt_ByteCodeAndObjectCode }
             | otherwise = ms
-      pure (mapMG enable graph)
+          privatelyMarked = Set.fromList
+            [ key ms | ms <- summaries, isProvider ms
+            , not (gopt Opt_ByteCodeAndObjectCode (ms_hspp_opts ms)) ]
+      pure (mapMG enable graph, privatelyMarked)
   where
     summaries = mgModSummaries graph
     consumers = filter isTemplateHaskellOrQQNonBoot summaries

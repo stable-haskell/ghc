@@ -22,6 +22,10 @@ real ``PK``/``CAFEBABE`` jars. Interfaces are emitted only when a
 ``-c`` success carries jars but no ``.hi``.
 
 Negative (-): TH singleton self-import in stock self-cycle form.
+
+Progress triad: ``driver/T20696`` at ``-v1`` prints plain
+``( C.hs, C.o )``; a pragma in ``C`` alone keeps ``interpreted``;
+``ExtraConstraintsWildcardInTypeSpliceUsed`` byte-equals its golden.
 """
 from __future__ import annotations
 
@@ -36,10 +40,20 @@ from pathlib import Path
 TIMEOUT = 180
 
 DIAG = (
-    "-v0",
     "-fno-diagnostics-show-caret",
     "-fdiagnostics-color=never",
     "-fprint-error-index-links=never",
+)
+
+# Exact native -v1 progress for driver/T20696 (-c A.hs): C is B's
+# splice provider; stock T20696-static prints plain ( C.hs, C.o ).
+T20696_STDOUT = (
+    b"[1 of 3] Compiling C                ( C.hs, C.o )\n"
+    b"[2 of 3] Compiling B                ( B.hs, B.o )\n"
+    b"[3 of 3] Compiling A                ( A.hs, A.o )\n"
+)
+T20696_PRAGMA_STDOUT = T20696_STDOUT.replace(
+    b"( C.hs, C.o )", b"( C.hs, C.o, interpreted )"
 )
 
 PROVIDER = "module SpliceProvider where\nanswer :: Int\nanswer = 41\n"
@@ -97,6 +111,8 @@ class SpliceGraphInstalledTriad(unittest.TestCase):
         cls.ghc = Path(ghc_env)
         cls.boot = Path(boot_env)
         cls.upstream = Path(src_env) / "testsuite/tests/splice-imports"
+        cls.driver = Path(src_env) / "testsuite/tests/driver/T20696"
+        cls.partial = Path(src_env) / "testsuite/tests/partial-sigs/should_fail"
 
         _require(
             cls.ghc.is_absolute() and cls.ghc.is_file() and os.access(cls.ghc, os.X_OK),
@@ -109,6 +125,16 @@ class SpliceGraphInstalledTriad(unittest.TestCase):
 
         for name in ("T26087A.hs", "T26087B.hs", "T26087.stderr"):
             _require((cls.upstream / name).is_file(), f"upstream {name}")
+
+        for name in ("A.hs", "B.hs", "C.hs"):
+            _require((cls.driver / name).is_file(), f"upstream {name}")
+
+        for name in (
+            "ExtraConstraintsWildcardInTypeSplice.hs",
+            "ExtraConstraintsWildcardInTypeSpliceUsed.hs",
+            "ExtraConstraintsWildcardInTypeSpliceUsed.stderr",
+        ):
+            _require((cls.partial / name).is_file(), f"upstream {name}")
 
         cls.profile = os.environ.get(
             "GHC_JVM_TEST_COMPILER_PROFILE", ""
@@ -128,7 +154,7 @@ class SpliceGraphInstalledTriad(unittest.TestCase):
         path.mkdir(parents=True)
         return path
 
-    def compile_root(self, land, filename, *, with_hidir=False):
+    def compile_root(self, land, filename, *, with_hidir=False, verbosity="-v0"):
         argv = [
             str(self.ghc),
             "--make",
@@ -139,6 +165,7 @@ class SpliceGraphInstalledTriad(unittest.TestCase):
             "-c",
             filename,
             "-O0",
+            verbosity,
             *DIAG,
         ]
 
@@ -158,6 +185,10 @@ class SpliceGraphInstalledTriad(unittest.TestCase):
 
     def write(self, land, name, text):
         (land / name).write_text(text, encoding="utf-8")
+
+    def copy_upstream(self, land, src, *names):
+        for name in names:
+            (land / name).write_bytes((src / name).read_bytes())
 
     def classes_of(self, jar):
         _require(jar.read_bytes()[:4] == b"PK\x03\x04", jar.name)
@@ -267,6 +298,43 @@ class SpliceGraphInstalledTriad(unittest.TestCase):
         err = proc.stderr.decode("utf-8", "replace")
         self.assertIn("Lonely.hs: error: [GHC-92213]", err)
         self.assertIn("module ‘main:Lonely’ (Lonely.hs) imports itself", err)
+
+
+    def test_regression_t20696_static_progress_exact(self):
+        land = self.land("t20696")
+        self.copy_upstream(land, self.driver, "A.hs", "B.hs", "C.hs")
+        proc = self.compile_root(land, "A.hs", verbosity="-v1")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertEqual(proc.stderr, b"")
+        self.assertEqual(proc.stdout, T20696_STDOUT)
+        # A root -c emits one A.jar holding every imported class.
+        jars = sorted(land.rglob("A.jar"))
+        self.assertTrue(jars, "no A.jar")
+        for jar in jars:
+            self.assertTrue({"A", "B", "C"} <= self.classes_of(jar), jar.name)
+
+    def test_positive_t20696_pragma_c_keeps_interpreted(self):
+        land = self.land("t20696pragma")
+        self.copy_upstream(land, self.driver, "A.hs", "B.hs", "C.hs")
+        c_hs = (land / "C.hs").read_text(encoding="utf-8")
+        pragma = "{-# OPTIONS_GHC -fbyte-code-and-object-code #-}\n"
+        self.write(land, "C.hs", pragma + c_hs)
+        proc = self.compile_root(land, "A.hs", verbosity="-v1")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertEqual(proc.stderr, b"")
+        self.assertEqual(proc.stdout, T20696_PRAGMA_STDOUT)
+
+    def test_negative_extra_constraints_wildcard_exact_golden(self):
+        land = self.land("wildcard")
+        names = ("ExtraConstraintsWildcardInTypeSplice.hs",
+                 "ExtraConstraintsWildcardInTypeSpliceUsed.hs")
+        self.copy_upstream(land, self.partial, *names)
+        proc = self.compile_root(land, names[1], verbosity="-v1")
+        self.assertNotEqual(proc.returncode, 0)
+        golden_name = "ExtraConstraintsWildcardInTypeSpliceUsed.stderr"
+        self.assertEqual(proc.stdout + proc.stderr,
+                         (self.partial / golden_name).read_bytes())
+        self.assertEqual(sorted(land.rglob("*.jar")), [])
 
 
 if __name__ == "__main__":
