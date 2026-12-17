@@ -17,10 +17,15 @@ and malformed worker replies raise ``OSError`` with no replay
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import secrets
+import socket
 import stat
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,7 +39,7 @@ sys.modules[_spec.name] = pixel_mod
 _spec.loader.exec_module(pixel_mod)
 
 _FAKE_DAEMON = '''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 epoch = os.environ.get("GHC_JVM_PIXEL_EPOCH", "")
 if os.environ.get("GHC_JVM_PIXEL_SERVER") != "1" or len(epoch) != 64:
     sys.exit(2)
@@ -47,6 +52,9 @@ for line in sys.stdin.buffer:
     if count:
         with open(count, "a", encoding="utf-8") as fh:
             fh.write(req["id"] + "\\n")
+    delay = req.get("env", {}).get("PIXEL_TEST_SLEEP")
+    if delay:
+        time.sleep(float(delay))
     if req.get("env", {}).get("PIXEL_TEST_BAD") == "1":
         out.write(b"bogus\\n")
         out.flush()
@@ -105,6 +113,7 @@ class PixelDaemonTest(unittest.TestCase):
         _write(self.root, "libdir/package.conf.d/pkg.conf", b"name: x\n")
         (self.root / "jdk").mkdir(parents=True, exist_ok=True)
         self.count = self.root / "count.txt"
+        self._saved_grace = getattr(pixel_mod, "REPLY_WRITE_GRACE_S", 30.0)
         self._saved = (pixel_mod.SANDBOX, pixel_mod.STARTUP_TIMEOUT_S,
                        pixel_mod.REQUEST_TIMEOUT_S)
         pixel_mod.SANDBOX = str(self.sandbox)
@@ -114,6 +123,7 @@ class PixelDaemonTest(unittest.TestCase):
     def tearDown(self):
         (pixel_mod.SANDBOX, pixel_mod.STARTUP_TIMEOUT_S,
          pixel_mod.REQUEST_TIMEOUT_S) = self._saved
+        pixel_mod.REPLY_WRITE_GRACE_S = self._saved_grace
         self._td.cleanup()
 
     def _env(self, **overrides):
@@ -159,6 +169,39 @@ class PixelDaemonTest(unittest.TestCase):
         if not self.count.is_file():
             return 0
         return len(self.count.read_text(encoding="utf-8").splitlines())
+
+    def _wait_count(self, expected, timeout=10.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self._count_lines() >= expected:
+                return
+            time.sleep(0.02)
+        self.fail("fake worker did not start %d requests" % expected)
+
+    def _open_raw(self, driver, recv_buf=None, **env_overrides):
+        req_id = secrets.token_hex(16)
+        env = {k: v for k, v in driver.items()
+               if not k.startswith("GHC_JVM_PIXEL_")}
+        env.update(env_overrides)
+        payload = {
+            "id": req_id,
+            "epoch": driver[pixel_mod.CLIENT_EPOCH_ENV],
+            "cwd": str(Path.cwd()),
+            "args": self._argv()[4:],
+            "env": env,
+            "merged": False,
+            "exe": str(self.exe),
+            "profile": str(self.profile),
+        }
+        line = json.dumps(payload, sort_keys=True,
+                          separators=(",", ":")).encode("utf-8") + b"\n"
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if recv_buf is not None:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, recv_buf)
+        sock.settimeout(20.0)
+        sock.connect(driver[pixel_mod.PIXEL_ENDPOINT_ENV])
+        sock.sendall(line)
+        return sock, req_id
 
     def test_positive_pool_roundtrip_merged_and_split(self):
         env = self._env()
@@ -368,6 +411,182 @@ class PixelDaemonTest(unittest.TestCase):
                 pixel_mod.run_pixel_request(
                     self._argv(), huge, merged=False)
             self.assertEqual(self._count_lines(), 0)
+
+    def test_regression_client_disconnect_cancels_active_worker(self):
+        with pixel_mod.managed_pixel_pool(self._args(), self._env()) as d:
+            first, _first_id = self._open_raw(
+                d, PIXEL_TEST_SLEEP="20")
+            try:
+                self._wait_count(1)
+                second, _second_id = self._open_raw(
+                    d, PIXEL_TEST_SLEEP="20")
+                try:
+                    self._wait_count(2)
+                    first.close()
+                    started = time.monotonic()
+                    result = pixel_mod.run_pixel_request(
+                        self._argv(), d, merged=False)
+                    self.assertIsNotNone(result)
+                    self.assertEqual(result.stdout, b"out:Main.hs")
+                    self.assertLess(time.monotonic() - started, 8.0)
+                finally:
+                    second.close()
+            finally:
+                first.close()
+        self.assertEqual(self._count_lines(), 3)
+
+    def test_regression_client_disconnect_while_queued_never_runs(self):
+        with pixel_mod.managed_pixel_pool(self._args(), self._env()) as d:
+            first, _first_id = self._open_raw(
+                d, PIXEL_TEST_SLEEP="20")
+            second = queued = None
+            queued_id = ""
+            try:
+                self._wait_count(1)
+                second, _second_id = self._open_raw(
+                    d, PIXEL_TEST_SLEEP="20")
+                self._wait_count(2)
+                queued, queued_id = self._open_raw(
+                    d, PIXEL_TEST_SLEEP="20")
+                queued.close()
+                queued = None
+                time.sleep(0.6)
+                first.close()
+                started = time.monotonic()
+                result = pixel_mod.run_pixel_request(
+                    self._argv(), d, merged=False)
+                self.assertIsNotNone(result)
+                self.assertEqual(result.stdout, b"out:Main.hs")
+                self.assertLess(time.monotonic() - started, 8.0)
+            finally:
+                first.close()
+                if second is not None:
+                    second.close()
+                if queued is not None:
+                    queued.close()
+        text = self.count.read_text(encoding="utf-8")
+        self.assertEqual(len(text.splitlines()), 3)
+        self.assertNotIn(queued_id, text)
+
+    def test_regression_spawn_registered_before_ready_so_stop_kills_it(self):
+        binding = pixel_mod._resolve_binding(self._args(), self._env())
+        self.assertIsNotNone(binding)
+        epoch, records = pixel_mod._compute_epoch_snapshot(binding)
+        pool = pixel_mod._PixelPool(binding, self._env(), epoch, records)
+        pool.start()
+        initial = set(pool._workers)
+        real_compute = pixel_mod._validate_snapshot
+        entered = threading.Event()
+        release = threading.Event()
+        armed = threading.Event()
+
+        def blocking(_binding, snapshot):
+            if armed.is_set():
+                entered.set()
+                release.wait(timeout=10.0)
+            return real_compute(_binding, snapshot)
+
+        inflight = None
+        registered = 0
+        thread = threading.Thread(target=pool._replace_worker,
+                                  daemon=True)
+        try:
+            pixel_mod._validate_snapshot = blocking
+            armed.set()
+            thread.start()
+            self.assertTrue(entered.wait(timeout=10.0))
+            with pool._lock:
+                snapshot = list(pool._workers)
+            registered = len(snapshot)
+            new = [w for w in snapshot if w not in initial]
+            inflight = new[0] if new else None
+        finally:
+            pixel_mod._validate_snapshot = real_compute
+            release.set()
+            pool.stop()
+            thread.join(timeout=10.0)
+        self.assertEqual(registered, 3)
+        self.assertIsNotNone(inflight)
+        self.assertIsNotNone(inflight.proc.poll())
+        self.assertFalse(thread.is_alive())
+
+    def test_positive_fd_reader_owns_dup_and_close_is_idempotent(self):
+        read_fd, write_fd = os.pipe()
+        reader = pixel_mod._FdReader(read_fd)
+        os.close(read_fd)
+        try:
+            os.write(write_fd, b"hello\nworld")
+            os.close(write_fd)
+            write_fd = -1
+            self.assertEqual(
+                reader.readline(64, time.monotonic() + 5.0), b"hello\n")
+            self.assertEqual(
+                reader.read_exact(5, time.monotonic() + 5.0), b"world")
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            reader.close()
+        reader.close()
+        with self.assertRaises(OSError):
+            reader.readline(64, time.monotonic() + 5.0)
+
+    def test_deadline_for_a_peer_that_never_drains_the_frame(self):
+        # select() only promises some space. A large blocking write can
+        # sleep past its deadline while the peer keeps the socket open.
+        writer, reader = socket.socketpair()
+        with writer, reader:
+            writer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+            pixel_mod._write_all(writer.fileno(), b"yes", time.monotonic() + 2)
+            self.assertEqual(reader.recv(3), b"yes")
+            timer = threading.Timer(2.0, reader.close)
+            timer.start()
+            try:
+                with self.assertRaisesRegex(OSError, "timed out"):
+                    pixel_mod._write_all(writer.fileno(), b"x" * 1048576,
+                                         time.monotonic() + 0.1)
+            finally:
+                timer.cancel()
+                timer.join(3)
+            self.assertGreater(reader.fileno(), -1)
+
+    def test_regression_partial_reply_never_appends_error_frame(self):
+        # Deterministically simulate a slow reader exhausting the
+        # reply-write deadline mid-frame: the first result-frame
+        # write lands 100 bytes and then fails.  The broker must
+        # close without appending a pixel-error frame (the client
+        # would count those bytes as stdout/stderr body).
+        real_write = pixel_mod._write_all
+        state = {"sabotaged": False}
+
+        def flaky_write(fd, data, deadline, cancel_fd=None):
+            if not state["sabotaged"] and \
+                    data[:14] == b"pixel-result-v":
+                state["sabotaged"] = True
+                real_write(fd, data[:100], deadline, cancel_fd)
+                raise OSError("pixel daemon: timed out writing worker")
+            return real_write(fd, data, deadline, cancel_fd)
+
+        pixel_mod._write_all = flaky_write
+        try:
+            with pixel_mod.managed_pixel_pool(
+                    self._args(), self._env()) as d:
+                sock, req_id = self._open_raw(d)
+                try:
+                    data = b""
+                    while True:
+                        chunk = sock.recv(65536)
+                        if not chunk:
+                            break
+                        data += chunk
+                finally:
+                    sock.close()
+        finally:
+            pixel_mod._write_all = real_write
+        self.assertTrue(state["sabotaged"])
+        self.assertEqual(len(data), 100)
+        self.assertTrue(data.startswith(
+            b"pixel-result-v1 " + req_id.encode("ascii") + b" "))
+        self.assertNotIn(b"pixel-error-v1", data)
 
 
 if __name__ == "__main__":

@@ -101,6 +101,8 @@ STARTUP_TIMEOUT_S = 120.0
 REQUEST_TIMEOUT_S = 630.0
 CONNECT_TIMEOUT_S = 10.0
 STOP_TIMEOUT_S = 10.0
+REPLY_WRITE_GRACE_S = 30.0
+_QUEUE_POLL_S = 0.1
 
 _ID_RE = re.compile(r"[0-9a-f]{32}")
 _EPOCH_RE = re.compile(r"[0-9a-f]{64}")
@@ -557,27 +559,86 @@ def _resolve_binding(args: object, env: Mapping[str, str]):
                     prefix_boot=prefix_boot)
 
 
+def _client_gone(fd) -> bool:
+    """True when the client socket is readable at EOF/HUP or invalid.
+
+    The broker protocol is one request line followed by silence from
+    the client, so any readability after admission means the client
+    has closed (EOF) or errored; there is never legitimate extra data.
+    """
+    try:
+        fd = int(fd)
+    except (TypeError, ValueError):
+        return False
+    if fd < 0:
+        return False
+    import select
+    try:
+        ready, _, _ = select.select([fd], [], [], 0)
+    except (OSError, ValueError):
+        return True
+    return bool(ready)
+
+
 class _FdReader:
-    """Deadline-bounded buffered reader over a raw pipe/socket fd."""
+    """Deadline-bounded buffered reader over a dup'd pipe/socket fd.
+
+    The reader owns an ``os.dup`` of the caller's fd, so closing the
+    caller's file object (e.g. ``proc.stdout`` in ``_Worker.kill``)
+    can never close the numeric fd an active reader is selecting or
+    reading on; only :meth:`close` on this reader retires its dup.
+    """
 
     def __init__(self, fd: int) -> None:
-        self._fd = fd
+        self._fd = os.dup(fd)
         self._buf = bytearray()
+        self._closed = False
+        self._close_lock = threading.Lock()
 
-    def _fill(self, deadline: float) -> None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise OSError("pixel daemon: timed out reading worker")
+    def close(self) -> None:
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            fd = self._fd
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def _fill(self, deadline: float, cancel_fd=None) -> None:
+        # Never hand a concurrently closed fd number back to read().
+        # The operation owns its reference across select and read, while
+        # shutdown can still terminate the child to wake this reader.
         import select
-        ready, _, _ = select.select([self._fd], [], [], remaining)
-        if not ready:
-            raise OSError("pixel daemon: timed out reading worker")
-        chunk = os.read(self._fd, 65536)
+        with self._close_lock:
+            if self._closed:
+                raise OSError("pixel daemon: reader closed")
+            fd = os.dup(self._fd)
+        try:
+            watch = [fd] if cancel_fd is None else [fd, cancel_fd]
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError("pixel daemon: timed out reading worker")
+                ready, _, _ = select.select(watch, [], [], remaining)
+                if cancel_fd is not None and cancel_fd in ready:
+                    raise OSError("pixel daemon: client disconnected")
+                if fd not in ready:
+                    raise OSError("pixel daemon: timed out reading worker")
+                try:
+                    chunk = os.read(fd, 65536)
+                    break
+                except BlockingIOError:
+                    continue
+        finally:
+            os.close(fd)
         if not chunk:
             raise OSError("pixel daemon: worker closed its output")
         self._buf.extend(chunk)
 
-    def readline(self, limit: int, deadline: float) -> bytes:
+    def readline(self, limit: int, deadline: float,
+                 cancel_fd=None) -> bytes:
         while True:
             done = self._buf.find(b"\n")
             if done >= 0:
@@ -588,27 +649,41 @@ class _FdReader:
                 return line
             if len(self._buf) > limit:
                 raise OSError("pixel daemon: oversized line")
-            self._fill(deadline)
+            self._fill(deadline, cancel_fd)
 
-    def read_exact(self, count: int, deadline: float) -> bytes:
+    def read_exact(self, count: int, deadline: float,
+                   cancel_fd=None) -> bytes:
         while len(self._buf) < count:
-            self._fill(deadline)
+            self._fill(deadline, cancel_fd)
         data = bytes(self._buf[:count])
         del self._buf[:count]
         return data
 
 
-def _write_all(fd: int, data: bytes, deadline: float) -> None:
+def _write_all(fd: int, data: bytes, deadline: float,
+               cancel_fd=None) -> None:
     import select
+    # A writable pipe can accept only part of a frame. Keep the actual
+    # write nonblocking so both the deadline and cancellation stay live.
+    os.set_blocking(fd, False)
     view = memoryview(data)
     while view:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise OSError("pixel daemon: timed out writing worker")
-        _, writable, _ = select.select([], [fd], [], remaining)
+        watch_read = []
+        if cancel_fd is not None and cancel_fd != fd:
+            watch_read.append(cancel_fd)
+        readable, writable, _ = select.select(
+            watch_read, [fd], [], remaining)
+        if cancel_fd is not None and cancel_fd in readable:
+            raise OSError("pixel daemon: client disconnected")
         if not writable:
             raise OSError("pixel daemon: timed out writing worker")
-        sent = os.write(fd, view)
+        try:
+            sent = os.write(fd, view)
+        except BlockingIOError:
+            continue
         if sent <= 0:
             raise OSError("pixel daemon: worker closed its input")
         view = view[sent:]
@@ -687,18 +762,24 @@ class _Worker:
         self.reader = reader
         self.err_handle = err_handle
         self.dead = False
+        self._kill_lock = threading.Lock()
 
-    def request(self, payload: dict, timeout_s: float):
+    def request(self, payload: dict, timeout_s: float, cancel_fd=None):
         deadline = time.monotonic() + timeout_s
         line = json.dumps(payload, sort_keys=True,
                           separators=(",", ":"),
                           ensure_ascii=False).encode("utf-8") + b"\n"
         if len(line) > MAX_REQUEST_BYTES:
             raise OSError("pixel daemon: request exceeds size bound")
-        if self.proc.poll() is not None:
-            raise OSError("pixel daemon: worker exited early")
-        _write_all(self.proc.stdin.fileno(), line, deadline)
-        header = self.reader.readline(512, deadline)
+        with self._kill_lock:
+            if self.dead or self.proc.poll() is not None:
+                raise OSError("pixel daemon: worker exited early")
+            fd = os.dup(self.proc.stdin.fileno())
+        try:
+            _write_all(fd, line, deadline, cancel_fd)
+        finally:
+            os.close(fd)
+        header = self.reader.readline(512, deadline, cancel_fd)
         match = _RESULT_RE.fullmatch(header)
         if match is None:
             raise OSError("pixel daemon: malformed worker result line")
@@ -713,13 +794,18 @@ class _Worker:
             raise OSError("pixel daemon: worker reply exceeds bounds")
         if payload["merged"] and err_len != 0:
             raise OSError("pixel daemon: merged reply carries stderr")
-        body = self.reader.read_exact(out_len + err_len, deadline)
+        body = self.reader.read_exact(out_len + err_len, deadline,
+                                       cancel_fd)
         return rc, body[:out_len], body[out_len:]
 
     def kill(self) -> None:
-        if self.dead:
-            return
-        self.dead = True
+        with self._kill_lock:
+            if self.dead:
+                return
+            self.dead = True
+            self._kill_locked()
+
+    def _kill_locked(self) -> None:
         proc = self.proc
         try:
             if proc.stdin is not None:
@@ -747,6 +833,7 @@ class _Worker:
                 proc.stdout.close()
         except OSError:
             pass
+        self.reader.close()
         try:
             self.err_handle.close()
         except OSError:
@@ -804,8 +891,24 @@ class _PixelPool:
         except BaseException:
             err_handle.close()
             raise
-        worker = _Worker(index, proc, _FdReader(proc.stdout.fileno()),
-                         err_handle)
+        try:
+            reader = _FdReader(proc.stdout.fileno())
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            err_handle.close()
+            raise
+        worker = _Worker(index, proc, reader, err_handle)
+        # Register before the ready handshake, rechecking shutdown
+        # under the same lock, so a concurrent stop()/discard-all
+        # snapshot always includes (and kills) this in-flight worker.
+        with self._lock:
+            unavailable = self._dead or self._closed
+            if not unavailable:
+                self._workers.add(worker)
+        if unavailable:
+            worker.kill()
+            raise OSError("pixel daemon: pool closed during spawn")
         try:
             deadline = time.monotonic() + STARTUP_TIMEOUT_S
             ready = worker.reader.readline(512, deadline)
@@ -820,10 +923,8 @@ class _PixelPool:
                 raise OSError("pixel daemon: epoch drift at startup") \
                     from exc
         except BaseException:
-            worker.kill()
+            self._discard(worker)
             raise
-        with self._lock:
-            self._workers.add(worker)
         return worker
 
     def start(self) -> str:
@@ -894,6 +995,8 @@ class _PixelPool:
     def _handle_client(self, conn) -> None:
         req_id = "0" * 32
         started = time.monotonic()
+        reader = None
+        reply_attempted = False
         try:
             fd = conn.fileno()
             reader = _FdReader(fd)
@@ -943,17 +1046,48 @@ class _PixelPool:
                 dead = self._dead or self._closed
             if dead:
                 raise OSError("pixel daemon: pool is unavailable")
+            # Short-poll the idle queue so pool death (_discard_all /
+            # stop) and client disconnect wake queued handlers promptly
+            # instead of sleeping until the request deadline.  The
+            # client-liveness recheck covers the race with checkout.
+            worker = None
+            while True:
+                if _client_gone(fd):
+                    raise OSError("pixel daemon: client disconnected")
+                with self._lock:
+                    if self._dead or self._closed:
+                        raise OSError("pixel daemon: pool is unavailable")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError("pixel daemon: no worker available")
+                try:
+                    worker = self._idle.get(
+                        timeout=min(_QUEUE_POLL_S, remaining))
+                    break
+                except queue.Empty:
+                    continue
+            # Recheck after the wait: never submit a request whose
+            # client has gone away, and never submit to a worker the
+            # pool has since discarded or shut down.
+            with self._lock:
+                pool_gone = self._dead or self._closed
+            if _client_gone(fd) or pool_gone or worker.dead:
+                if pool_gone or worker.dead:
+                    self._discard(worker)
+                else:
+                    self._idle.put(worker)
+                raise OSError("pixel daemon: client disconnected")
+            # Validate after checkout. A queued request may have waited
+            # for an entire compile since it arrived.
+            checked_out = time.monotonic()
             try:
                 _validate_snapshot(self.binding, self._snapshot)
-            except OSError:
+            except OSError as exc:
                 self._discard_all()
-                raise OSError("pixel daemon: epoch drift")
-            epoch_checked = time.monotonic()
-            try:
-                worker = self._idle.get(
-                    timeout=max(0.0, deadline - time.monotonic()))
-            except queue.Empty as exc:
-                raise OSError("pixel daemon: no worker available") from exc
+                raise OSError("pixel daemon: epoch drift") from exc
+            if _client_gone(fd):
+                self._idle.put(worker)
+                raise OSError("pixel daemon: client disconnected")
             forward_env = _clean_request_env(req_env)
             for key, value in self.binding.companions:
                 forward_env[key] = value
@@ -965,15 +1099,18 @@ class _PixelPool:
                        "merged": merged}
             try:
                 started_compile = time.monotonic()
-                rc, out, err = worker.request(forward, deadline - started_compile)
+                rc, out, err = worker.request(
+                    forward, deadline - started_compile, cancel_fd=fd)
             except BaseException:
                 self._discard(worker)
-                self._send_error(fd, req_id)
+                if not _client_gone(fd):
+                    self._send_error(fd, req_id)
                 self._timing("pixel-request id=%s error=worker-failed "
                              "elapsed_ms=%d" % (req_id, int(
                                  (time.monotonic() - started) * 1000)))
                 self._replace_worker()
                 return
+            compiled = time.monotonic()
             # Drift during compilation voids the reply: discard the
             # worker and pool, return no partial result.
             try:
@@ -993,19 +1130,31 @@ class _PixelPool:
             self._timing("pixel-request id=%s rc=%d elapsed_ms=%d "
                          "epoch_ms=%d queue_ms=%d compiler_ms=%d"
                          % (req_id, rc, (finished - started) * 1000,
-                            (epoch_checked - started) * 1000,
-                            (started_compile - epoch_checked) * 1000,
-                            (finished - started_compile) * 1000))
+                            ((started_compile - checked_out)
+                             + (finished - compiled)) * 1000,
+                            (checked_out - started) * 1000,
+                            (compiled - started_compile) * 1000))
             if not worker.dead and not self._closed:
                 self._idle.put(worker)
             else:
                 self._discard(worker)
-            _write_all(fd, header + out + err, deadline)
+            # The client waits REQUEST_TIMEOUT_S + 30s from its send,
+            # so the final frame gets that extended deadline rather
+            # than whatever is left of the compile deadline.  Once
+            # the attempt starts, a failure may have sent a partial
+            # frame: never append an error frame after it (the client
+            # would count those bytes as body), just close.
+            reply_attempted = True
+            _write_all(fd, header + out + err,
+                       deadline + REPLY_WRITE_GRACE_S)
         except BaseException:
-            self._send_error(conn.fileno(), req_id)
+            if not reply_attempted and not _client_gone(conn.fileno()):
+                self._send_error(conn.fileno(), req_id)
             self._timing("pixel-request id=%s error=rejected elapsed_ms=%d"
                          % (req_id, int((time.monotonic() - started) * 1000)))
         finally:
+            if reader is not None:
+                reader.close()
             try:
                 conn.close()
             except OSError:
@@ -1021,10 +1170,10 @@ class _PixelPool:
             return
         with self._lock:
             unavailable = self._dead or self._closed
+            if not unavailable:
+                self._idle.put(worker)
         if unavailable:
             self._discard(worker)
-            return
-        self._idle.put(worker)
 
     def stop(self) -> None:
         with self._lock:
@@ -1167,6 +1316,7 @@ def run_pixel_request(argv, env, merged):
         raise OSError("pixel daemon: request exceeds size bound")
     deadline = time.monotonic() + REQUEST_TIMEOUT_S + 30.0
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    reader = None
     try:
         sock.settimeout(CONNECT_TIMEOUT_S)
         sock.connect(endpoint)
@@ -1197,6 +1347,8 @@ def run_pixel_request(argv, env, merged):
     except Exception as exc:
         raise OSError("pixel daemon: broker request failed") from exc
     finally:
+        if reader is not None:
+            reader.close()
         sock.close()
     return subprocess.CompletedProcess(
         args=list(argv), returncode=rc, stdout=body[:out_len],
