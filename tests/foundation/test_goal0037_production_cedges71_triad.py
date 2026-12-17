@@ -30,7 +30,19 @@ PROCESS_DOC = "process-1.6.29.0_System.Process.jstg.json"
 BOUND_DOC = "GHC.Internal.Conc.Bound.jstg.json"
 
 
+_SPEC_BY_FILE = {spec[0]: spec for spec in closure.CLOSURE_SPECS}
+
+
 def split_name(name):
+    # Registered rows win by exact filename: widened bare rows are
+    # not all ghc-internal (e.g. Control.Arrow is base-4.22.0.0,
+    # Control.DeepSeq is deepseq-1.5.1.0). The ghc-internal fallback
+    # below is only for non-spec bare names (the Panic owner unit
+    # and literal controls such as Acme.Widget), where it is a
+    # known spec unit and the gate's extra-doc refusal decides.
+    spec = _SPEC_BY_FILE.get(name)
+    if spec is not None:
+        return spec[1], spec[3]
     stem = name[: -len(".jstg.json")]
     head, sep, tail = stem.partition("_")
     if sep and tail[:1].isupper():
@@ -88,6 +100,34 @@ class Cedges71Triad(unittest.TestCase):
 
     def doc(self, name):
         return shaped_doc(self.dir / name)
+
+    def test_regression_every_spec_filename_declares_registered_unit(self):
+        # Red before the fix: bare widened rows fell back to
+        # ghc-internal and the gate reported doc-unit-mismatch for
+        # Control.Arrow etc. (57 mismatches in verify305).
+        for out_name, unit, _src, module in closure.CLOSURE_SPECS:
+            self.assertEqual(split_name(out_name), (unit, module),
+                             out_name)
+        # Independent literals, not derived from the spec table.
+        self.assertEqual(split_name("Control.Arrow.jstg.json"),
+                         ("base-4.22.0.0", "Control.Arrow"))
+        self.assertEqual(split_name("Control.DeepSeq.jstg.json"),
+                         ("deepseq-1.5.1.0", "Control.DeepSeq"))
+        self.assertEqual(split_name("Text.Printf.jstg.json"),
+                         ("base-4.22.0.0", "Text.Printf"))
+        self.assertEqual(split_name("GHC.Internal.Conc.Bound.jstg.json"),
+                         ("ghc-internal", "GHC.Internal.Conc.Bound"))
+        # Non-spec bare fallback preserved (Panic owner unit).
+        self.assertEqual(split_name(f"{PANIC}.jstg.json"),
+                         ("ghc-internal", PANIC))
+
+    def test_negative_bare_spec_declaring_ghc_internal_refuses(self):
+        bad = shaped_doc(self.dir / "Control.Arrow.jstg.json",
+                         unit="ghc-internal")
+        present = [bad if p.name == "Control.Arrow.jstg.json" else p
+                   for p in self.present]
+        self.assertEqual(self.gate(present=present),
+                         ["doc-unit-mismatch:Control.Arrow.jstg.json"])
 
     def test_positive_exact_set_with_th_subset_passes(self):
         th_doc = self.doc("ghc-boot-th-9.14_GHC.Boot.TH.PprLib.jstg.json")
