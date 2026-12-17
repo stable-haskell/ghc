@@ -160,8 +160,8 @@ import java.util.List;
  * retained through its own wait edge once the resource is marked, still
  * marked via inbox / strong-{@code ThreadId} roots, and its stack
  * contents are still traced for weak-key liveness in phase B (the latch
- * above), so no liveness outside this one seeding path changes. See
- * Note [Blocked-fiber stacks stay roots for weak liveness].
+ * above), so no liveness outside this one seeding path changes.
+ * See Note [Blocked-fiber stacks stay roots for weak liveness].
  */
 public final class WeakTrace {
   /**
