@@ -43,8 +43,13 @@ forms are mutually exclusive, validate every name (unique, plain,
 shell-safe, and a subset of ``--registered-names`` when given), and
 refuse when any shard slice would be empty.  Fail-only jobs carry
 distinct ``-failonly-`` queue labels and write ``failonly-out``
-remotely; ``collect --fail-only`` (requires ``--no-ingest``) merges
-to ``failonly-merged-junit.xml`` and NEVER ingests or overwrites the
+remotely; ``collect --fail-only`` (requires ``--no-ingest``) fetches
+each delta shard and its sibling ``summary.txt`` into a fresh
+private per-shard directory (a raw upstream delta is admissible
+only with that freshly paired summary, never a stale flat one),
+atomically publishes admitted XML to the legacy flat
+``failonly-shard-N-junit.xml`` names, merges to
+``failonly-merged-junit.xml``, and NEVER ingests or overwrites the
 complete-run ``merged-junit.xml`` consumed by the monthly matrix.
 
 Fail-closed contract (exit 2, nothing enqueued / nothing ingested):
@@ -1131,6 +1136,35 @@ def cmd_dispatch(args) -> int:
     return 0
 
 
+def _publish_admitted_xml(src, dest) -> None:
+    """Atomically publish one admitted shard XML at its flat name.
+
+    Bytes land in a temporary sibling first and ``os.replace``
+    swaps them in, so readers never observe a partial flat shard
+    and an unadmitted fetch can never reach ``dest`` at all.
+    """
+    dest_path = Path(dest)
+    tmp_path = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".publish-", suffix=".tmp", dir=str(dest_path.parent))
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            while True:
+                chunk = inp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+        os.replace(tmp_path, dest_path)
+        tmp_path = None
+    except OSError as exc:
+        fail("refusing: cannot publish admitted shard %s -> %s: %s"
+             % (src, dest, exc))
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
 def cmd_collect(args) -> int:
     """Pull, validate, merge, and ingest the 3 shard JUnit XMLs.
 
@@ -1160,6 +1194,7 @@ def cmd_collect(args) -> int:
     if not args.dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
     local_shards = []
+    publish_map = {}
     if args.shard_xml:
         if len(args.shard_xml) != N_SHARDS:
             fail("refusing: --shard-xml wants exactly %d files, got %d"
@@ -1182,39 +1217,55 @@ def cmd_collect(args) -> int:
         if not remote_dir.strip():
             fail("refusing: collect needs --remote-dir (or --shard-xml "
                  "for local shards)")
-        # Full (non-fail-only) remote shards land in a fresh private
-        # per-run directory, one subdir per shard holding that
-        # shard's own junit.xml + summary.txt pair.  A raw GHC shard
-        # is only admissible with its sibling summary, so fetching
-        # summaries separately per shard -- never reusing a stale
-        # or cross-shard file already in out_dir -- is what makes
-        # the pairing trustworthy.  Fail-only deltas keep the
-        # legacy flat fetch exactly.
+        # Remote shards (full and fail-only alike) land in a fresh
+        # private per-run directory, one subdir per shard holding
+        # that shard's own fetched junit + summary.txt pair.  A raw
+        # GHC shard is only admissible with its sibling summary, so
+        # fetching summaries separately per shard -- never reusing a
+        # stale or cross-shard file already in out_dir -- is what
+        # makes the pairing trustworthy for complete runs and for
+        # upstream (raw) fail-only deltas alike.  Fail-only XMLs
+        # keep the legacy flat ``failonly-shard-N-junit.xml`` visible
+        # name, but only as an after-validation atomic publish
+        # (see ``publish_map`` below); the ``failonly-shard-``
+        # filename prefix also lets the full-collect guard refuse a
+        # privately fetched partial if it is ever passed as a full
+        # ``--shard-xml`` (as does a ``failonly-out`` ancestor).
+        # Dry-run plans keep the legacy flat destination visible.
         run_dir = None
-        if not args.dry_run and not fail_only:
+        if not args.dry_run:
             run_dir = Path(tempfile.mkdtemp(prefix="collect-",
                                             dir=out_dir))
         for k, host in enumerate(hosts, start=1):
             remote_junit = "%s/shard-%d/%s/junit.xml" \
                 % (remote_dir.rstrip("/"), k, out_segment)
-            stem = "failonly-shard" if fail_only else "shard"
-            shard_summary = None
-            if fail_only:
-                dest = str(out_dir / ("%s-%d-junit.xml" % (stem, k)))
-            elif args.dry_run:
-                dest = str(out_dir / "collect-run" / ("shard-%d" % k)
-                           / "junit.xml")
-                shard_summary = str(Path(dest).with_name("summary.txt"))
+            remote_summary = "%s/shard-%d/%s/summary.txt" \
+                % (remote_dir.rstrip("/"), k, out_segment)
+            if args.dry_run:
+                if fail_only:
+                    dest = str(out_dir
+                               / ("failonly-shard-%d-junit.xml" % k))
+                    shard_summary = str(
+                        out_dir / "collect-run" / ("shard-%d" % k)
+                        / "summary.txt")
+                else:
+                    dest = str(out_dir / "collect-run"
+                               / ("shard-%d" % k) / "junit.xml")
+                    shard_summary = str(Path(dest).with_name(
+                        "summary.txt"))
             else:
                 shard_dir = run_dir / ("shard-%d" % k)
                 shard_dir.mkdir()
-                dest = str(shard_dir / "junit.xml")
+                if fail_only:
+                    dest = str(shard_dir
+                               / ("failonly-shard-%d-junit.xml" % k))
+                    publish_map[dest] = str(
+                        out_dir / ("failonly-shard-%d-junit.xml" % k))
+                else:
+                    dest = str(shard_dir / "junit.xml")
                 shard_summary = str(shard_dir / "summary.txt")
-            fetches = [(remote_junit, dest, True)]
-            if shard_summary is not None:
-                remote_summary = "%s/shard-%d/%s/summary.txt" \
-                    % (remote_dir.rstrip("/"), k, out_segment)
-                fetches.append((remote_summary, shard_summary, False))
+            fetches = [(remote_junit, dest, True),
+                       (remote_summary, shard_summary, False)]
             for remote_path, fetch_dest, required in fetches:
                 fetch = build_fetch_argv(host, remote_path, fetch_dest)
                 if args.dry_run:
@@ -1272,6 +1323,11 @@ def cmd_collect(args) -> int:
                             args.target, args.way))
         return 0
     checked = check_shard_completeness(local_shards)
+    # Only now -- every shard admitted, summaries paired -- may a
+    # fail-only XML reach its legacy flat visible name.  The summary
+    # stays in the private per-shard directory.
+    for private_xml, flat_xml in publish_map.items():
+        _publish_admitted_xml(private_xml, flat_xml)
     merged = str(out_dir / merged_name)
     try:
         merge_shards([p for p, _n in checked], merged)

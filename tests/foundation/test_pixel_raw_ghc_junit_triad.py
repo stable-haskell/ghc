@@ -309,15 +309,17 @@ def _fake_run(remote_root, *, summary_mode="ok", calls=None):
         remote_path = src.split(":", 1)[1]
         parts = Path(remote_path).parts
         shard = [p for p in parts if p.startswith("shard-")][0]
+        segment = ("failonly-out" if "failonly-out" in parts
+                   else "pixel-out")
         name = parts[-1]
         if name == "summary.txt" and summary_mode == "missing":
             return mock.Mock(returncode=23, stdout="",
                                stderr="rsync: no such file")
-        fixture_dir = Path(remote_root) / shard / "pixel-out"
+        fixture_dir = Path(remote_root) / shard / segment
         if name == "summary.txt" and summary_mode == "cross":
             k = int(shard.split("-")[1])
             fixture_dir = (Path(remote_root)
-                           / ("shard-%d" % (k % 3 + 1)) / "pixel-out")
+                           / ("shard-%d" % (k % 3 + 1)) / segment)
         src_file = fixture_dir / name
         if not src_file.is_file():
             return mock.Mock(returncode=23, stdout="",
@@ -328,16 +330,16 @@ def _fake_run(remote_root, *, summary_mode="ok", calls=None):
     return run
 
 
-def _raw_remote_tree(root: Path) -> None:
+def _raw_remote_tree(root: Path, segment: str = "pixel-out") -> None:
     for k in (1, 2, 3):
-        _build(root / ("shard-%d" % k) / "pixel-out", counts=FULL,
+        _build(root / ("shard-%d" % k) / segment, counts=FULL,
                exp_fail=1, fragile_pass=1, skipped=2, total_tests=8,
                tag="s%d" % k)
 
 
-def _generic_remote_tree(root: Path) -> None:
+def _generic_remote_tree(root: Path, segment: str = "pixel-out") -> None:
     for k in (1, 2, 3):
-        d = root / ("shard-%d" % k) / "pixel-out"
+        d = root / ("shard-%d" % k) / segment
         d.mkdir(parents=True, exist_ok=True)
         suite = ET.Element("testsuite", {"name": "shard",
                                          "tests": "1"})
@@ -486,6 +488,170 @@ class RemoteCollectRawPairing(unittest.TestCase):
                     orch.cmd_collect(_collect_args(out_dir=str(out)))
             self.assertEqual(ctx.exception.code, 2)
             self.assertFalse((out / "merged-junit.xml").exists())
+
+
+class RemoteFailOnlyRawPairing(unittest.TestCase):
+    def _args(self, out, **over):
+        kw = dict(out_dir=str(out), fail_only=True)
+        kw.update(over)
+        return _collect_args(**kw)
+
+    def test_positive_remote_failonly_raw_pairs_privately_publishes_flat(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _raw_remote_tree(remote, segment="failonly-out")
+            out = Path(td) / "out"
+            out.mkdir()
+            (out / "summary.txt").write_text("stale", encoding="utf-8")
+            stale_flat = out / "failonly-shard-1-junit.xml"
+            stale_flat.write_text("stale-flat", encoding="utf-8")
+            complete = out / "shard-1-junit.xml"
+            complete.write_text("complete shard", encoding="utf-8")
+            calls = []
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(
+                                       remote, calls=calls)):
+                rc = orch.cmd_collect(self._args(out))
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(list(ET.parse(
+                out / "failonly-merged-junit.xml").iter("testcase"))), 27)
+            self.assertFalse((out / "merged-junit.xml").exists())
+            # Legacy flat visible names published, complete shard kept.
+            for k in (1, 2, 3):
+                flat = out / ("failonly-shard-%d-junit.xml" % k)
+                self.assertEqual(len(list(ET.parse(
+                    str(flat)).iter("testcase"))), 9)
+            self.assertEqual(complete.read_text(encoding="utf-8"),
+                             "complete shard")
+            self.assertNotEqual(stale_flat.read_text(encoding="utf-8"),
+                                "stale-flat")
+            # No flat summary published; stale sibling untouched.
+            self.assertEqual((out / "summary.txt").read_text(
+                encoding="utf-8"), "stale")
+            self.assertEqual(len(calls), 6)
+            run_dirs = {Path(a[-1]).parents[1] for a in calls}
+            self.assertEqual(len(run_dirs), 1)
+            run_dir = run_dirs.pop()
+            self.assertEqual(run_dir.parent, out)
+            self.assertEqual(run_dir.stat().st_mode & 0o777, 0o700)
+            for k in (1, 2, 3):
+                shard_dir = run_dir / ("shard-%d" % k)
+                self.assertTrue(
+                    (shard_dir / ("failonly-shard-%d-junit.xml" % k)
+                     ).is_file())
+                self.assertTrue((shard_dir / "summary.txt").is_file())
+            for argv in calls:
+                host = [a for a in argv if ":" in a][0].split(":", 1)[0]
+                remote_path = argv[-2].split(":", 1)[1]
+                self.assertIn("/failonly-out/", remote_path)
+                self.assertEqual(argv, orch.build_fetch_argv(
+                    host, remote_path, argv[-1]))
+
+    def test_positive_remote_failonly_generic_tolerates_absent_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _generic_remote_tree(remote, segment="failonly-out")
+            out = Path(td) / "out"
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(
+                                       remote, summary_mode="missing")):
+                rc = orch.cmd_collect(self._args(out))
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(list(ET.parse(
+                out / "failonly-merged-junit.xml").iter("testcase"))), 3)
+            for k in (1, 2, 3):
+                self.assertTrue(
+                    (out / ("failonly-shard-%d-junit.xml" % k)).is_file())
+
+    def test_negative_remote_failonly_missing_or_cross_summary_refuses(self):
+        for mode in ("missing", "cross"):
+            with self.subTest(mode=mode), \
+                    tempfile.TemporaryDirectory() as td:
+                remote = Path(td) / "remote"
+                _raw_remote_tree(remote, segment="failonly-out")
+                out = Path(td) / "out"
+                out.mkdir()
+                (out / "summary.txt").write_text("stale",
+                                                 encoding="utf-8")
+                stale_flat = out / "failonly-shard-1-junit.xml"
+                stale_flat.write_text("stale-flat", encoding="utf-8")
+                with mock.patch.object(subprocess, "run",
+                                       side_effect=_fake_run(
+                                           remote, summary_mode=mode)):
+                    with self.assertRaises(SystemExit) as ctx:
+                        orch.cmd_collect(self._args(out))
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertFalse((out / "failonly-merged-junit.xml")
+                                 .exists())
+                self.assertFalse((out / "merged-junit.xml").exists())
+                # Unadmitted XML/summary never reaches the flat names.
+                self.assertEqual(stale_flat.read_text(encoding="utf-8"),
+                                 "stale-flat")
+                self.assertEqual((out / "summary.txt").read_text(
+                    encoding="utf-8"), "stale")
+
+    def test_negative_full_collect_protects_partial_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            others = []
+            for label in ("a", "b"):
+                p = Path(td) / ("%s.xml" % label)
+                p.write_text(
+                    '<testsuites><testsuite tests="1">'
+                    '<testcase classname="normal" name="t-%s(normal)"/>'
+                    '</testsuite></testsuites>' % label, encoding="utf-8")
+                others.append(str(p))
+            generic = Path(others[0]).read_bytes()
+            for rel in ("failonly-out/junit.xml",
+                        "nested/failonly-shard-1-junit.xml",
+                        "collect-x/shard-1/failonly-shard-1-junit.xml",
+                        "failonly-shard-1-junit.xml",
+                        "failonly-merged-junit.xml"):
+                with self.subTest(rel=rel):
+                    path = Path(td) / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(generic)
+                    with self.assertRaises(SystemExit) as ctx:
+                        orch.cmd_collect(_collect_args(
+                            out_dir=td, fail_only=False,
+                            shard_xml=[str(path), *others]))
+                    self.assertEqual(ctx.exception.code, 2)
+                    self.assertFalse((Path(td) / "merged-junit.xml")
+                                     .exists())
+
+    def test_negative_full_remote_collect_leaves_failonly_flat(self):
+        with tempfile.TemporaryDirectory() as td:
+            remote = Path(td) / "remote"
+            _generic_remote_tree(remote)
+            out = Path(td) / "out"
+            out.mkdir()
+            sentinel = out / "failonly-shard-1-junit.xml"
+            sentinel.write_text("partial", encoding="utf-8")
+            with mock.patch.object(subprocess, "run",
+                                   side_effect=_fake_run(remote)):
+                rc = orch.cmd_collect(_collect_args(out_dir=str(out)))
+            self.assertEqual(rc, 0)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"),
+                             "partial")
+            self.assertTrue((out / "merged-junit.xml").is_file())
+            self.assertFalse((out / "failonly-merged-junit.xml").exists())
+
+    def test_positive_remote_failonly_dry_run_safe_legacy_plan(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf), \
+                    mock.patch.object(
+                        subprocess, "run",
+                        side_effect=AssertionError("transport")):
+                rc = orch.cmd_collect(self._args(out, dry_run=True))
+            self.assertEqual(rc, 0)
+            self.assertFalse(out.exists())
+            plan = buf.getvalue()
+            self.assertEqual(plan.count("FETCH shard-"), 6)
+            self.assertIn("failonly-out/summary.txt", plan)
+            for k in (1, 2, 3):
+                self.assertIn(str(out / ("failonly-shard-%d-junit.xml"
+                                         % k)), plan)
 
 
 if __name__ == "__main__":
