@@ -79,6 +79,7 @@ module Capture
 -- kept bytes, same totals, same refusal text.
 
 import Control.Exception (SomeException, catch, try)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
@@ -266,11 +267,18 @@ drainFd fd cap drainBound =
     Right vcap -> case validateDrainBound drainBound of
       Left why -> failure (newCapture vcap) 0 why
       Right vdrain -> do
-        er <- try (drainLoop (newCapture vcap) (vcap + vdrain) 0)
+        -- The accumulator is published to an 'IORef' after every
+        -- fully processed read, so a failure outside the per-read
+        -- 'catch' (buffer peek, allocation) still reports the
+        -- bounded partial capture instead of an empty fabrication.
+        accRef <- newIORef (newCapture vcap, 0)
+        er <- try (drainLoop accRef (vcap + vdrain))
         case er of
           Right (Right outcome) -> return (Right outcome)
           Right (Left captureFailure) -> return (Left captureFailure)
-          Left err -> failure (newCapture vcap) 0 (renderReason err)
+          Left err -> do
+            (st, consumed) <- readIORef accRef
+            failure st consumed (renderReason err)
   where
     -- Force records before Either wraps them: its payload fields are lazy.
     failure :: CaptureState -> Int -> String -> IO (Either CaptureFailure DrainOutcome)
@@ -283,11 +291,12 @@ drainFd fd cap drainBound =
       let !result = finish st consumed eof hitBound
       return (Right result)
 
-    drainLoop :: CaptureState -> Int -> Int -> IO (Either CaptureFailure DrainOutcome)
-    drainLoop st0 bound consumed0 = allocaBytes readChunkBytes $ \buf -> go buf st0 consumed0
+    drainLoop :: IORef (CaptureState, Int) -> Int -> IO (Either CaptureFailure DrainOutcome)
+    drainLoop accRef bound = allocaBytes readChunkBytes $ \buf -> go buf
       where
-        go :: Ptr Word8 -> CaptureState -> Int -> IO (Either CaptureFailure DrainOutcome)
-        go buf st consumed =
+        go :: Ptr Word8 -> IO (Either CaptureFailure DrainOutcome)
+        go buf = do
+          (st, consumed) <- readIORef accRef
           (do
             n <- fdReadBuf fd (castPtr buf) (fromIntegral readChunkBytes :: ByteCount)
             let got = fromIntegral n :: Int
@@ -297,7 +306,8 @@ drainFd fd cap drainBound =
                 bytes <- peekArray got (castPtr buf)
                 let !st' = feedBytes st bytes
                     !consumed' = consumed + got
+                writeIORef accRef (st', consumed')
                 if consumed' > bound
                   then success st' consumed' False True
-                  else go buf st' consumed')
+                  else go buf)
             `catch` (\err -> failure st consumed (renderReason err))

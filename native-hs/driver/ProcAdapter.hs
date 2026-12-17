@@ -324,6 +324,9 @@ mapSupervisorExit (ExitFailure n)
   | n == supervisorExitError =
       ProcRefused
         "supervisor error (126): usage, launch, tool exec failure [0x52,0x45], protocol, drain or reap failure"
+  | n < 0 || n > 255 =
+      ProcRefused
+        ("supervisor exit code out of range (tool exit codes are 0-255): " ++ show n)
   | otherwise = ProcExit n
 
 -- | Signal number for 'ProcKilled'.
