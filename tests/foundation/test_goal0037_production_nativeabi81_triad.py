@@ -7,6 +7,12 @@ seven applications failed at PosixSignalOps binding. (+) a supplied
 library exporting every PosixSignalOps symbol stages hash-verified.
 (-): supplied or rebuilt libraries missing any required symbol, and
 nm failure, fail closed with no exports and the prior stage preserved.
+Regression (transient false negative): under pipefail, feeding the
+symbol list via `printf | grep -qx` made grep's early exit SIGPIPE the
+producer (141), reported as a missing symbol on a valid library.
+FAKE_NM_FILLER=N appends N extra posi_* exports after the required
+symbols: the early grep match then reliably raced the large producer,
+failing valid staging before the fix and passing after it.
 Fixture libraries are bytes; a test-only fake nm on PATH reports the
 exported names (FAKE_NM_MISSING omits one, FAKE_NM_FAIL=1 exits 1)."""
 from __future__ import annotations
@@ -41,6 +47,11 @@ def write_fake_nm(path: Path) -> None:
         f"for s in {syms}; do\n"
         "  [ \"$s\" = \"${FAKE_NM_MISSING:-}\" ] && continue\n"
         f"  printf '0000000000000000 T {pre}%s\\n' \"$s\"\n"
+        "done\n"
+        "n=0\n"
+        "while [ \"$n\" -lt \"${FAKE_NM_FILLER:-0}\" ]; do\n"
+        f"  printf '0000000000000000 T {pre}posi_filler_%s\\n' \"$n\"\n"
+        "  n=$((n+1))\n"
         "done\n")
     path.chmod(0o755)
 def write_builder(path: Path, key: str, fname: str) -> None:
@@ -119,6 +130,26 @@ class TestProductionNativeAbi81Triad(unittest.TestCase):
                    env={"FAKE_NM_MISSING": "posi_mask_snapshot"}, native_flag=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("missing required exported symbol posi_mask_snapshot", r.stderr)
+        self.assertNotIn("export GHC_JVM_", r.stdout)
+        self.assertEqual(tree_snapshot(fx.stage), before); self.assertEqual(fx.leftovers(), [])
+
+    def test_regression_many_exports_early_match_stages(self) -> None:
+        fx = Fixture(self)
+        for _ in range(5):
+            r = fx.run(extra=("--rts-classes", str(fx.rts)),
+                       env={"FAKE_NM_FILLER": "20000"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("GHC_JVM_NATIVE_DIR=", r.stdout)
+
+    def test_negative_many_exports_missing_symbol_fails_closed(self) -> None:
+        fx = Fixture(self)
+        self.assertEqual(fx.run(extra=("--rts-classes", str(fx.rts))).returncode, 0)
+        before = tree_snapshot(fx.stage)
+        r = fx.run(extra=("--rts-classes", str(fx.rts)),
+                   env={"FAKE_NM_FILLER": "20000",
+                        "FAKE_NM_MISSING": "posi_install_with_nocldstop"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("missing required exported symbol posi_install_with_nocldstop", r.stderr)
         self.assertNotIn("export GHC_JVM_", r.stdout)
         self.assertEqual(tree_snapshot(fx.stage), before); self.assertEqual(fx.leftovers(), [])
 

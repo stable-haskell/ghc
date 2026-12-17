@@ -138,7 +138,10 @@ check_signal_symbols() { # FILE must define every required posi_* symbol
     }')"
   for sym in posi_abi_version posi_install_with_nocldstop posi_restore \
              posi_describe posi_mask_snapshot posi_lost_eagain posi_lost_error; do
-    printf '%s\n' "$normalized" | grep -qx "$sym" \
+    # Here-string, not `printf | grep -q`: grep exits on the first match,
+    # SIGPIPEing a pipeline producer, and pipefail would then report that
+    # 141 as a missing symbol on a valid library (transient false negative).
+    grep -qx "$sym" <<< "$normalized" \
       || fail "signal library ${file} missing required exported symbol ${sym} (stale or incompatible libposixsignal); refusing"
   done
 }
