@@ -261,6 +261,12 @@ public final class JarMain {
       System.err.println(Main.jarBase(appJarPath) + ": " + disabled.diagnostic);
       return 1;
     }
+    if (failure instanceof RtsFlags.BadInterval interval
+        && RtsFlags.bakedPolicyLocked()) {
+      System.err.println(Main.jarBase(appJarPath) + ": " + interval.diagnostic);
+      System.err.flush();
+      return 1;
+    }
     if (failure instanceof RtsFlags.BadSize size
         && size.diagnostic != null && RtsFlags.bakedPolicyLocked()) {
       System.err.println(Main.jarBase(appJarPath) + ": " + size.diagnostic);

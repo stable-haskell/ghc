@@ -967,6 +967,69 @@ _EVENTLOG_FLUSH_RE = re.compile(
     r"--eventlog-flush-interval="
     r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
 
+# Note [W430 T17720 invalid interval values]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned ``case 'i'/'C'/'V'``: an attached value runs ``parseDouble``
+# (``strtod`` full consumption, surrounding blanks skipped, ``errno``
+# checked); any failure is ``errorBelch("bad value for -i")`` (resp.
+# ``-C``/``-V``) plus ``errorUsage`` -- exit 1 (T17720a/b/c). Bare
+# ``-i``/``-C``/``-V`` carry no value and stay valid. A well-formed
+# value keeps the existing wrapper policy below (exit-2 Refused):
+# this note only reclassifies the malformed spelling, never accepts
+# the control.
+#
+# Shared defined intersection (wrapper == Java RTS, W433): optional
+# ASCII space (``strtod`` ``isspace`` set) around an optional sign
+# and either a decimal float (``[eE]`` exponent) or a C hex float
+# (``0x`` significand, ``[pP]`` binary exponent optional). Java-only
+# suffixes (``f``/``F``/``d``/``D``) are trailing junk, never valid,
+# and a non-zero mantissa that underflows to zero/subnormal is an
+# ``ERANGE`` failure (``1e-999``), not a silent 0. This intersection
+# is deliberately narrower than pinned ``strtod`` in one documented
+# product respect: values must be finite and non-negative, so the
+# ``strtod``-valid spellings ``inf``/``nan`` and negative intervals
+# are still ``bad value`` usage errors here (existing policy).
+_ASCII_SPACE = " \t\n\r\v\f"
+_DEC_INTERVAL_RE = re.compile(
+    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_HEX_INTERVAL_RE = re.compile(
+    r"[+-]?0[xX]((?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+))"
+    r"(?:[pP][+-]?[0-9]+)?")
+_MIN_NORMAL = 2.2250738585072014e-308  # DBL_MIN
+
+
+def _pinned_interval_value(payload: str) -> float | None:
+    """Shared-intersection interval value, or None if bad (W430)."""
+    text = payload.strip(_ASCII_SPACE)
+    if not text:
+        return None
+    hex_match = _HEX_INTERVAL_RE.fullmatch(text)
+    if hex_match is not None:
+        significand = hex_match.group(1)
+        try:
+            value = float.fromhex(text)
+        except (OverflowError, ValueError):
+            return None
+        nonzero = any(c in "123456789abcdefABCDEF" for c in significand)
+    elif _DEC_INTERVAL_RE.fullmatch(text) is not None:
+        mantissa = re.split(r"[eE]", text, maxsplit=1)[0]
+        nonzero = any(c in "123456789" for c in mantissa)
+        value = float(text)
+    else:
+        return None
+    if not math.isfinite(value) or value < 0.0:
+        return None
+    # ERANGE underflow: a non-zero mantissa must not collapse into
+    # the zero/subnormal range (a zero mantissa stays exact 0).
+    if nonzero and abs(value) < _MIN_NORMAL:
+        return None
+    return value
+
+
+def _pinned_interval_ok(payload: str) -> bool:
+    """True iff the shared intersection accepts ``payload`` (W430)."""
+    return _pinned_interval_value(payload) is not None
+
 
 def _h_usage_error(flag: str) -> RtsUsageError | None:
     """Native decodeSize usage error for ``-H<size>``, or None if valid."""
@@ -1096,6 +1159,15 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
                 seen_xq = True
                 jvm_opts.append("-Dghcjvm.rts.allocLimitGrace="
                                 + str(_xq_flag_bytes(r)))
+            elif len(r) > 2 and r[0] == "-" and r[1] in "iCV":
+                # See Note [W430 T17720 invalid interval values]:
+                # malformed attached interval is the native exit-1
+                # usage error; a well-formed one keeps the exit-2
+                # unsupported-control policy of the branches below.
+                if not _pinned_interval_ok(r[2:]):
+                    raise RtsUsageError(f"bad value for -{r[1]}")
+                raise Refused(f"effective {r} control is unsupported "
+                              "by the packaged runtime")
             elif r.startswith("-T") and len(r) > 2:
                 # Pinned check_rest (#9839, T9839_01): -T takes no
                 # argument; attached junk is a native usage error.

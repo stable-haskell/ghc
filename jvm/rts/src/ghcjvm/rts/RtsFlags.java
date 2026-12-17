@@ -253,6 +253,31 @@ public final class RtsFlags {
     }
   }
 
+  /*
+   * Note [W430 Bad interval values]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Pinned case 'i'/'C'/'V' runs parseDouble on the attached value;
+   * failure is errorBelch("bad value for -i") (resp. -C/-V) plus
+   * errorUsage, i.e. EXIT_FAILURE (T17720a/b/c expect exit 1).
+   * BadInterval carries that exact diagnostic so JarMain can print
+   * "<prog>: bad value for -X" and exit 1, mirroring BadSize. Bare
+   * -i/-C/-V carry no value and stay valid pinned shapes.
+   *
+   * Use the C decimal and hex grammar here and in the testsuite wrapper.
+   * Java accepts type suffixes and requires binary exponents for hex.
+   * Retain the finite, nonnegative RTS contract and diagnose underflow
+   * of a nonzero significand instead of silently disabling the timer.
+   */
+  static final class BadInterval extends IllegalStateException {
+    private static final long serialVersionUID = 1L;
+    final String diagnostic;
+
+    BadInterval(String flag, String tok) {
+      super("REFUSED: RtsFlags bad interval in " + tok);
+      diagnostic = "bad value for " + flag;
+    }
+  }
+
   /** Current baked {@code -rtsopts} policy (see Note [W298 Rtsopts Policy]). */
   static RtsoptsMode rtsoptsMode() {
     return rtsoptsMode;
@@ -941,14 +966,18 @@ public final class RtsFlags {
       }
     } else if (tok.startsWith("-C")) {
       // W299: pinned -C[<secs>] context-switch interval (acknowledged).
-      ctxtSwitchSecs = tok.length() == 2 ? 0.0 : parseInterval(tok.substring(2), tok);
+      // W430 (See Note [W430 Bad interval values]): bad attached
+      // values refuse with the pinned "bad value for -C" diagnostic.
+      ctxtSwitchSecs = tok.length() == 2 ? 0.0
+          : parsePinnedInterval(tok.substring(2), tok, "-C");
     } else if (tok.startsWith("-V")) {
       // W299: pinned -V[<secs>] master tick interval (acknowledged).
-      tickSecs = tok.length() == 2 ? 0.0 : parseInterval(tok.substring(2), tok);
+      tickSecs = tok.length() == 2 ? 0.0
+          : parsePinnedInterval(tok.substring(2), tok, "-V");
     } else if (tok.startsWith("-i")) {
       // W299: pinned -i[<secs>] heap-sample interval (acknowledged).
       if (tok.length() > 2) {
-        heapSampleSecs = parseInterval(tok.substring(2), tok);
+        heapSampleSecs = parsePinnedInterval(tok.substring(2), tok, "-i");
       }
     } else if (tok.startsWith("-R") && tok.length() > 2) {
       // W299: pinned -R<secs> max retainer-set size (acknowledged).
@@ -1140,6 +1169,45 @@ public final class RtsFlags {
         }
       }
     }
+  }
+
+  // See Note [W430 Bad interval values]. Possessive digit runs are
+  // disjoint from the decimal point and exponent. The two capturing
+  // groups exclude the sign, prefix and exponent from the zero test.
+  private static final java.util.regex.Pattern INTERVAL = java.util.regex.Pattern.compile(
+      "\\s*+[+-]?(?:0[xX]((?:\\p{XDigit}++(?:\\.\\p{XDigit}*+)?|\\.\\p{XDigit}++))"
+      + "(?:[pP][+-]?[0-9]++)?|([0-9]++(?:\\.[0-9]*+)?|\\.[0-9]++)"
+      + "(?:[eE][+-]?[0-9]++)?)\\s*+");
+
+  private static double parsePinnedInterval(String digits, String tok, String flag) {
+    java.util.regex.Matcher match = INTERVAL.matcher(digits);
+    if (!match.matches()) {
+      throw new BadInterval(flag, tok);
+    }
+    boolean hex = match.group(1) != null;
+    String text = digits.trim();
+    if (hex && text.indexOf('p') < 0 && text.indexOf('P') < 0) {
+      text += "p0";
+    }
+    double value;
+    try {
+      value = Double.parseDouble(text);
+    } catch (NumberFormatException ex) {
+      throw new BadInterval(flag, tok);
+    }
+    if (!Double.isFinite(value) || value < 0.0) {
+      throw new BadInterval(flag, tok);
+    }
+    if (value < Double.MIN_NORMAL) {
+      String significand = match.group(hex ? 1 : 2);
+      for (int i = 0; i < significand.length(); i++) {
+        char c = significand.charAt(i);
+        if (c != '0' && c != '.') {
+          throw new BadInterval(flag, tok);
+        }
+      }
+    }
+    return value;
   }
 
   /** W299: finite non-negative decimal interval/factor (pinned {@code atof} shapes). */
