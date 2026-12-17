@@ -734,6 +734,22 @@ EOF
   exit 0
 fi
 
+# Managed pixel daemon default (actual runs only; the block above
+# returns first on --dry-run, and the arith001 preflight already ran
+# without it): a checked installed prefix on the real unified
+# exe-ghc temurin-jar lane in the normal way opts into
+# GHC_JVM_PIXEL_DAEMON=1 when the caller left it unset. Any explicit
+# value -- 0, empty, or invalid -- is left untouched and never
+# re-enabled; explicit opt-ins on other lanes keep their existing
+# meaning. The runner's managed context owns endpoint/epoch
+# hygiene, binding, teardown and fallback; pixel.sh only defaults
+# the opt-in env for this one lane.
+if [[ "${VARIANT}" == "temurin-jar" && "${WAY}" == "normal" \
+      && "${PIXEL_EXE_GHC_JAR}" == "1" && "${BACKEND_DRIVER}" == "exe-ghc" \
+      && -n "${PIXEL_PREFIX_ROOT:-}" && -z "${GHC_JVM_PIXEL_DAEMON+x}" ]]; then
+  export GHC_JVM_PIXEL_DAEMON=1
+fi
+
 # Jar lanes link test programs against the pre-exported library
 # closure (`.build/testsuite-closure`: containers/bytestring/text/...,
 # plus the System.Mem unit): a clean checkout carries no
