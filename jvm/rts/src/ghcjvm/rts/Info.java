@@ -357,8 +357,22 @@ public final class Info {
       // pointer word and every packed payload word carries a field offset;
       // sub-word payload fields only ever add more) refuses here, at attach
       // time, instead of poisoning a later trace.
+      //
+      // Sole exception, the ordinary nullary constructor: the pinned size
+      // rule floors the payload at one word (HeapClosureOps
+      // constructorSizeWordsSlow: HEADER + max(1, payloadWords)), so the
+      // Linker derives ptrs=0 / nonptrs=1 / CONSTR_0_1 (nativeType 3) for a
+      // fieldless constructor while fieldOffsets — one entry per field —
+      // is empty. That one non-pointer word is minimum-payload padding,
+      // not a field, so it carries no offset. The exception is exactly
+      // that derived shape, zero-based constructor tag included (the -1
+      // sentinel belongs to non-constructors, whose native types are
+      // never 3); every other shortfall still refuses.
+      boolean nullaryMinPayload = nativeType == 3 && ptrCount == 0 && nonptrCount == 1
+          && constrTag >= 0 && fieldOffsets.length == 0;
       if (ptrCount < 0 || nonptrCount < 0 || nativeType < 0 || constrTag < -1
-          || (long) ptrCount + (long) nonptrCount > fieldOffsets.length) {
+          || (!nullaryMinPayload
+              && (long) ptrCount + (long) nonptrCount > fieldOffsets.length)) {
         throw heapInfoShapeFailure(ptrCount, nonptrCount, nativeType, constrTag, fieldOffsets.length);
       }
       for (int off : fieldOffsets) {
