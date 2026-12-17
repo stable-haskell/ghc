@@ -1394,19 +1394,27 @@ _CODEGEN_TOGGLES = (
 # GhcdMain's --make parser, which consumes it as the compiled-mode
 # selector (never forwarded to the pinned session's native
 # backend, never dropped, never a native object path -- no native
-# ``.o`` is named or sought). This first slice supports the
-# executable link lane only (explicit ``-o``, no ``-c``): beside
-# ``-c`` (or a no-link ``--make``/Backpack lane with no ``-o``) the
-# token refuses here and at ``production_argv``, because ``-c``
-# does not emit the conventional native ``.o`` (the ``nocode109``
-# contract). Byte-code selectors keep their make-lane ride below;
-# the production argv and GhcdMain layers refuse a final byte-code
-# mode (no JVM interpreter lane) while a later ``-fobject-code``
-# restores compiled mode on the link lane. Beside ``-fno-code``
-# (any order) the token refuses here, exactly as NativeSession's
-# typecheck-only lane already refuses it. The pinned rows are the
+# ``.o`` is named or sought). The selector rides on the executable
+# link lane (explicit ``-o``) and on explicit ``-c``: GhcdMain's
+# production compile-only door publishes per-root JVM JAR/classes
+# and honestly names that product, so the ``partial-sigs``
+# ``T12732`` row (``-c -fobject-code -fdefer-typed-holes``,
+# synthesized ``-c`` by testlib) compiles for real and the pinned
+# frontend owns its diagnostics, exactly as stock. A no-link
+# ``--make``/Backpack lane with no ``-o`` and no ``-c`` still
+# refuses here and at ``production_argv``. Byte-code selectors
+# keep their make-lane ride below; the production argv and
+# GhcdMain layers refuse a final byte-code mode (no JVM
+# interpreter lane) while a later ``-fobject-code`` restores
+# compiled mode. Beside ``-fno-code`` (any order) the token
+# refuses here, exactly as NativeSession's typecheck-only lane
+# already refuses it. The pinned rows are the
 # ``numeric/should_run`` compile_and_run rows
 # (``add2``/``mul2``/``mul2int``/``quotRem2``/``quotRem2Large``).
+# Checked ``-main-is`` pairs ride the same lanes (see the
+# unit/entry value-pair branch below): on ``-c`` the validated
+# operand forwards to the pinned session with no link step
+# (``module:T13704a``), never stripped here.
 _OBJECT_CODE_FLAG = "-fobject-code"
 
 # Note [Adapter force-recomp flag]
@@ -3625,8 +3633,8 @@ def compile_arguments(argv: list[str],
             # See Note [Adapter -fobject-code production mode]:
             # exact compiled-mode selector rides verbatim, in order;
             # GhcdMain's make parser consumes it. The post-scan gates
-            # refuse it beside -fno-code (any order) and off the
-            # executable link lane (-c / no explicit -o link).
+            # refuse it beside -fno-code (any order) and off both
+            # the executable link lane and explicit -c.
             object_code_seen = True
             forwarded.append(arg)
         elif arg in _CODEGEN_TOGGLES:
@@ -4856,22 +4864,24 @@ def compile_arguments(argv: list[str],
     auto_make = (make_seen or plain_implicit) and not compile_only \
         and not fno_code_seen and output is None and not no_hs_main_seen \
         and "-no-link" not in forwarded
-    if object_code_seen and (compile_only or backpack_seen
-                             or (output is None and not auto_make)):
-        # See Note [Adapter -fobject-code production mode]: first
-        # slice is executable link mode only. Bare -c emits no
-        # conventional native .o (nocode109 contract), and a no-link
-        # --make/Backpack invocation (no explicit -o) is the same
-        # compile-only lane downstream, so the selector refuses here
-        # exactly as production_argv refuses it.  The plain
-        # explicit --make shape (``auto_make``) is the production
-        # auto-link lane downstream, so it admits the selector
-        # there; retained exclusions production_argv still refuses
-        # (explicit -no-link, -this-unit-id, -odir/--out-dir) fail
-        # closed at that translation.
+    if object_code_seen and (backpack_seen or "-no-link" in forwarded
+                             or (not compile_only and output is None
+                                 and not auto_make)):
+        # See Note [Adapter -fobject-code production mode]: the
+        # selector rides on the executable link lane (explicit -o)
+        # and on explicit -c, whose production door publishes
+        # per-root JVM JAR/classes (never a native .o).  A no-link
+        # --make/Backpack invocation (no explicit -o, no -c) keeps
+        # the refusal here exactly as production_argv refuses it.
+        # The plain explicit --make shape (``auto_make``) is the
+        # production auto-link lane downstream, so it admits the
+        # selector there; retained exclusions production_argv
+        # still refuses (explicit -no-link, -this-unit-id,
+        # -odir/--out-dir) fail closed at that translation.
         raise AdapterError('-fobject-code needs executable link mode '
-                           '(explicit -o, no -c; -c emits no '
-                           'conventional native .o)')
+                           'or explicit compile-only -c (no-link '
+                           '--make/Backpack lanes take no '
+                           '-fobject-code)')
     if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
                            or unit_at_seen or output is None
                            or len(sources) != 1):

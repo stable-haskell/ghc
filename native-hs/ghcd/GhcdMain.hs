@@ -2752,11 +2752,17 @@ withStgFinalFrontendFlag cfg
 -- boot-jar app doors still names that canonical synthetic root;
 -- 'mainIsDeclaringModule' only reports the module GHC recorded so
 -- packaging can require the manifest's declaring module to be the
--- real one (never a spoofed @Main@). Admitted solely on the
--- production boot-jar runnable-app doors (single-file and @--make@
--- link mode); library doors (@--boot-archive@, @--make -c@) and all
--- other modes refuse @-main-is@ before capture, where no synthetic
--- root exists. See Note [Goal 0037 --boot-jar production boot index]
+-- real one (never a spoofed @Main@). Admitted on the production
+-- boot-jar runnable-app doors (single-file and @--make@ link
+-- mode) and on the production compile-only make door
+-- (@--make -c@ with @--boot-jar@): there the checked operand
+-- forwards into the pinned capture with its real
+-- @mainModuleNameIs@\\/@mainFunIs@ semantics and no link step (or
+-- packaging root) follows, exactly as upstream @-c -main-is@
+-- behaves. The direct library door (@--boot-archive@), the
+-- @-fno-code@ typecheck-only door ('noCodeDispatch' refuses
+-- @ccMainIs@ there) and all other non-production modes refuse
+-- @-main-is@ before capture. See Note [Goal 0037 --boot-jar production boot index]
 -- and Note [GHC owns IO startup] in @GHC.Driver.MstgCapture@.
 
 -- | Dot segments of a @-main-is@ operand.
@@ -4774,14 +4780,16 @@ isMakeArgs args = any (`elem` ["--make", "-c"]) (takeWhile (/= "--") args)
 -- (whose platform default backend is native, not JVM) and never
 -- dropped. A final byte-code mode refuses at parse end: there is no
 -- JVM bytecode interpreter lane on this door, so silently compiling
--- it as object code would be a fake flag. This first slice supports
--- the executable link lane only: @-fobject-code@ beside @-c@ refuses
--- at parse end too, because @-c@ does not emit the conventional
--- native @.o@ associated with object code -- a compile-only lane
--- honouring it would have to name its output honestly first (the
--- adapter and @production_argv@ layers refuse the same shape).
--- The typecheck-only (@-fno-code@) parser keeps refusing both
--- spellings, exactly like
+-- it as object code would be a fake flag. The selector is admitted
+-- on the executable link lane and on the production compile-only
+-- (@-c@) lane: that door publishes per-root JVM JAR\\/classes and
+-- honestly names the JVM product (never a conventional native
+-- @.o@), so upstream @-c -fobject-code@ rows compile for real with
+-- pinned-frontend diagnostics preceding codegen. Dispatch below
+-- still requires a production JVM door for the selector (boot-app
+-- link with @--entry@, or the compile-only boot-lib lane) -- other
+-- doors refuse it. The typecheck-only (@-fno-code@) parser keeps
+-- refusing both spellings, exactly like
 -- 'GHC.Driver.NativeSession.validateNoCodeArgs'.
 
 -- Note [Goal 0037 -no-hs-main compile-only lane]
@@ -4887,8 +4895,6 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
             Left "--testsuite-auto-link needs the plain bare --make lane (--make --entry main, no -c/-no-link/-fno-code/-o/--out-dir/-odir/--stem/--boot-archive/-this-unit-id/-main-is/-no-hs-main/--testsuite-implicit-output, over .hs/.lhs sources only)"
         | mkCodeMode cfg == MkByteCode ->
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
-        | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
-            Left "-fobject-code refuses compile-only output (executable link mode only)"
         -- See Note [ignore-package on the regular compile lane]:
         -- compile-only -c (regular) or the typecheck-only parser
         -- (-fno-code via 'noCodeDispatch') only; link shapes refuse.
@@ -5537,8 +5543,12 @@ makeMain mroot raw = do
                     && ccBootJar cfg /= Nothing && targets == [TargetJvmJar]
   when (ccBootJar cfg /= Nothing && not (bootAppMode || bootLibMode))
     (refuseBackend "--boot-jar needs --make -c --target=jvm --rts-abi=production (library), --make --target=jvm --rts-abi=production with a main entry (runnable app), or --target=jvm --rts-abi=production --boot-archive equivalents" >> exitFailure)
-  when (mkCodeMode mcfg == MkObjectCode && (not bootAppMode || not (mkEntrySet mcfg)))
-    (refuseBackend "-fobject-code requires a production JVM executable with --entry main" >> exitFailure)
+  -- See Note [Make-door code-mode selection (-fobject-code)]:
+  -- admitted on the production boot-app link lane (with --entry)
+  -- and on the production compile-only lane (bootLibMode), whose
+  -- per-root JAR/classes publication is the honest JVM product.
+  when (mkCodeMode mcfg == MkObjectCode && not ((bootAppMode && mkEntrySet mcfg) || bootLibMode))
+    (refuseBackend "-fobject-code requires a production JVM executable with --entry main (--make --target=jvm --rts-abi=production --boot-jar) or the production compile-only lane (--make -c --target=jvm --rts-abi=production --boot-jar)" >> exitFailure)
   -- See Note [Checked C companion binding door]: an explicit .c is
   -- accepted only on the production boot-jar app door -- --make with
   -- .hs inputs, --entry and --boot-jar; no -c, no --boot-archive, no
@@ -5569,9 +5579,13 @@ makeMain mroot raw = do
       >> exitFailure)
   when (bootAppMode && mkEntrySet mcfg && ccEntry cfg /= "main")
     (refuseBackend "--boot-jar app mode needs --entry main (or no --entry with a main binder)" >> exitFailure)
-  -- See Note [Goal 0037 -main-is production entry].
-  when (ccMainIs cfg /= Nothing && not bootAppMode)
-    (refuseBackend "-main-is needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --target=jvm --rts-abi=production --boot-jar PATH --entry main; library (-c/--boot-archive) modes take no -main-is" >> exitFailure)
+  -- See Note [Goal 0037 -main-is production entry]: admitted on
+  -- the runnable-app door and on the production compile-only
+  -- (-c, bootLibMode) door, where the checked operand forwards
+  -- to the pinned session with real semantics and no link step
+  -- (and no --entry, already refused in library mode above).
+  when (ccMainIs cfg /= Nothing && not (bootAppMode || bootLibMode))
+    (refuseBackend "-main-is needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), the production compile-only lane (--make -c --target=jvm --rts-abi=production --boot-jar, no link), or --target=jvm --rts-abi=production --boot-jar PATH --entry main; library (--boot-archive) and other modes take no -main-is" >> exitFailure)
   -- See Note [Baked -with-rtsopts on the production link door]: a
   -- payload bakes only into a linked production executable jar.
   when (ccWithRtsOpts cfg /= Nothing && not bootAppMode)
@@ -5791,10 +5805,11 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       autoNoMain <- case (ccTestsuiteAutoLink cfg, mGraph) of
         (True, Just (Nothing, sourcePaths, rows, _announce)) -> do
           -- See Note [Make-door code-mode selection (-fobject-code)]:
-          -- -fobject-code is executable-link-lane only, so the
-          -- graph-selected no-Main auto-link case refuses it here,
-          -- after load and before any per-root no-link publication;
-          -- it must not fall through to compile-only publication.
+          -- plain -c admits the selector on the compile-only door,
+          -- but this synthesized auto-link lane is not plain -c:
+          -- the graph-selected no-Main case refuses it here, after
+          -- load and before any per-root no-link publication; it
+          -- must not fall through to compile-only publication.
           when (mkCodeMode mcfg == MkObjectCode)
             (refuseBackend "-fobject-code refuses the auto-link no-Main case (executable link mode only: no Main module in graph)" >> exitFailure)
           -- See Note [Baked -with-rtsopts on the production link door]:

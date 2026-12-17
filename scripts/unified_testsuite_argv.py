@@ -29,18 +29,20 @@ diagnostics only, no bytecode or object output).  Exact
 ``-fwrite-interface`` rides only on that lane; every other
 ``-fno-code`` spelling, and ``-fwrite-interface`` without
 ``-fno-code``, refuses here.  Exact ``-fobject-code`` is the compiled
-production mode selector on the executable link lane only: it rides
-verbatim, in argv order, to GhcdMain's --make parser (JVM
-JAR/classes -- never the pinned session's native backend, never
-dropped, never a native object path).  On ``-c`` (explicit or
-synthesized compile-only) it refuses here: ``-c`` does not emit the
-conventional native ``.o`` the testsuite harness associates with
-object code (the ``nocode109`` contract), so honouring it there
-would need a compile-only lane that honestly names that output.
+production mode selector on the executable link lane and on explicit
+``-c``: it rides verbatim, in argv order, to GhcdMain's --make parser
+(JVM JAR/classes -- never the pinned session's native backend, never
+dropped, never a native object path).  The ``-c`` lane honestly
+names that output: GhcdMain's production compile-only door
+publishes per-root JVM JAR/classes (never a conventional native
+``.o``), so upstream ``-c -fobject-code`` rows (``T12732``) compile
+for real and pinned-frontend diagnostics precede codegen exactly as
+stock.  Synthesized ``-c`` (no explicit ``-c`` token, off the link
+lane) still refuses it here, as do ``--make -no-link`` shapes.
 Exact ``-fbyte-code`` / ``-fbyte-code-and-object-code`` ride only
-provisionally: a later ``-fobject-code`` restores compiled mode on
-the link lane exactly as upstream last-selector-wins, while a final
-byte-code mode refuses here (no JVM bytecode interpreter lane).
+provisionally: a later ``-fobject-code`` restores compiled mode
+exactly as upstream last-selector-wins, while a final byte-code
+mode refuses here (no JVM bytecode interpreter lane).
 Either selector beside ``-fno-code`` refuses, as on the NativeSession
 lane.
 
@@ -106,18 +108,22 @@ Explicit ``.hs`` roots otherwise ride verbatim and are offset
 by GhcdMain, never here.  The Backpack door and cross-unit
 ``-package-id`` stay refused.
 
-``-main-is VALUE`` (pair or ``=`` spelling) rides only on the
-executable link lane, verbatim and in argv order: GhcdMain records
-the general operand (``validMainIs``/``ccMainIs``) and forwards it
-to the pinned session, whose ``mainModuleNameIs``/``mainFunIs``
-make GHC generate the synthetic ``:Main.main`` root inside the
-declaring module -- bare (``foo``, declared in ``Main``),
-qualified (``AltMain.alt_main``), or module-only (``Main``, entry
-``main``) alike -- behind the unchanged ``--entry main``.
-``-main-is`` alone selects link mode (no ``-c`` is synthesized);
-beside ``-c``/``-fno-code`` it refuses here, exactly as GhcdMain's
-library doors refuse it where no synthetic root exists.  The
-operand is claimed as the flag value, never as a source root.
+``-main-is VALUE`` (pair or ``=`` spelling) rides on the executable
+link lane and on explicit ``-c``, verbatim and in argv order:
+GhcdMain records the general operand (``validMainIs``/``ccMainIs``)
+and forwards the checked value to the pinned session, whose
+``mainModuleNameIs``/``mainFunIs`` make GHC generate the synthetic
+``:Main.main`` root inside the declaring module -- bare (``foo``,
+declared in ``Main``), qualified (``AltMain.alt_main``), or
+module-only (``Main``, entry ``main``) alike -- behind the unchanged
+``--entry main`` on the link lane.  On ``-c`` the same checked
+operand reaches the pinned session with its real semantics and no
+link step follows (upstream ``T13704a``: ``-c -main-is
+Main.program``), and no ``--entry``/implicit-output trigger is
+emitted.  ``-main-is`` alone (no ``-c``) selects link mode (no
+``-c`` is synthesized); beside ``-fno-code`` it refuses here,
+exactly as GhcdMain's typecheck-only door refuses it.  The operand
+is claimed as the flag value, never as a source root.
 
 ``-with-rtsopts PAYLOAD`` (pair or ``=`` spelling, emitted
 ``=``-joined) rides only on the executable link lane, verbatim in
@@ -1694,8 +1700,9 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             # preserved verbatim and in order for GhcdMain's make
             # parser; never forwarded as a frontend flag, never
             # dropped.  Post-scan gates refuse it beside ``-fno-code``
-            # (any order, as in NativeSession) and off the executable
-            # link lane (bare ``-c`` / synthesized compile-only).
+            # (any order, as in NativeSession) and off both the
+            # executable link lane and explicit ``-c`` (synthesized
+            # compile-only / no-link shapes).
             code_mode = "object"
             preserved.append(token)
         elif token in ("-fbyte-code", "-fbyte-code-and-object-code"):
@@ -1786,9 +1793,10 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             # General named entry (see module docstring): the
             # validated operand rides verbatim, in argv order, for
             # GhcdMain's ccMainIs forward into the pinned session;
-            # the post-scan gate below refuses it beside -c/-fno-code
-            # and promotes it to the executable link lane.  The pair
-            # form claims the next token as the value -- never a root.
+            # the post-scan gate below refuses it beside -fno-code
+            # only, and off -c it promotes argv to the executable
+            # link lane.  The pair form claims the next token as
+            # the value -- never a root.
             if seen_main_is:
                 raise _fail(token, "duplicate -main-is")
             seen_main_is = True
@@ -2190,13 +2198,14 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     if (compile_only or no_code) and explicit_main:
         raise _fail(forwarded, "-c/-fno-code cannot select an "
                     "executable entry")
-    if seen_main_is and (compile_only or no_code):
-        # Executable link lane only (see module docstring): GhcdMain's
-        # library/-c and -fno-code doors refuse -main-is because no
-        # synthetic :Main.main root is generated there.
+    if seen_main_is and no_code:
+        # Link lane or explicit -c only (see module docstring): the
+        # checked operand forwards to the pinned session on both
+        # lanes, but GhcdMain's -fno-code typecheck-only door
+        # refuses -main-is, and no synthetic root is packaged there.
         raise _fail("-main-is", "-main-is needs the executable link "
-                    "lane (compile-only -c/-fno-code argv take no "
-                    "-main-is)")
+                    "lane or explicit compile-only -c (the "
+                    "-fno-code typecheck lane takes no -main-is)")
     # Auto-link lane (see module docstring): plain explicit
     # --make, no -o, only Haskell roots (``sources`` holds nothing
     # else by construction), and none of the retained exclusions.
@@ -2213,17 +2222,19 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     link = (output is not None or explicit_main or seen_main_is
             or auto_link) \
         and not compile_only and not no_code
-    if "-fobject-code" in preserved and not link:
-        # Executable link mode only (see module docstring): bare -c
-        # emits no conventional native .o, and the synthesized -c
-        # below is the same compile-only lane, so the selector
-        # refuses in either spelling (nocode109 contract).  A
-        # preceding byte-code selector does not rescue the -c lane:
-        # last-selector-wins ordering is honoured only on the link
-        # lane this slice supports.
-        raise _fail("-fobject-code", "-c compile-only lane refuses "
-                    "-fobject-code (no conventional native .o; "
-                    "executable link mode only)")
+    if "-fobject-code" in preserved and (no_link or (not link and not compile_only)):
+        # Executable link lane or explicit -c only (see module
+        # docstring): the -c lane publishes per-root JVM JAR/classes
+        # through GhcdMain's production compile-only door, honestly
+        # naming the JVM product (never a native .o).  Synthesized
+        # -c below (no explicit token) and --make -no-link shapes
+        # keep the refusal.  A preceding byte-code selector is
+        # overridden here exactly as upstream last-selector-wins;
+        # a final byte-code mode already refused above.
+        raise _fail("-fobject-code", "-fobject-code needs the "
+                    "executable link lane or explicit compile-only "
+                    "-c (synthesized -c/no-link lanes take no "
+                    "-fobject-code)")
     if seen_this_unit_id and link and output is None:
         # Sole-unit explicit-output links admit the identity (see the
         # module docstring): one invocation here carries at most one
@@ -2337,7 +2348,7 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         and not outdir_seen and not seen_working_dir \
         and not seen_this_unit_id and not seen_this_package_name \
         and not seen_reexported_module and "-unit" not in argv \
-        and _boot_sibling(sources[0])
+        and not seen_main_is and _boot_sibling(sources[0])
     single_shot = compile_only and not seen_make and not no_code \
         and (explicit_hi_retention or bool(boot_sources)
              or boot_sibling_shot)

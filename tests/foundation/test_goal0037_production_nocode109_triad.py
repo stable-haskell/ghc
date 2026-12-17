@@ -86,7 +86,13 @@ class ProductionNocode109Test(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.translate(args)
     def test_negative_spellings_and_collisions_refuse(self):
-        for bad in ("-fcode", "-fobject-code", "-fbyte-code", "--fno-code",
+        # "-fobject-code" alone on -c is the obj188 positive lane;
+        # beside -fno-code (either order) it refuses here too.
+        for args in (["-c", "-fno-code", "-fobject-code", "Main.hs"],
+                     ["-c", "-fobject-code", "-fno-code", "Main.hs"]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.translate(args)
+        for bad in ("-fcode", "-fbyte-code", "--fno-code",
                     "-fno-codex", "-fno-code=1", "-fno-Code"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.translate(["-c", bad, "Main.hs"])

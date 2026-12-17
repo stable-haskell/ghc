@@ -23,11 +23,13 @@ a symlinked output refuses before publish, and the explicit
 -c and explicit --entry lanes keep their old behaviour.
 
 Code-mode gate (Note [Make-door code-mode selection
-(-fobject-code)]): -fobject-code is executable-link-lane only,
-so the graph-selected no-Main auto-link case must refuse it
-after load and before any publication (no per-root jars) --
-it must not fall through to compile-only publication. With
-Main in the graph the same flags link a real executable.
+(-fobject-code)]): -fobject-code rides on the executable link
+lane and on plain explicit -c (per-root jars), but this
+synthesized auto-link lane is not plain -c, so the
+graph-selected no-Main auto-link case must refuse it after
+load and before any publication (no per-root jars) -- it must
+not fall through to compile-only publication. With Main in
+the graph the same flags link a real executable.
 """
 import io
 import os
@@ -245,16 +247,19 @@ class AutoMakeGraph(InstalledCompilerFixture):
             "--entry", "main", "-o", "App", auto=False))
         self.check_jar(r, work / "App")
 
-    def test_negative_fobject_code_compile_only_and_last_byte_mode(self):
-        # Explicit -c makes -fobject-code the refused
-        # compile-only shape, even on the auto-link lane parser.
+    def test_positive_fobject_code_compile_only_publishes_jars(self):
+        # Plain explicit -c admits -fobject-code: per-root JVM
+        # jars, no executable, no Linking step.
         work = self.pair("object-compile-only")
         r = self.launch(work, self.argv(["Lib.hs", "App.hs"], "-c",
                                         "-fobject-code", auto=False))
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn(b"-fobject-code", r.stdout + r.stderr)
-        self.assertEqual(list(work.glob("*.jar")), [])
+        self.assertEqual(r.returncode, 0, r.stderr[-1200:])
+        for jar in ("Lib.jar", "App.jar"):
+            self.assertTrue(zipfile.is_zipfile(work / jar), jar)
         self.assertFalse((work / "App").exists())
+        self.assertNotIn(b"Linking", r.stdout + r.stderr)
+
+    def test_negative_fobject_code_last_byte_mode(self):
 
         # Last selector wins: -fobject-code then -fbyte-code ends
         # in byte-code mode, which has no JVM lane and refuses
