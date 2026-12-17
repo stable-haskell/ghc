@@ -13,7 +13,7 @@ module GHC.Driver.MstgCapture
   , bmstgAbsentNamespace
   ) where
 
-import Control.Exception (IOException, SomeException, bracket, fromException, throwIO, try)
+import Control.Exception (Exception, IOException, SomeException, bracket, fromException, throwIO, try)
 import Control.Monad (filterM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
@@ -493,7 +493,18 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     -- See Note [Same-module checked local ccall export binding].
     foreignRows <- liftIO (newIORef [])
     installForeignHooks foreignRows
-    installNoAsmPhaseHook
+    -- See Note [Bare -c literate ProgramError transport]: the bare
+    -- single-.lhs lane, and only that lane, carries its sole source
+    -- (actual spelling, offset once for -working-dir) to the phase
+    -- hook; every other lane passes 'Nothing' and keeps the pinned
+    -- enveloped diagnostics untouched.
+    let bareLhsSource = case mode of
+          NoLinkWithGraph _ bareRoots _
+            | [src] <- sources, not (null bareRoots),
+              ".lhs" `isSuffixOf` src ->
+                Just (captureOffset (captureWorkingDir flags) src)
+          _ -> Nothing
+    installNoAsmPhaseHook bareLhsSource
     pending <- liftIO (newIORef [])
     failures <- liftIO (newIORef [])
     -- Recorded frontend options are exactly the tokens the driver
@@ -646,6 +657,9 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
   -- See Note [Flag-parse GhcExceptions are reported, not refused].
   case outcome of
+    -- See Note [Bare -c literate ProgramError transport].
+    Left ex | Just (BareUnlitProgramError msg) <- fromException ex ->
+      onLoadFailure (Just msg)
     Left ex -> case fromException ex of
       Just ge@(UsageError _) -> do
         prog <- getProgName
@@ -709,14 +723,70 @@ spliceGraph graph
       Just nodes -> Right (Set.delete (key ms) (Set.fromList (map mkNodeKey nodes)))
       Nothing -> Left "capture: missing splice module in dependency graph"
 
-installNoAsmPhaseHook :: G.Ghc ()
-installNoAsmPhaseHook = do
+-- Note [Bare -c literate ProgramError transport]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Stock bare @ghc -c file.lhs@ (no @--make@) is one-shot: a failed
+-- literate preprocessor reaches the driver as a bare
+-- @ProgramError@, printed with no location.  This capture
+-- summarises through the pinned downsweep, whose
+-- @GHC.Driver.Pipeline.preprocess@ handler wraps that same
+-- @ProgramError@ in a plain envelope at the synthetic span
+-- @file:1:1@ -- exactly what stock @--make@ prints, and exactly
+-- what stock one-shot never prints.  So on the bare
+-- single-source @.lhs@ lane only (see the 'bareLhsSource' gate at
+-- the hook install site: 'NoLinkWithGraph' with bare roots, one
+-- source, @.lhs@ suffix), the existing phase hook intercepts
+-- @T_Unlit@ before that wrapper exists: a @ProgramError@ from
+-- 'runPrior' on that very input file is rethrown as the scoped
+-- internal 'BareUnlitProgramError' carrying the original message.
+-- That type is neither a 'GhcException' (the preprocess handler
+-- catches only those) nor a 'SourceError', so the pinned wrapper
+-- never sees it; the downsweep funnels it out as an exception to
+-- the outcome handler in 'runCaptureWith', which prints the
+-- message bare via @onLoadFailure@.  Nothing is identified by
+-- diagnostic text, filtered, rendered or stripped of a location:
+-- the envelope is simply never created on this lane.  Every
+-- other phase, file, lane and exception -- explicit @--make@,
+-- multi-root, non-matching inputs, non-@ProgramError@
+-- @GhcException@s -- keeps the pinned enveloped rendering.
+newtype BareUnlitProgramError = BareUnlitProgramError String
+
+instance Show BareUnlitProgramError where
+  show (BareUnlitProgramError msg) = msg
+
+instance Exception BareUnlitProgramError
+
+installNoAsmPhaseHook :: Maybe FilePath -> G.Ghc ()
+installNoAsmPhaseHook bareLhs = do
   env <- getSession
   let prior = runPhaseHook (hsc_hooks env)
       runPrior :: TPhase a -> IO a
       runPrior tp = case prior of
         Nothing -> runPhase tp
         Just (PhaseHook h) -> h tp
+      -- See Note [Bare -c literate ProgramError transport]: only a
+      -- 'ProgramError' from the prior 'T_Unlit' run on the gated
+      -- sole source is transported; all else is rethrown as-is.
+      runUnlit :: FilePath -> IO FilePath -> IO FilePath
+      runUnlit inp act = case bareLhs of
+        Nothing -> act
+        Just src -> do
+          r <- (try act :: IO (Either GhcException FilePath))
+          case r of
+            Left (ProgramError msg) -> do
+              same <- sameFile inp src
+              if same
+                then throwIO (BareUnlitProgramError (show (ProgramError msg)))
+                else throwGhcExceptionIO (ProgramError msg)
+            Left ge -> throwIO ge
+            Right f -> pure f
+      sameFile :: FilePath -> FilePath -> IO Bool
+      sameFile a b = do
+        ca <- (try (canonicalizePath a) :: IO (Either IOException FilePath))
+        cb <- (try (canonicalizePath b) :: IO (Either IOException FilePath))
+        pure (case (ca, cb) of
+                (Right x, Right y) -> x == y
+                _ -> a == b)
       hooked :: TPhase a -> IO a
       hooked tp = case tp of
         T_LlvmOpt _ _ f -> pure f
@@ -725,6 +795,8 @@ installNoAsmPhaseHook = do
         T_LlvmAs _ _ _ _ f -> pure f
         T_As _ _ _ _ f -> pure f
         T_MergeForeign _ _ f _ -> pure f
+        T_Unlit pipeEnv hscEnv inp ->
+          runUnlit inp (runPrior (T_Unlit pipeEnv hscEnv inp))
         _ -> runPrior tp
   modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}})
 
