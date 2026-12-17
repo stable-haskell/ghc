@@ -1441,27 +1441,26 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
         # ``.C`` sources never set the native bit (shell ``case`` is
         # case-sensitive), so they fell through to the adapter and
         # died ``ld: library not found for -liconv`` downstream.
-        # ``.C`` joins the native pattern and an explicit
-        # ``-no-hs-main`` link with no Haskell source qualifies too;
-        # mixed ``.hs``+``.c`` argv (hs_count > 0) and compile-only
-        # shapes (link cleared) keep their historical routing, so
-        # production identity on the exe route is unchanged.  The
+        # Link mode flags do not prove a native input. In particular,
+        # --make may name an extensionless Haskell root, and the operand
+        # of -o may look like an object file. Require an actual native
+        # input and keep Haskell and Cmm sources on the adapter. The
         # iconv ``-L`` prepend below already applies to every native
         # link (``_jvm_link`` = 1), ``-no-hs-main`` links included.
         body = ("#!/bin/sh\n"
-                "_jvm_link=1\n_jvm_native=0\n_jvm_nohs=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
+                "_jvm_link=1\n_jvm_native=0\n_jvm_output=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
                 "for _jvm_a in \"$@\"; do\n"
+                "  if [ \"$_jvm_output\" = 1 ]; then _jvm_output=0; continue; fi\n"
                 "  case \"$_jvm_a\" in\n"
-                "    *.lhs|*.hs-boot|*.lhs-boot|*.hsc|*.hsig) _jvm_hs_count=$((_jvm_hs_count+1)) ;;\n"
+                "    *.lhs|*.hs-boot|*.lhs-boot|*.hsc|*.hsig|*.cmm) _jvm_hs_count=$((_jvm_hs_count+1)) ;;\n"
                 "    *.hs) _jvm_hs=1; _jvm_hs_count=$((_jvm_hs_count+1)); _jvm_hs_file=\"$_jvm_a\" ;;\n"
-                "    *.c|*.C|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
-                "    -no-hs-main) _jvm_nohs=1 ;;\n"
+                "    *.c|*.C|*.cc|*.cpp|*.o|*.a) _jvm_native=1 ;;\n"
+                "    -o) _jvm_output=1 ;;\n"
                 "    -c) _jvm_cflag=1; _jvm_link=0 ;;\n"
                 "    -E|-S|-M|-no-link|-fno-code) _jvm_link=0 ;;\n"
                 "  esac\n"
                 "done\n"
-                "if [ \"$_jvm_hs_count\" = 0 ] && { [ \"$_jvm_native\" = 1 ] || "
-                "{ [ \"$_jvm_nohs\" = 1 ] && [ \"$_jvm_link\" = 1 ]; }; }; then\n")
+                "if [ \"$_jvm_hs_count\" = 0 ] && [ \"$_jvm_native\" = 1 ]; then\n")
         if iconv_flags:
             # Only the link step needs the oracle's library search path.
             body += ('  if [ "$_jvm_link" = 1 ]; then set -- %s "$@"; fi\n'
@@ -3384,27 +3383,13 @@ _CHECKED_C_STORE_DIR_RE = re.compile(
     r"/nix/store/[0-9a-z]{32}-ghc-jvm-pixel-c-companions")
 _CHECKED_C_PLAIN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 _CHECKED_C_INCLUDE_RE = re.compile(r'#\s*include\s*"([^"]+)"')
-# Note [w300 schema-fitting C spellings]: the checked-C schema
-# (``checked_c_companion.validate_signature``: 1..8 signed-integral
-# params -> void, one symbol) is unchanged; the provisioner simply
-# recognised too few spellings of those same signed types, so
-# schema-fitting companions using ``<stdint.h>`` fixed-width types
-# or ``long long`` were silently skipped and died in the adapter
-# as undeclared.  Map exactly the signed spellings (``int8_t`` etc.
-# and the ``long long`` family); unsigned (``uint*_t``), floating,
-# pointer and non-void shapes still refuse at the same gates.
 _CHECKED_C_C_TYPES = {
-    "char": "int8", "signed char": "int8", "int8_t": "int8",
+    "char": "int8", "signed char": "int8",
     "short": "int16", "short int": "int16",
     "signed short": "int16", "signed short int": "int16",
-    "int16_t": "int16",
     "int": "int32", "signed int": "int32", "signed": "int32",
-    "int32_t": "int32",
     "long": "int64", "long int": "int64",
     "signed long": "int64", "signed long int": "int64",
-    "long long": "int64", "long long int": "int64",
-    "signed long long": "int64", "signed long long int": "int64",
-    "int64_t": "int64",
 }
 _CHECKED_C_RUNTIME_SYMBOLS = frozenset({
     "__bss_start", "_edata", "_end", "__data_start", "__dso_handle",
@@ -3427,8 +3412,8 @@ def checked_c_signature_for_c_source(text, symbol):
     if not isinstance(text, str) or not symbol:
         return None
     pat = re.compile(
-        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)\s+"
-        + re.escape(symbol) + r"\s*\(([^)]*)\)\s*(?:;|\{)")
+        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)[ \t]+"
+        + re.escape(symbol) + r"[ \t]*\(([^)]*)\)[ \t]*(?:;|\{)")
     match = pat.search(text)
     if match is None:
         return None
@@ -3482,21 +3467,13 @@ def checked_c_exported_symbols(image, nm_prog="nm"):
         if proc.returncode != 0:
             return None
     darwin = platform.system() == "Darwin"
-    _nm_types = ("T", "t", "D", "d", "B", "b", "S", "s", "W", "w")
     symbols = []
     for line in proc.stdout.splitlines():
         toks = line.split()
-        # GNU nm prints ``<addr> <type> <name>``; BSD/macOS ``nm -g``
-        # prints the two-token ``<name> <type>`` form, which the
-        # three-token-only parse silently dropped (every symbol
-        # missed, candidate refused).  Both forms classify by the
-        # same type set and symbol-identifier gate below.
-        if len(toks) == 2 and toks[1] in _nm_types:
-            name = toks[0]
-        elif len(toks) >= 3 and toks[-2] in _nm_types:
-            name = toks[-1]
-        else:
+        if len(toks) < 3 or toks[-2] not in ("T", "t", "D", "d", "B", "b",
+                                             "S", "s", "W", "w"):
             continue
+        name = toks[-1]
         if darwin and name.startswith("_"):
             name = name[1:]
         if name in _CHECKED_C_RUNTIME_SYMBOLS:
@@ -3512,47 +3489,22 @@ _SYMBOL_OK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _checked_c_local_headers(src):
-    """Plain local ``.h`` basenames included by ``src``, or ``None``.
-
-    Note [w300 transitive local headers]: the closure is followed
-    transitively (a declared ``.h`` that includes another plain
-    local ``.h`` declares both), cycle-safe and bounded at the
-    companion schema's 64-source cap.  Path includes, non-``.h``
-    quoted includes and missing headers still refuse outright --
-    the closure only ever widens the hashed declared set, never
-    the accepted shapes.
-    """
-    def _includes(path):
-        try:
-            text = path.read_text(encoding="utf-8", errors="strict")
-        except (OSError, UnicodeDecodeError):
-            return None
-        out = []
-        for name in _CHECKED_C_INCLUDE_RE.findall(text):
-            if ("/" in name or "\\" in name or not name.endswith(".h")
-                    or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
-                return None
-            out.append(name)
-        return out
-    direct = _includes(src)
-    if direct is None:
+    """Plain local ``.h`` basenames included by ``src``, or ``None``."""
+    try:
+        text = src.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError):
         return None
-    headers, seen, queue = [], set(), list(direct)
-    while queue:
-        name = queue.pop(0)
+    headers, seen = [], set()
+    for name in _CHECKED_C_INCLUDE_RE.findall(text):
+        if ("/" in name or "\\" in name or not name.endswith(".h")
+                or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
+            return None
         if name in seen:
             continue
         seen.add(name)
-        hdr = src.parent / name
-        if not hdr.is_file() or hdr.is_symlink():
+        if not (src.parent / name).is_file():
             return None
         headers.append(name)
-        if len(headers) > 64:
-            return None
-        sub = _includes(hdr)
-        if sub is None:
-            return None
-        queue.extend(n for n in sub if n not in seen)
     return headers
 
 
@@ -3689,25 +3641,7 @@ def provision_checked_c_index(tests_root, cc, nix_prog="nix", env=None):
                 continue
             srcs = [p for p in by_name.get(name, [])
                     if hashlib.sha256(p.read_bytes()).hexdigest() == digest]
-            if not srcs:
-                continue
-            # Note [w300 identical duplicate basenames]: the same
-            # basename+content in several directories (upstream
-            # reuses helper names across suites) binds identically
-            # by name+SHA-256, so it is one candidate, not an
-            # ambiguity -- provided every copy's local-header
-            # closure hashes identically.  Differing headers (or a
-            # refused closure on any copy) still fail closed.
-            sigs = set()
-            for p in srcs:
-                hdrs = _checked_c_local_headers(p)
-                if hdrs is None:
-                    sigs = None
-                    break
-                sigs.add(tuple(sorted(
-                    (h, hashlib.sha256((p.parent / h).read_bytes()).hexdigest())
-                    for h in hdrs)))
-            if sigs is None or len(sigs) != 1:
+            if len(srcs) != 1:
                 continue
             row = checked_c_candidate_row(srcs[0], cc, work)
             if row is not None:

@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad (w300): iconv -no-hs-main links and checked-C matching."""
-import importlib.util, os, shlex, shutil, subprocess, sys, tempfile, unittest
+"""INV-QUAL-007 triad (w300): iconv -no-hs-main links and mixed-language routing."""
+import importlib.util, os, shlex, subprocess, sys, tempfile, unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 def _load(n, p):
     s = importlib.util.spec_from_file_location(n, ROOT / p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 R = _load("w300_runner", "scripts/run_upstream_runtests.py")
-CC = shutil.which("cc") or ""
 EXE = {R.BACKEND_DRIVER_ENV: "exe-ghc"}
 FLAG = "-L/nix/store/pinned-libiconv/lib"
 def _stubs(root):
@@ -49,42 +47,19 @@ class IconvNoHsMainTest(unittest.TestCase):
             self.assertEqual(p.stdout.strip(), "NATIVE -c hello.c")
             p = self._run(shim, t, "-c", "Foo.hs")
             self.assertTrue(p.stdout.startswith("ADAPTER "), p.stdout)
-class CheckedCMatchingTest(unittest.TestCase):
-    def test_regression_stdint_and_longlong_signatures(self):
-        sig = R.checked_c_signature_for_c_source
-        self.assertEqual(sig("void f(int32_t a, long long b) { }", "f"), "int32,int64->void")
-        self.assertEqual(sig("void f(\n  int8_t a,\n  int64_t b\n) { }", "f"), "int8,int64->void")
-        self.assertEqual(sig("void f(signed long long int a);", "f"), "int64->void")
-    def test_positive_candidate_transitive_headers(self):
-        if not CC: self.skipTest("cc absent")
+
+    def test_link_mode_is_not_native_input(self):
         with tempfile.TemporaryDirectory() as t:
-            d = Path(t); (d / "b.h").write_text("void t_f(int);\n")
-            (d / "a.h").write_text('#include "b.h"\n')
-            (d / "x_c.c").write_text('#include "a.h"\nvoid t_f(int a) { (void)a; }\n')
-            (d / "work").mkdir()
-            row = R.checked_c_candidate_row(d / "x_c.c", CC, d / "work")
-            self.assertIsNotNone(row); self.assertEqual(sorted(row["sources"]), ["a.h", "b.h", "x_c.c"])
-            self.assertEqual(row["symbols"], {"t_f": "int32->void"})
-    def test_positive_nm_two_token_and_dup_basename(self):
-        fake = SimpleNamespace(returncode=0, stdout="t_add T\n", stderr="")
-        with mock.patch.object(R.subprocess, "run", return_value=fake):
-            self.assertEqual(R.checked_c_exported_symbols(Path("/nonexistent/x.dylib")), ["t_add"])
-        if not (CC and shutil.which("nix") and shutil.which("nm")): self.skipTest("cc/nix/nm absent")
-        with tempfile.TemporaryDirectory() as t:
-            root = Path(t)
-            for sub in ("d1", "d2"):
-                d = root / "tests" / sub; d.mkdir(parents=True)
-                (d / "dup_c.c").write_text("void t_dup(int a) { (void)a; }\n")
-            idx = R.provision_checked_c_index(root / "tests", CC, env={})
-            self.assertTrue(idx and Path(idx).is_file(), idx)
-    def test_negative_unsigned_pointer_nonvoid_overlong_refused(self):
-        sig = R.checked_c_signature_for_c_source
-        for bad in ("void f(uint16_t a);", "void f(int *a);", "int32_t f(int);",
-                    "void f(int,int,int,int,int,int,int,int,int);", "void f(float);"):
-            self.assertIsNone(sig(bad, "f"), bad)
-        if CC:
-            with tempfile.TemporaryDirectory() as t:
-                d = Path(t); (d / "two_c.c").write_text("void a1(int x) { (void)x; }\nvoid a2(int x) { (void)x; }\n")
-                self.assertIsNone(R.checked_c_candidate_row(d / "two_c.c", CC, d))
+            shim = self._shim(t)
+            for args in (["--make", "-no-hs-main", "-o", "prog", "Main"],
+                         ["-no-hs-main", "foo.cmm", "-o", "prog"],
+                         ["-shared", "Main", "-o", "prog"],
+                         ["-no-hs-main", "Main", "-o", "prog.o"],
+                         ["foo.cmm", "helper.c", "-no-hs-main"]):
+                with self.subTest(args=args):
+                    p = self._run(shim, t, *args)
+                    self.assertEqual(p.stdout.strip(), "ADAPTER " + " ".join(args))
+                    self.assertEqual(p.returncode, 2)
+
 if __name__ == "__main__":
     unittest.main()
