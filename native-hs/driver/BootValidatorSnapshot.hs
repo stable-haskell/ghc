@@ -73,6 +73,7 @@ import System.Posix.Files
 import System.Posix.IO
   ( OpenFileFlags (..)
   , OpenMode (..)
+  , closeFd
   , defaultFileFlags
   , fdToHandle
   , openFd
@@ -269,8 +270,11 @@ exclusiveWriteBytes path bytes onCreate =
      return (Right ())) `catch` ioLeft
   where
     ioLeft err = return (Left ("exclusive staging write failed: " ++ take 256 (show (err :: IOException))))
+    -- A failed 'fdToHandle' closes the just-opened fd instead of
+    -- leaking it; the outer catch turns the failure into a refusal.
     acquire = openFd path WriteOnly
-      (defaultFileFlags { creat = Just 0o400, exclusive = True }) >>= fdToHandle
+      (defaultFileFlags { creat = Just 0o400, exclusive = True })
+      >>= \fd -> fdToHandle fd `onException` closeFd fd
     writeAll h = mapM_ (putChunk h) (split 4096 bytes) >> hClose h
     split _ [] = []
     split n xs = let (front, back) = splitAt n xs in front : split n back
