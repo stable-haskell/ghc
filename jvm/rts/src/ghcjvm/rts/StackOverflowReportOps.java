@@ -145,7 +145,27 @@ public final class StackOverflowReportOps {
    */
   private static long targetStackBytes(ThreadId target) {
     Fiber fiber = target.fiber;
-    return fiber.allocatedStackBytes();
+    // Check-and-use atomicity (See Note [ThreadId Holder Check/Use
+    // Atomicity] in ThreadLabelOps): the authentic-retired verdict and the
+    // size read are one short RtsLock section (a volatile-counter load), so
+    // a recycle cannot interleave between verdict and read.
+    synchronized (RtsLock.LOCK) {
+      if (target.isAuthenticRetiredFor(fiber)) {
+        // Frozen terminal size (See Note [ThreadId Lifetime Retirement] in
+        // ThreadId): never report the replacement generation's stack.
+        return target.terminalStackBytes;
+      }
+      if (target.retired) {
+        throw refuseUnauthenticRetired();
+      }
+      return fiber.allocatedStackBytes();
+    }
+  }
+
+  /** Cold unauthentic-retired refusal; see {@link #targetStackBytes}. */
+  private static IllegalStateException refuseUnauthenticRetired() {
+    return new IllegalStateException(
+        "StackOverflowReportOps: retired ThreadId# holder is not authentic-retired for its fiber");
   }
 
   /**

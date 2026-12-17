@@ -485,6 +485,15 @@ public final class StackClone {
     private final MVar mvar;
     private final Info snapshotInfo;
     private final Fiber requester;
+    /**
+     * True when the send leg took a {@code holderPins} pin on the target
+     * under {@link RtsLock#LOCK} (See Note [ThreadId Holder Check/Use
+     * Atomicity] in {@link ThreadLabelOps}): the pin declines carrier
+     * pooling until {@link #deliverClone} releases it, so the shell cannot
+     * be recycled into a replacement generation between send and delivery.
+     * Requests constructed directly (tests, legacy legs) carry no pin.
+     */
+    private final boolean holderPinned;
 
     CloneRequest(MVar mvar, Info snapshotInfo) {
       this(mvar, snapshotInfo, null);
@@ -497,9 +506,14 @@ public final class StackClone {
      *     on the legacy carrier-only send leg, which names no waiter
      */
     CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester) {
+      this(mvar, snapshotInfo, requester, false);
+    }
+
+    CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester, boolean holderPinned) {
       this.mvar = mvar;
       this.snapshotInfo = snapshotInfo;
       this.requester = requester;
+      this.holderPinned = holderPinned;
     }
 
     /** Destination cell the snapshot is published into. */
@@ -579,17 +593,56 @@ public final class StackClone {
     if (!(threadIdCarrier instanceof ThreadId tid)) {
       throw refuseBadTid(threadIdCarrier);
     }
-    Object payload = StablePtrOps.deRef(stablePtrCarrier);
-    if (!(payload instanceof MVar mvar)) {
-      throw refuseNotMVar(payload);
-    }
     Fiber target = tid.fiber;
-    Scheduler sched = target.scheduler;
-    if (sched == null) {
-      throw refuseNoScheduler(target);
+    if (target == null) {
+      throw refuseBadTid(threadIdCarrier);
     }
-    sched.postToOwner(
-        target, new MessageWakeup(target, new CloneRequest(mvar, snapshotInfo, requester)));
+    // Check-and-pin atomicity (See Note [ThreadId Holder Check/Use
+    // Atomicity] in ThreadLabelOps): the retired verdict, the holder pin,
+    // and the scheduler capture are one RtsLock section. The pin (not a
+    // held lock) guards the long send-to-delivery window: it declines
+    // carrier pooling, so the shell cannot be recycled into a replacement
+    // generation whose stack delivery would then clone by mistake.
+    // Delivery releases the pin; every send failure below releases it too.
+    Scheduler sched;
+    synchronized (RtsLock.LOCK) {
+      if (tid.retired) {
+        // Authentic-retired stale generation (See Note [ThreadId Lifetime
+        // Retirement] in ThreadId): cloning would target the replacement
+        // generation's stack. Fail closed like every other bad carrier.
+        throw refuseBadTid(threadIdCarrier);
+      }
+      target.holderPins++;
+      sched = target.scheduler;
+    }
+    try {
+      Object payload = StablePtrOps.deRef(stablePtrCarrier);
+      if (!(payload instanceof MVar mvar)) {
+        throw refuseNotMVar(payload);
+      }
+      if (sched == null) {
+        throw refuseNoScheduler(target);
+      }
+      sched.postToOwner(
+          target,
+          new MessageWakeup(target, new CloneRequest(mvar, snapshotInfo, requester, true)));
+    } catch (RuntimeException | Error e) {
+      releaseClonePin(target);
+      throw e;
+    }
+  }
+
+  /**
+   * Cold holder-pin release: drops one clone pin under {@link RtsLock#LOCK}
+   * (mirrors the kill leg's release; a pin is only ever dropped here or at
+   * delivery, never below zero).
+   */
+  private static void releaseClonePin(Fiber target) {
+    synchronized (RtsLock.LOCK) {
+      if (target.holderPins > 0) {
+        target.holderPins--;
+      }
+    }
   }
 
   /**
@@ -652,21 +705,32 @@ public final class StackClone {
    * @return true when the boxed snapshot was published
    */
   public static boolean deliverClone(Fiber target, CloneRequest request) {
-    Info snapshotInfo = request.snapshotInfo();
-    if (!isCanonicalSnapshotInfo(snapshotInfo)) {
-      failRequester(
-          request,
-          "REFUSED: stg_sendCloneStackMessagezh non-canonical StackSnapshot constructor info");
-      return false;
-    }
-    Snapshot snap;
+    // The send leg's holder pin (when present) is released on every exit:
+    // delivery is the last point that can know the request is spent. The
+    // unpin takes only the short RtsLock section; the clone itself runs
+    // unlocked above it.
+    boolean pinned = request != null && request.holderPinned;
     try {
-      snap = snapshot(target);
-    } catch (CloneFailedException e) {
-      failRequester(request, "stg_sendCloneStackMessagezh: clone failed: " + e.getMessage());
-      return false;
+      Info snapshotInfo = request.snapshotInfo();
+      if (!isCanonicalSnapshotInfo(snapshotInfo)) {
+        failRequester(
+            request,
+            "REFUSED: stg_sendCloneStackMessagezh non-canonical StackSnapshot constructor info");
+        return false;
+      }
+      Snapshot snap;
+      try {
+        snap = snapshot(target);
+      } catch (CloneFailedException e) {
+        failRequester(request, "stg_sendCloneStackMessagezh: clone failed: " + e.getMessage());
+        return false;
+      }
+      return publishOrFault(request, target, new Con.R1(snapshotInfo, snap));
+    } finally {
+      if (pinned) {
+        releaseClonePin(target);
+      }
     }
-    return publishOrFault(request, target, new Con.R1(snapshotInfo, snap));
   }
 
   /**

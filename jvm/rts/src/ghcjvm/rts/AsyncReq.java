@@ -72,6 +72,21 @@ public final class AsyncReq {
   public final String source;
   /** Throwing fiber when known (Scheduler {@code throwTo}); else null. */
   public final Fiber sender;
+  /**
+   * Target-generation stamp for posted throwTos (See Note [ThreadId
+   * Lifetime Retirement] in {@link ThreadId}): the target's canonical
+   * {@link ThreadId} holder captured under {@link RtsLock#LOCK} at post
+   * time, written before the request is published (map put / owner post /
+   * slot install) and read only at owner apply under the same lock. A
+   * recycled shell installs a different holder object, so a stale stamp
+   * can never match the replacement generation and the message is dropped
+   * with a dead acknowledgement instead of delivering across a checkout.
+   * Null on legacy unstamped requests (generic posts, self-throw), which
+   * keep the pre-stamp apply behaviour. Never a semantic root: the stamp
+   * names the target's own holder, reachable from the target fiber's memo
+   * for exactly as long as the generation lives.
+   */
+  ThreadId targetGeneration;
 
   /** Unboxed claim cell: one of {@code ST_PENDING..ST_RELEASED} (see Note). */
   private volatile int state = ST_PENDING;

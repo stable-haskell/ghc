@@ -645,12 +645,14 @@ final class ListOps {
             Object c7 = t6 == null ? null : ((Con.R2) c6).r1;
             ThreadId t7 = fastThreadIdHead(c7, infoCons);
             if (t7 != null) {
-              if (t0.id == want.id || t1.id == want.id || t2.id == want.id
-                  || t3.id == want.id || t4.id == want.id || t5.id == want.id
-                  || t6.id == want.id || t7.id == want.id) {
-                f.fuel -= steps + (t0.id == want.id ? 0 : t1.id == want.id ? 1
-                    : t2.id == want.id ? 2 : t3.id == want.id ? 3 : t4.id == want.id ? 4
-                    : t5.id == want.id ? 5 : t6.id == want.id ? 6 : 7);
+              // Holder-identity Eq (ThreadId.equals), not numeric id: generations
+              // of one recycled shell and forged duplicates never alias.
+              if (want.equals(t0) || want.equals(t1) || want.equals(t2)
+                  || want.equals(t3) || want.equals(t4) || want.equals(t5)
+                  || want.equals(t6) || want.equals(t7)) {
+                f.fuel -= steps + (want.equals(t0) ? 0 : want.equals(t1) ? 1
+                    : want.equals(t2) ? 2 : want.equals(t3) ? 3 : want.equals(t4) ? 4
+                    : want.equals(t5) ? 5 : want.equals(t6) ? 6 : 7);
                 f.r[0] = trueCon;
                 return DONE;
               }
@@ -667,7 +669,7 @@ final class ListOps {
           if (ht == null) {
             break;
           }
-          if (ht.id == want.id) {
+          if (want.equals(ht)) {
             f.fuel -= steps;
             f.r[0] = trueCon;
             return DONE;
@@ -715,7 +717,7 @@ final class ListOps {
         f.r[0] = cur;
         return ADVANCED;
       }
-      if (head.id == want.id) {
+      if (want.equals(head)) {
         f.r[0] = trueCon;
         return DONE;
       }

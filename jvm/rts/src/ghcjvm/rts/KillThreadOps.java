@@ -67,8 +67,14 @@ package ghcjvm.rts;
  *
  * <p>Loud refusals (protocol tripwires, never quiet defaults): null sender /
  * holder / exception; a {@code ThreadId#} arg that is not the fiber's
- * canonical {@link ThreadId} holder (resolved via {@link ThreadId#forFiber},
- * the sole creation site — a forged or foreign holder fails closed);
+ * canonical {@link ThreadId} holder (the installed memo on the fiber,
+ * read directly under {@link RtsLock#LOCK} — resolution never mints a new
+ * holder, so a stale kill cannot create one; a forged or foreign holder
+ * fails closed). The
+ * one non-refusal non-canonical shape is an authentic-retired stale
+ * generation (See Note [ThreadId Lifetime Retirement] in {@link ThreadId}):
+ * its thread is dead, so it takes the same pinned no-op success as a dead
+ * target and never delivers into the shell's replacement generation;
  * scheduler-unknown or cross-scheduler parties; a cross-fiber kill with no
  * sender continuation installed; an unexpected handshake acknowledgement.
  * A dead target is <em>not</em> a refusal: it is pinned no-op success.
@@ -162,10 +168,32 @@ public final class KillThreadOps {
     // W13-0: any killThread# (even a dead-target no-op) ends
     // no-async-throw speculation at a global safepoint; idempotent.
     RtsSwitchPoints.invalidateNoAsyncThrow();
+    if (target == null) {
+      // Authentic-retired stale generation (See Note [ThreadId Lifetime
+      // Retirement] in ThreadId): the named thread is dead and its shell may
+      // already serve a replacement. Pinned THROWTO_SUCCESS no-op — never
+      // deliver into the replacement, never refuse a genuine stale holder.
+      return Abi.CONTINUE;
+    }
+    // One scoped pin (taken in canonicalTarget) held only for this single
+    // dispatch and released in finally on every return and throw path —
+    // never transferred to a parked sender: after a BLOCK return the
+    // posted request is generation-stamped (see AsyncReq) and live
+    // waits/pending on the target block pooling while it can still
+    // deliver, so no pin needs to outlive the dispatch itself.
+    try {
+      return dispatchResolved(sender, target, exceptionClosure);
+    } finally {
+      releaseHolderPin(target);
+    }
+  }
+
+  /** Cold dispatch for a validated canonical target (pin already taken). */
+  private static int dispatchResolved(Fiber sender, Fiber target, Object exceptionClosure) {
     Scheduler senderSched = sender.scheduler;
     Scheduler targetSched = target.scheduler;
     if (senderSched == null || targetSched == null) {
-      throw refuseArg("killThread#: scheduler-unknown sender or target");
+      throw refuseUnknownScheduler();
     }
     if (senderSched != targetSched) {
       return killCrossScheduler(sender, targetSched, target, exceptionClosure);
@@ -184,6 +212,8 @@ public final class KillThreadOps {
       if ("delivered".equals(ack) || "blocked".equals(ack)) {
         // "delivered", or "blocked" when a different raise is already committed
         // (refuse-overwrite): either way a raise is pending, so unwind now.
+        // The raise is armed on this fiber itself; quiescence (raised != null)
+        // still declines pooling until the unwind completes the death.
         return Abi.RAISE;
       }
       // See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
@@ -195,22 +225,18 @@ public final class KillThreadOps {
     // while skipping its two frame-identity calls on the hot path (the
     // uninterruptibleMask_ killThread cleanup in every timeout round lands
     // here with a plain RETURN_POINT continuation).
-    Info resumeNext = sender.next;
-    boolean resumeReady = resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
-    if (!resumeReady && !Dispatcher.hasResumeNext(resumeNext)) {
+    if (!hasSenderContinuation(sender)) {
       // See Note [Kill Cold Refusal and Cross-Scheduler Outlining].
-      throw refuseState(
-          "killThread#: sender continuation missing (park requires ResumePoint in f.next)");
+      throw refuseMissingContinuation();
     }
     String ack = senderSched.throwTo(sender, target, ex);
-    if ("delivered".equals(ack)) {
-      return Abi.CONTINUE;
-    }
     if ("blocked".equals(ack)) {
+      // Scoped pin ends with this dispatch (finally in killThread); the
+      // posted request carries its generation stamp to owner apply.
       return Abi.BLOCK;
     }
-    if ("dead".equals(ack)) {
-      // Pinned THROWTO_SUCCESS: dead target is immediate no-op success.
+    if ("delivered".equals(ack) || "dead".equals(ack)) {
+      // "dead" is pinned THROWTO_SUCCESS: immediate no-op success.
       return Abi.CONTINUE;
     }
     throw refuseBadAck(ack);
@@ -225,16 +251,70 @@ public final class KillThreadOps {
       throw refuseNotHolder(tidArg);
     }
     Fiber target = tid.fiber;
-    ThreadId canon;
-    try {
-      canon = ThreadId.forFiber(target);
-    } catch (RuntimeException e) {
-      throw refuseUnknown(e);
+    if (target == null) {
+      throw refuseUnknown(new NullPointerException("ThreadId.forFiber fiber"));
     }
-    if (canon != tid) {
-      throw refuseState("killThread#: non-canonical ThreadId# holder");
+    // Coordinated resolution (See Note [ThreadId Lifetime Retirement] in
+    // ThreadId): under RtsLock the holder is exactly one of
+    //   authentic-retired stale generation -> null (pinned dead no-op);
+    //   canonical current generation (the installed memo itself)
+    //                                         -> target, scoped pin taken;
+    //   anything else (forged duplicate incl. same-id/lower-id, malformed,
+    //   unknown fiber, checkout window)     -> loud refusal, no pin.
+    // Retirement and checkout mutate (threadId, id, retired, witness) only
+    // under this same lock, so the resolution can never observe a torn
+    // generation. The memo is read directly and forFiber is never called
+    // here: a stale kill must not mint (or resurrect) any holder, and a
+    // null memo is a refusal, not a minting opportunity.
+    synchronized (RtsLock.LOCK) {
+      if (tid.isAuthenticRetiredFor(target)) {
+        return null;
+      }
+      if (target.scheduler == null) {
+        throw refuseUnknown(
+            new IllegalArgumentException(
+                "ThreadId.forFiber: fiber " + target.id + " has no scheduler"));
+      }
+      if (target.id < 1) {
+        throw refuseUnknown(
+            new IllegalArgumentException(
+                "ThreadId.forFiber: fiber id " + target.id + " unassigned"));
+      }
+      ThreadId canon = target.threadId;
+      if (canon == null) {
+        throw refuseState("killThread#: non-canonical ThreadId# holder");
+      }
+      if (canon.fiber != target) {
+        throw refuseUnknown(
+            new IllegalStateException(
+                "ThreadId.forFiber: foreign memo on fiber " + target.id));
+      }
+      if (canon != tid) {
+        throw refuseState("killThread#: non-canonical ThreadId# holder");
+      }
+      target.holderPins++;
+      return target;
     }
-    return target;
+  }
+
+  /**
+   * Cold sender-continuation probe (See Note [Kill Cold Refusal and
+   * Cross-Scheduler Outlining]): verdict-identical to the former inline
+   * plain-RETURN_POINT-or-hasResumeNext shape.
+   */
+  private static boolean hasSenderContinuation(Fiber sender) {
+    Info resumeNext = sender.next;
+    boolean resumeReady = resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
+    return resumeReady || Dispatcher.hasResumeNext(resumeNext);
+  }
+
+  /** Cold holder-pin release: drops one in-flight kill pin under RtsLock. */
+  private static void releaseHolderPin(Fiber target) {
+    synchronized (RtsLock.LOCK) {
+      if (target.holderPins > 0) {
+        target.holderPins--;
+      }
+    }
   }
 
   /**
@@ -279,6 +359,8 @@ public final class KillThreadOps {
       if (!parked) {
         return Abi.CONTINUE;
       }
+      // Scoped pin ends with this dispatch (finally in killThread); the
+      // cross-scheduler posted request carries its generation stamp.
       return Abi.BLOCK;
     }
     throw refuseArg("killThread#: cross-scheduler kill refused");
@@ -319,5 +401,16 @@ public final class KillThreadOps {
   /** Cold refusal builder (See Note [Kill Cold Refusal and Cross-Scheduler Outlining]). */
   private static IllegalStateException refuseBadAck(String ack) {
     return new IllegalStateException("killThread#: unexpected throwTo ack " + ack);
+  }
+
+  /** Cold refusal builder: scheduler-unknown parties (scoped pin released by finally). */
+  private static IllegalArgumentException refuseUnknownScheduler() {
+    return new IllegalArgumentException("killThread#: scheduler-unknown sender or target");
+  }
+
+  /** Cold refusal builder: missing sender continuation (scoped pin released by finally). */
+  private static IllegalStateException refuseMissingContinuation() {
+    return new IllegalStateException(
+        "killThread#: sender continuation missing (park requires ResumePoint in f.next)");
   }
 }

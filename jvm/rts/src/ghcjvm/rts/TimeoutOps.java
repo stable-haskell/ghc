@@ -150,6 +150,15 @@ public final class TimeoutOps {
   public static final class TimeoutEntry {
     final Queue queue;
     final Fiber target;
+    /**
+     * Target generation at arm time (the canonical holder then installed);
+     * stamped onto the fired request so owner apply can drop a timeout
+     * that surfaces after the target shell was recycled (see
+     * {@code AsyncReq.targetGeneration}). Captured here, never re-read at
+     * fire time: re-reading then could stamp the replacement generation.
+     * Null when the target had minted no holder yet at arm time.
+     */
+    final ThreadId targetHolder;
     final long deadlineNanos;
     /** Real {@code Just} constructor info (intrinsic) or a test double. */
     final Object justInfo;
@@ -171,6 +180,7 @@ public final class TimeoutOps {
       }
       this.queue = queue;
       this.target = target;
+      this.targetHolder = target.threadId;
       this.deadlineNanos = deadlineNanos;
       this.justInfo = justInfo;
       this.nothingValue = nothingValue;
@@ -574,6 +584,10 @@ public final class TimeoutOps {
     sender.state = FiberState.DONE;
     sender.next = DOOM_INFO;
     AsyncReq req = s.harnessOf(target).prepare(ex, "timeout", sender);
+    // Generation stamp from arm time (never a fire-time re-read, which
+    // could name a recycled replacement); null only when no holder had
+    // been minted at arm, in which case apply keeps the legacy path.
+    req.targetGeneration = e.targetHolder;
     e.req = req;
     MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
     e.msg = msg;

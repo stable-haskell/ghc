@@ -59,6 +59,31 @@ package ghcjvm.rts;
  * <p>B3 inline budget: See Note [B3 ThrowTo-Stm Inline Budget] in {@link
  * Stm}. Refusal allocation lives in the shared {@link #rejectNull} builder;
  * messages verbatim, verdicts unchanged.
+ *
+ * <p>Note [ThreadId Holder Check/Use Atomicity]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Every holder consumer that checks {@code retired} and then reads or
+ * writes {@code holder.fiber} state must do the check and the use inside
+ * ONE short {@link RtsLock#LOCK} section: retirement at carrier check-in
+ * ({@code Scheduler.maybeRecycleCarrier}) and shell checkout
+ * ({@code Scheduler.forkConfigured}) mutate {@code retired}, the
+ * retirement watermark, and every fiber field only under that lock, so a
+ * locked check-and-use resolves either wholly before retirement (live
+ * generation, no recycle can interleave) or wholly after it
+ * (authentic-retired: frozen terminal snapshot, or refusal for mutators).
+ * An unlocked {@code retired} check followed by a fiber access can
+ * straddle a recycle and read or write the replacement generation. The
+ * lock is the established middle node ({@code commitLock -> RtsLock ->
+ * edge}); sections here are a handful of plain field accesses (no
+ * allocation, no blocking, no callback into guest code), and the
+ * reentrant monitor keeps callers already holding the lock safe. The one
+ * long operation, stack cloning, cannot hold the lock across delivery:
+ * it takes a {@code holderPins} pin under the lock instead (See Note
+ * [ThreadId Lifetime Retirement] in {@link ThreadId}), which declines
+ * pooling until the clone is delivered. A holder with {@code retired}
+ * set but outside its fiber's watermark ({@code isAuthenticRetiredFor})
+ * is forged: readers refuse rather than trust its snapshot or the live
+ * fiber; mutators refuse as before.
  */
 public final class ThreadLabelOps {
   private ThreadLabelOps() {}
@@ -98,10 +123,18 @@ public final class ThreadLabelOps {
     if (f == null) {
       throw rejectNull("ThreadLabelOps.setLabel fiber");
     }
-    if (f.state == FiberState.DONE) {
-      throw refuseDeadThread();
+    // Check-and-use atomicity (See Note [ThreadId Holder Check/Use
+    // Atomicity] above): the DONE/retired verdict and the label store are
+    // one RtsLock section, so the write can never land on a recycled
+    // replacement generation.
+    synchronized (RtsLock.LOCK) {
+      if (holder.retired || f.state == FiberState.DONE) {
+        // Retired stale generation: writing would land on the replacement
+        // thread (See Note [ThreadId Lifetime Retirement] in ThreadId).
+        throw refuseDeadThread();
+      }
+      f.label = label;
     }
-    f.label = label;
   }
 
   /**
@@ -119,7 +152,30 @@ public final class ThreadLabelOps {
     if (f == null) {
       throw rejectNull("ThreadLabelOps.label fiber");
     }
-    return f.label;
+    // Check-and-use atomicity (See Note [ThreadId Holder Check/Use
+    // Atomicity] above): snapshot-vs-live verdict and the read are one
+    // RtsLock section.
+    synchronized (RtsLock.LOCK) {
+      if (holder.isAuthenticRetiredFor(f)) {
+        // Frozen terminal label (See Note [ThreadId Lifetime Retirement] in
+        // ThreadId): never leak the replacement generation's label.
+        return holder.terminalLabel;
+      }
+      if (holder.retired) {
+        throw refuseUnauthenticRetired();
+      }
+      return f.label;
+    }
+  }
+
+  /**
+   * Cold unauthentic-retired refusal (B3 discipline): a holder claiming
+   * retirement outside its fiber's watermark is forged; neither its frozen
+   * snapshot nor the live (possibly replacement) fiber may be trusted.
+   */
+  private static IllegalStateException refuseUnauthenticRetired() {
+    return new IllegalStateException(
+        "ThreadLabelOps.label: retired ThreadId# holder is not authentic-retired for its fiber");
   }
 
   /**

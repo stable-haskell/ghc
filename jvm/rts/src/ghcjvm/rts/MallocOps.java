@@ -8102,6 +8102,26 @@ public final class MallocOps {
   }
 
   /**
+   * Locked allocation-limit toggle leg (See Note [ThreadId Holder Check/Use
+   * Atomicity] in {@link ThreadLabelOps}): the retired verdict and the flag
+   * store (plus its poll-word refresh, plain field reads and writes) are
+   * one short {@link RtsLock#LOCK} section, so the toggle can never land
+   * on a recycled replacement generation. A retired holder (authentic or
+   * forged) applies nothing and reports {@code false}, preserving the
+   * caller's fail-closed refusal arm.
+   */
+  private static boolean setThreadAllocLimit(ThreadId tid, boolean enabled) {
+    synchronized (RtsLock.LOCK) {
+      if (tid.retired) {
+        return false;
+      }
+      tid.fiber.allocLimitEnabled = enabled;
+      tid.fiber.refreshPollFlags();
+      return true;
+    }
+  }
+
+  /**
    * Note [Limit-carrier fail-closed arming]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The {@code rts_enableThreadAllocationLimit} / {@code
@@ -8453,9 +8473,10 @@ public final class MallocOps {
         // speculation BEFORE the flag lands, so the limit trip is observed
         // promptly even by loops that skipped fuel checks while valid.
         RtsSwitchPoints.invalidateSingleFiberUnbounded();
-        if (args.length >= 1 && args[0] instanceof ThreadId tid) {
-          tid.fiber.allocLimitEnabled = true;
-          tid.fiber.refreshPollFlags();
+        if (args.length >= 1 && args[0] instanceof ThreadId tid
+            && setThreadAllocLimit(tid, true)) {
+          // Applied under RtsLock (See Note [ThreadId Holder Check/Use
+          // Atomicity] in ThreadLabelOps).
         } else if (args.length >= 1 && args[0] instanceof Fiber f) {
           f.allocLimitEnabled = true;
           f.refreshPollFlags();
@@ -8466,9 +8487,10 @@ public final class MallocOps {
         return null;
       }
       case "rts_disableThreadAllocationLimit" -> {
-        if (args.length >= 1 && args[0] instanceof ThreadId tid) {
-          tid.fiber.allocLimitEnabled = false;
-          tid.fiber.refreshPollFlags();
+        if (args.length >= 1 && args[0] instanceof ThreadId tid
+            && setThreadAllocLimit(tid, false)) {
+          // Applied under RtsLock (See Note [ThreadId Holder Check/Use
+          // Atomicity] in ThreadLabelOps).
         } else if (args.length >= 1 && args[0] instanceof Fiber f) {
           f.allocLimitEnabled = false;
           f.refreshPollFlags();

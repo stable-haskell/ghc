@@ -409,8 +409,11 @@ public final class ThreadObserveOps {
     // Pinned Eq is TSO-pointer identity (ThreadId.equals), not the
     // numeric id: scheduler-local id domains restart at 1, so two
     // distinct fibers on different schedulers share an id without
-    // being equal. Ord (compare/lt/...) stays numeric-id based.
-    f.r[0] = ta.fiber == tb.fiber ? trueCon : falseCon;
+    // being equal; and generations of one recycled shell never alias
+    // (See Note [ThreadId Lifetime Retirement] in ThreadId). Ord
+    // (compare/lt/...) stays numeric-id based, so generations order
+    // strictly by id.
+    f.r[0] = ta.equals(tb) ? trueCon : falseCon;
     return true;
   }
 
@@ -421,7 +424,7 @@ public final class ThreadObserveOps {
     if (ta == null || tb == null) {
       return false;
     }
-    f.r[0] = ta.fiber != tb.fiber ? trueCon : falseCon;
+    f.r[0] = !ta.equals(tb) ? trueCon : falseCon;
     return true;
   }
 

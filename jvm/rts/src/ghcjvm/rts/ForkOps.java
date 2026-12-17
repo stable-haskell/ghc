@@ -62,7 +62,16 @@ public final class ForkOps {
     if (scheduler == null || parent.scheduler != scheduler) {
       throw refuseNotOwned();
     }
-    return scheduler.forkConfigured(parent, CHILD_ENTRY, action, cap, capabilityLocked).threadId;
+    // Capture the minted holder inside the publication lock (See Note
+    // [ThreadId Lifetime Retirement] in ThreadId): forkConfigured commits
+    // checkout+publication under RtsLock, and retirement takes the same
+    // lock, so holding it across the memo read means the returned holder
+    // is always this spawn's generation — never a replacement installed
+    // by a racing recycle between forkConfigured returning and a bare
+    // .threadId read outside the lock.
+    synchronized (RtsLock.LOCK) {
+      return scheduler.forkConfigured(parent, CHILD_ENTRY, action, cap, capabilityLocked).threadId;
+    }
   }
 
   private static Scheduler ownedScheduler(Fiber parent) {
