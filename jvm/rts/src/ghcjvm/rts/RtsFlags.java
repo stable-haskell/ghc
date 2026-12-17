@@ -34,8 +34,9 @@ import java.util.List;
  * {@code -c[<threshold>]} compacting GC (acknowledged: HotSpot owns
  * collection and compact regions are simulated objects here, so the flag
  * is observably a no-op beyond {@link #compactGc()}); {@code -B} ring-bell
- * (pinned case {@code 'B'} sets {@code GcFlags.ringBell}; acknowledged
- * beyond {@link #ringBell()}, repeated tokens accepted as in
+ * (pinned case {@code 'B'} sets {@code GcFlags.ringBell}; rung once per
+ * real GC pass at pass start by {@code ThreadCensus.collectRuntime}
+ * (pinned {@code stat_startGC}), repeated tokens accepted as in
  * {@code rtsflags002}); {@code -l<styles>} eventlog (enables the
  * {@link TraceSink} user-event gate, the native {@code -ls} lane);
  * {@code -A<size>} allocation area (acknowledged and dropped, same
@@ -327,7 +328,11 @@ public final class RtsFlags {
     return (flags & FLAG_COMPACT_GC) != 0;
   }
 
-  /** Whether {@code -B} (ring bell on heap overflow) was requested. */
+  /**
+   * Whether {@code -B} was requested. At each real GC start the bell is
+   * rung once via {@code ErrorBelchOps.debugBelch2} (pinned
+   * {@code stat_startGC}); see {@code ThreadCensus.collectRuntime}.
+   */
   static boolean ringBell() {
     return (flags & FLAG_RING_BELL) != 0;
   }

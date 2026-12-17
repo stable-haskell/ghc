@@ -120,6 +120,17 @@ public final class ThreadCensus {
   }
 
   /**
+   * GC-bell format carrier: pinned {@code stat_startGC} (rts/Stats.c)
+   * rings {@code debugBelch("\007")} once per GC when {@code -B} is set.
+   * One BEL byte plus the C NUL terminator in a STATIC carrier (safe
+   * span: {@code ErrorBelchOps.readCString} stops at the NUL); the
+   * format has no conversion, so the message argument is never read,
+   * but it must be non-null because the no-prefix/no-LF debug leg
+   * refuses a null message.
+   */
+  private static final Addr GC_BELL_FORMAT = Addr.staticBytes(new byte[] {7, 0});
+
+  /**
    * Run one stopped-world collection for {@code sched} and publish the staged
    * census when the semantic pass succeeds.
    *
@@ -164,7 +175,10 @@ public final class ThreadCensus {
    * ContinuationCapture} saves instead of aborting on them, because the
    * serviced fiber's own registers and stack may hold unevaluated or
    * suspended closures at the yield safe point. The staged census publishes
-   * exactly as in {@link #collect}.
+   * exactly as in {@link #collect}. GC start rings the {@code -B} bell
+   * exactly once here (pinned {@code stat_startGC}): after the snapshot
+   * succeeds and the epoch binds, before the real pass runs, so a
+   * snapshot refusal rings nothing.
    *
    * <p>Call only with the world stopped at a GC safe point, as in {@link
    * #collect}.
@@ -183,6 +197,15 @@ public final class ThreadCensus {
         return snapshotFailedResult(e);
       }
       epoch.bind(snap);
+      // Pinned stat_startGC: ring the bell once per real GC, before the
+      // pass runs. Only on this production route, only after a successful
+      // snapshot and bind (a snapshot refusal above runs no pass and
+      // rings nothing). No lock is held here: WeakSnapshotTaker released
+      // RtsLock.LOCK and publish takes it only later; the debug leg
+      // writes fd 2 verbatim (no prefix, no LF), draining C stdio first.
+      if (RtsFlags.ringBell()) {
+        ErrorBelchOps.debugBelch2(null, GC_BELL_FORMAT, GC_BELL_FORMAT);
+      }
       IdentityHashMap<Fiber, Integer> ownerIndex =
           new IdentityHashMap<>(snap.fibers().size() * 2 + 1);
       for (int i = 0; i < snap.fibers().size(); i++) {
