@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -80,6 +81,17 @@ public final class ThreadIdSeamCheck {
     return s.newRoot(0, 1000, 64, false, DUMMY0, false);
   }
 
+  /** Exact identity occurrences (never {@code equals}-based) of {@code target}. */
+  private static int identityCount(Collection<Fiber> fibers, Fiber target) {
+    int n = 0;
+    for (Fiber f : fibers) {
+      if (f == target) {
+        n++;
+      }
+    }
+    return n;
+  }
+
   /**
    * A fork child parked (CONDITIONAL) on a private unreached MVar: the pass
    * leaves it unmarked unless the holder edge fires. Without the park the
@@ -87,10 +99,23 @@ public final class ThreadIdSeamCheck {
    */
   private static Fiber condChild(Scheduler s, Fiber parent, Object action) {
     Fiber c = s.forkConfigured(parent, BOOT_INFO, action, 0, false);
+    if (c.scheduler != s || c.capId != 0 || c.mountedCap != null) {
+      throw new AssertionError(
+          "condChild precondition scheduler=" + c.scheduler + " cap=" + c.capId
+              + " mountedCap=" + c.mountedCap);
+    }
     c.next = ReEnter.frame();
-    int st = new MVar().take(c);
-    if (st != Abi.BLOCK || c.state != FiberState.BLOCKED) {
-      throw new AssertionError("condChild park status=" + st + " state=" + c.state);
+    // Scheduled fibers start unmounted (zero-length lanes); the real park
+    // path runs mounted, so mount the owning capability for the take and
+    // unmount in finally, exactly as dispatch entry/exit does.
+    c.mount(s.caps.get(0));
+    try {
+      int st = new MVar().take(c);
+      if (st != Abi.BLOCK || c.state != FiberState.BLOCKED) {
+        throw new AssertionError("condChild park status=" + st + " state=" + c.state);
+      }
+    } finally {
+      c.saveAndUnmount();
     }
     return c;
   }
@@ -122,6 +147,9 @@ public final class ThreadIdSeamCheck {
     int[] masks = {Abi.UNMASKED, Abi.MASKED_UNINTERRUPTIBLE, Abi.MASKED_INTERRUPTIBLE};
     for (int m : masks) {
       parent.mask = m;
+      long epochBefore = s.threadCensusEpochForTest();
+      int regBefore = s.fibersSnapshot().size();
+      int runqBefore = s.caps.get(0).runq.size();
       Fiber c = s.forkConfigured(parent, BOOT_INFO, action, 0, false);
       check("alloc.id-ordered-" + m, c.id > lastId, "id=" + c.id + " last=" + lastId);
       lastId = c.id;
@@ -142,18 +170,40 @@ public final class ThreadIdSeamCheck {
           "memo=" + c.threadId);
       check("alloc.registry-" + m, s.fibersSnapshot().contains(c), "not registered");
       check("alloc.runq-" + m, s.caps.get(0).runq.contains(c), "not enqueued");
-      String trace = s.trace.get(s.trace.size() - 1);
-      check("alloc.trace-" + m, trace.equals("spawn " + c.id + " cap=0"), trace);
+      // W263b: the trace is always the discarding list, so there is no
+      // retained "spawn" line to pin. Pin the exact publication instead:
+      // exactly one census-epoch increment, exactly one new registry entry
+      // (this fiber, by identity), exactly one new entry on capability 0's
+      // run queue (this fiber, by identity, capId 0), the canonical holder
+      // pair, and the disabled trace still empty.
+      check("alloc.spawn-epoch-" + m, s.threadCensusEpochForTest() == epochBefore + 1,
+          "epoch=" + s.threadCensusEpochForTest() + " before=" + epochBefore);
+      List<Fiber> reg = s.fibersSnapshot();
+      check("alloc.spawn-registry-" + m,
+          reg.size() == regBefore + 1 && reg.get(regBefore) == c
+              && identityCount(reg, c) == 1 && reg.get(regBefore).id == c.id,
+          "regSize=" + reg.size() + " before=" + regBefore);
+      check("alloc.spawn-runq-" + m,
+          s.caps.get(0).runq.size() == runqBefore + 1
+              && identityCount(s.caps.get(0).runq, c) == 1 && c.capId == 0,
+          "runqSize=" + s.caps.get(0).runq.size() + " before=" + runqBefore
+              + " cap=" + c.capId);
+      check("alloc.spawn-holder-" + m,
+          c.threadId != null && c.threadId.fiber == c && c.threadId.id == c.id,
+          "holder=" + c.threadId);
+      check("alloc.spawn-trace-empty-" + m, s.trace.isEmpty(),
+          "discarding trace retained entries: size=" + s.trace.size());
     }
     Fiber locked = s.forkConfigured(parent, BOOT_INFO, action, 0, true);
     check("alloc.forkon-locked", locked.capabilityLocked, "capabilityLocked unset");
     check("alloc.forkon-unbound", !locked.osBound, "forkOn set osBound (H1)");
 
-    // Refusals: IAE + zero observable mutation (registry/runq/trace/id).
+    // Refusals: IAE + zero observable mutation (registry/runq/trace/id/epoch).
     Fiber before = s.forkConfigured(parent, BOOT_INFO, action, 0, false);
     int regSize = s.fibersSnapshot().size();
     int runqSize = s.caps.get(0).runq.size();
     int traceSize = s.trace.size();
+    long epochBeforeRefusals = s.threadCensusEpochForTest();
     Fiber detached = fresh();
     Scheduler other = new Scheduler(1);
     Fiber foreign = newRoot(other);
@@ -189,6 +239,8 @@ public final class ThreadIdSeamCheck {
     check("alloc.no-reg-mutation", s.fibersSnapshot().size() == regSize, "registry moved");
     check("alloc.no-runq-mutation", s.caps.get(0).runq.size() == runqSize, "runq moved");
     check("alloc.no-trace-mutation", s.trace.size() == traceSize, "trace moved");
+    check("alloc.no-epoch-mutation", s.threadCensusEpochForTest() == epochBeforeRefusals,
+        "epoch moved: " + s.threadCensusEpochForTest() + " before=" + epochBeforeRefusals);
     Fiber after = s.forkConfigured(parent, BOOT_INFO, action, 0, false);
     check("alloc.no-id-consumed", after.id == before.id + 1,
         "before=" + before.id + " after=" + after.id);
@@ -824,10 +876,20 @@ public final class ThreadIdSeamCheck {
     // E10b: the same fiber CONDITIONAL on a private MVar, with no
     // reachable resource or holder: the key dies.
     Weak.resetForTest();
+    if (strong.scheduler != s || strong.capId != 0 || strong.mountedCap != null) {
+      throw new AssertionError(
+          "e10b precondition scheduler=" + strong.scheduler + " cap=" + strong.capId
+              + " mountedCap=" + strong.mountedCap);
+    }
     strong.next = ReEnter.frame();
-    int st = new MVar().take(strong);
-    if (st != Abi.BLOCK || strong.state != FiberState.BLOCKED) {
-      throw new AssertionError("e10b park status=" + st + " state=" + strong.state);
+    strong.mount(s.caps.get(0));
+    try {
+      int st = new MVar().take(strong);
+      if (st != Abi.BLOCK || strong.state != FiberState.BLOCKED) {
+        throw new AssertionError("e10b park status=" + st + " state=" + strong.state);
+      }
+    } finally {
+      strong.saveAndUnmount();
     }
     Weak.mkNoFinalizer(mut, strongH, box("v"));
     RootSnapshot condSnap =
@@ -844,9 +906,21 @@ public final class ThreadIdSeamCheck {
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, s2.trace);
     s2.attachTimers(ts);
     Fiber timer = s2.newFiber(0);
+    if (timer.scheduler != s2 || timer.capId != 0 || timer.mountedCap != null) {
+      s2.shutdown();
+      throw new AssertionError(
+          "e10c precondition scheduler=" + timer.scheduler + " cap=" + timer.capId
+              + " mountedCap=" + timer.mountedCap);
+    }
     timer.next = ContinueResume.frame();
-    timer.r[0] = box("timer-act");
-    int dst = Delay.delayUs(timer, 1000);
+    int dst;
+    timer.mount(s2.caps.get(0));
+    try {
+      timer.r[0] = box("timer-act");
+      dst = Delay.delayUs(timer, 1000);
+    } finally {
+      timer.saveAndUnmount();
+    }
     if (dst != Abi.BLOCK || timer.state != FiberState.BLOCKED) {
       s2.shutdown();
       throw new AssertionError("e10c park status=" + dst + " state=" + timer.state);
@@ -887,10 +961,20 @@ public final class ThreadIdSeamCheck {
     Weak.resetForTest();
     MVar gate = new MVar();
     Fiber waiter = s.newFiber(0);
+    if (waiter.scheduler != s || waiter.capId != 0 || waiter.mountedCap != null) {
+      throw new AssertionError(
+          "e10e precondition scheduler=" + waiter.scheduler + " cap=" + waiter.capId
+              + " mountedCap=" + waiter.mountedCap);
+    }
     waiter.next = ReEnter.frame();
-    int wst = gate.take(waiter);
-    if (wst != Abi.BLOCK || waiter.state != FiberState.BLOCKED) {
-      throw new AssertionError("e10e park status=" + wst + " state=" + waiter.state);
+    waiter.mount(s.caps.get(0));
+    try {
+      int wst = gate.take(waiter);
+      if (wst != Abi.BLOCK || waiter.state != FiberState.BLOCKED) {
+        throw new AssertionError("e10e park status=" + wst + " state=" + waiter.state);
+      }
+    } finally {
+      waiter.saveAndUnmount();
     }
     ThreadId waiterH = ThreadId.forFiber(waiter);
     Weak.mkNoFinalizer(mut, waiterH, box("v"));
