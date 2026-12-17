@@ -1161,9 +1161,20 @@ _W266_BOOT_PACKAGES = frozenset({
     "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc",
     "ghc-bignum", "stm", "containers", "array", "binary", "deepseq",
     "directory", "exceptions", "filepath", "ghc-boot", "ghc-boot-th",
-    "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty", "process",
-    "text", "time", "transformers", "unix", "base",
+    "ghc-compact", "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty",
+    "process", "text", "time", "transformers", "unix", "base",
 })
+
+# Wave295 (T14900): the genuine in-tree boot unit ``ghc-compact``
+# (pinned ``libraries/ghc-compact``, 0.1.0.0; upstream ``rts/T14900``
+# drives ``-package ghc-compact``) joins the set above under the
+# same exact bare-unit matching -- versioned forms
+# (``ghc-compact-0.1.0.0``) and the module name (``GHC.Compact``)
+# are not units and keep refusing. Both exposed modules are
+# already closure-provisioned by ``build_testsuite_closure.py``;
+# ``GhcdMain``'s ``trustBootPackages`` mirrors this addition.
+# ``_DISCOVERABLE_BOOT_PACKAGES`` / ``_PROFILE_BOOT_PACKAGES`` are
+# unchanged (w263 contract).
 
 # Note [W271 closure-backed packages never take the resident worker]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

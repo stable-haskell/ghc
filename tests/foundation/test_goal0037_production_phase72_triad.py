@@ -83,23 +83,29 @@ class ProductionPhase72TimingTriadTest(unittest.TestCase):
         self.assertTrue(target.is_file())
         return res
 
+    # --make production doors additionally bracket boot-index,
+    # preflight and capture ahead of the archive phases (w295
+    # GhcdMain testsuite-path timing sites); the direct door does not.
+    MAKE_PREFIX = ["boot-index", "preflight", "capture"]
+
     @staticmethod
     def timing_lines(stderr):
         return [ln for ln in stderr.splitlines() if ln.startswith(PREFIX)]
 
-    def assert_phase_sequence(self, stderr):
+    def assert_phase_sequence(self, stderr, prefix=()):
         lines = self.timing_lines(stderr)
         events = []
         for ln in lines:
             text = ln.decode("utf-8", "replace")
             m = re.fullmatch(
-                r"ghc-jvm-archive-timing: event=(start|end) phase=(\w+)"
+                r"ghc-jvm-archive-timing: event=(start|end) phase=((?:boot-index)|\w+)"
                 r"(?: owner=(\S+))? t_ns=(\d+)"
                 r"(?: elapsed_ns=(\d+)(?: bytes=(\d+))?)?", text)
             self.assertIsNotNone(m, text)
             events.append(m.groups())
         self.assertEqual([(g[1], g[0]) for g in events],
-                         [(p, e) for p in PHASES for e in ("start", "end")])
+                         [(p, e) for p in list(prefix) + PHASES
+                          for e in ("start", "end")])
         classes_end = [g for g in events if g[1] == "classes" and g[0] == "end"]
         self.assertEqual(len(classes_end), 1)
         self.assertEqual(classes_end[0][2], "hs/main/BootApp")
@@ -128,7 +134,7 @@ class ProductionPhase72TimingTriadTest(unittest.TestCase):
 
     def test_positive_make_c_door_and_default_off(self):
         res = self.make_c("makec.jar")
-        self.assert_phase_sequence(res.stderr)
+        self.assert_phase_sequence(res.stderr, prefix=self.MAKE_PREFIX)
         self.assertEqual(self.run_entry("makec.jar", -1), "0")
         for timing in (None, "0", "yes", ""):
             with self.subTest(timing=timing):
