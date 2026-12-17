@@ -202,6 +202,27 @@ the boot library and runs the upstream test driver. The installed compiler
 itself needs no Python interpreter. A single passing case only covers that
 case and way.
 
+### Plan a three-Mac rerun of unexpected failures
+
+Use the previous full run's merged JUnit and the current registered test
+names, one per line. From a clean checkout, preview the selection with
+
+```sh
+timeout 120 python3 scripts/pixel_3mac_orchestrator.py --dry-run dispatch \
+  --target temurin-jar --way normal --rev "$(git rev-parse HEAD)" --threads 6 \
+  --failures-from "$previous/merged-junit.xml" --registered-names "$names"
+```
+
+The preview lists each shard without syncing or enqueueing. Only unexpected
+failures in the requested way enter the selection. To specify a subset
+directly, replace `--failures-from FILE` with repeated `--only NAME` options.
+Use `collect --fail-only --no-ingest` with the same target, way and remote
+directory to collect a partial run. The merge writes
+`failonly-merged-junit.xml`. Keep the last full dashboard baseline until
+the next full sweep completes.
+
+### Pixel input directories
+
 On the unified route, directory inputs are copied into the test's private
 `.run` directory. Nested symlinks stay symlinks. A symlink in place of
 the input directory itself is refused. Within a home-unit file, a bare
