@@ -12,6 +12,9 @@ T10895).  Semantic --make refusals must not append usage; only
 --help / unknown-mode CLI errors may.
 Positive (+): --make -c -o and --make -c -fno-code -Wall -Werror -v0
 on a genuine non-Main root compile cleanly with empty stderr.
+An explicit ``--entry main`` naming a captured binder in a
+non-Main module links with ``-o`` on the by-name entry door
+(formerly supported; the GHC-95379 check must not fire there).
 Negative (-): duplicate roots (distinct and same-file), type errors
 and unknown modes fail closed; unknown mode keeps usage, the rest
 never print it.  Regression (-/exact): GHC-29235/95379 byte shapes.
@@ -78,6 +81,32 @@ class MakeErrors(unittest.TestCase):
         d = self.land()
         self.src(d, "Def.hs", "module Def where\nx :: Int\nx = 1\n")
         r = run(["--make", "-v0", "-o", "out", "Def.hs"], d)
+        want = ("<no location info>: error: [GHC-95379]\n"
+                "    Output was redirected with -o, but no output will be generated.\n"
+                "    There is no module named ‘Main’.\n\n")
+        self.assertEqual(r.stderr.decode(), want)
+        self.assertFalse((d / "out").exists())
+
+    def test_regression_explicit_entry_main_non_main_links(self):
+        # Regression (+): explicit --entry main bound in a non-Main
+        # module is a valid by-name entry; -o output must be
+        # generated, not refused with GHC-95379.
+        d = self.land()
+        self.src(d, "App.hs", "module App where\nmain :: Int\nmain = 42\n")
+        r = run(["--make", "-v0", "--target=jvm", "--rts-abi=production",
+                 "--entry", "main", "-o", "program.jar", "App.hs"], d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(b"95379", r.stderr)
+        self.assertTrue((d / "program.jar").exists())
+
+    def test_negative_explicit_entry_without_binder_keeps_95379(self):
+        # Negative (-): --entry main with no captured main binder
+        # is not a valid explicit entry; the implicit-main
+        # GHC-95379 refusal is kept byte-exact.
+        d = self.land()
+        self.src(d, "Def.hs", "module Def where\nx :: Int\nx = 1\n")
+        r = run(["--make", "-v0", "--target=jvm", "--rts-abi=production",
+                 "--entry", "main", "-o", "out", "Def.hs"], d)
         want = ("<no location info>: error: [GHC-95379]\n"
                 "    Output was redirected with -o, but no output will be generated.\n"
                 "    There is no module named ‘Main’.\n\n")

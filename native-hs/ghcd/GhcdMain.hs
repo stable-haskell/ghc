@@ -1713,12 +1713,41 @@ redirectedOutputDiagnostic =
 -- module).  Compile-only (@-c@) callers never reach this check, so
 -- @--make -c -o lib.jar Def.hs@ for a genuine non-@Main@ root stays
 -- a clean library compile exactly as upstream.
+--
+-- An explicit @--entry@ naming a captured top-level binder is
+-- valid on the by-name entry doors (the direct and @--make@
+-- 'compileForAbi' lanes, where the entry is resolved by binder
+-- name across modules), so @-o@ output is generated for it exactly
+-- as before this check: @--entry main -o out.jar App.hs@ with
+-- @main@ bound in a non-@Main@ module links.  The exemption is
+-- binder-valid only: an explicit entry with no such binder (and
+-- the implicit-entry no-@Main@ case) keeps the upstream
+-- GHC-95379 refusal.  The production boot-app door is unaffected
+-- beyond reaching its own packaging restrictions (@-main-is@ /
+-- synthetic @:Main.main@), which this check does not touch.
 checkRedirectedOutputMain :: CompileCfg -> [MstgModule] -> IO ()
 checkRedirectedOutputMain cfg modules
   | ccOut cfg /= Nothing && ccMainIs cfg == Nothing
+    && not (explicitEntryValid cfg modules)
     && not (any (\m -> mstgName m == "Main") modules) =
       refuseBackend redirectedOutputDiagnostic
   | otherwise = pure ()
+
+-- | Whether the cfg carries an explicit @--entry@ whose binder is
+-- actually captured in the graph.
+explicitEntryValid :: CompileCfg -> [MstgModule] -> Bool
+explicitEntryValid cfg modules =
+  ccEntrySet cfg && ccEntry cfg `elem` topBinderNames modules
+
+-- | Top-level binder names in a captured graph, as
+-- 'pickMakeEntry' sees them.
+topBinderNames :: [MstgModule] -> [String]
+topBinderNames modules =
+  [ miName (binderIdent b)
+  | mm <- modules
+  , MBindGroup _rec binds <- mstgItems mm
+  , MstgBind b _rhs <- binds
+  ]
 
 -- | GHC-29235 refusal for two argv roots naming one canonical
 -- file: the module name comes from the source header when readable
