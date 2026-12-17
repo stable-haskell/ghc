@@ -19,14 +19,20 @@ ROOT = Path(__file__).resolve().parents[2]
 RTS = ROOT / ".build" / "jvm" / "rts"
 SRC = ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
 CHECK = ROOT / "jvm" / "rts" / "test" / "ghcjvm" / "rts" / "IpeAnnotateW303Check.java"
+HEAP_CHECKS = {
+  "UnpackDeadWeakCheck": "67 checks passed",
+  "UnpackPapDescriptorCheck": "45 checks passed",
+  "InfoHeapInfoNullaryW504Check": "7 passed, 0 failed",
+}
 
-def _run(cp: str) -> subprocess.CompletedProcess:
+def _run(cp: str, cls: str = "ghcjvm.rts.IpeAnnotateW303Check") -> subprocess.CompletedProcess:
   java = shutil.which("java") or "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/bin/java"
   env = {k: v for k, v in os.environ.items() if "fastRuntime" not in k}
   env.pop("JAVA_TOOL_OPTIONS", None)
-  return subprocess.run([java, "--enable-native-access=ALL-UNNAMED", "-Xmx1g",
-                         "-cp", cp, "ghcjvm.rts.IpeAnnotateW303Check"],
-                        cwd=str(ROOT), capture_output=True, text=True, timeout=300, env=env)
+  argv = [java, "--enable-native-access=ALL-UNNAMED", "-Xmx1g", "-Xverify:all",
+          "-cp", cp, cls]
+  return subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True,
+                        timeout=300, env=env)
 
 class W303RtsIpeAnnTriad(unittest.TestCase):
   @classmethod
@@ -34,9 +40,11 @@ class W303RtsIpeAnnTriad(unittest.TestCase):
     if not (RTS / "ghcjvm" / "rts" / "UnpackClosureOps.class").is_file():
       raise unittest.SkipTest("RTS classes absent; run make rts-build-fast first")
     cls._tmp = tempfile.TemporaryDirectory()
-    cls.probe_dir = cached_javac([CHECK], classpath=[RTS],
+    probes = [CHECK, *(CHECK.with_name(f"{name}.java") for name in HEAP_CHECKS)]
+    cls.probe_dir = cached_javac(probes, classpath=[RTS],
                                  cache_root=Path(cls._tmp.name) / "cache")
-    cls.out = _run(f"{cls.probe_dir}{os.pathsep}{RTS}")
+    cls.cp = f"{cls.probe_dir}{os.pathsep}{RTS}"
+    cls.out = _run(cls.cp)
 
   @classmethod
   def tearDownClass(cls): cls._tmp.cleanup()
@@ -63,6 +71,13 @@ class W303RtsIpeAnnTriad(unittest.TestCase):
                 "null-carrier refused", "null-carrier banks preserved",
                 "con-nonguest-ref refused", "con-nonguest-ref banks preserved"):
       self.assertIn(f"ok {leg}", p.stdout, leg)
+
+  def test_heap_layouts(self):
+    for name, expected in HEAP_CHECKS.items():
+      with self.subTest(check=name):
+        out = _run(self.cp, f"ghcjvm.rts.{name}")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"{name}: {expected}", out.stdout)
 
   def test_regression_sources(self):
     pins = {
