@@ -774,6 +774,22 @@ public final class UnpackClosureOps {
   //     so the link slot is omitted (4 pointers, weakLink = Nothing);
   //     the cfinalizers list likewise has no JVM carrier and rides as
   //     a null slot when none are attached it is the empty list head.
+  //   * DEAD_WEAK (native `INFO_TABLE_CONSTR(stg_DEAD_WEAK,0,5,0,CONSTR,
+  //     "DEAD_WEAK",...)`): a claimed-dead weak is no longer a WEAK at
+  //     all. It decodes as a nullary CONSTR with 0 pointers and 5
+  //     non-pointer words — image `[ordinal, 0, 0, 0, 0, 0]` (six words,
+  //     frozen payload), empty pointer array, and the one canonical
+  //     DEAD_WEAK struct whose tables-next-to-code prefix word carries
+  //     offset 0 to the exact ASCII NUL-terminated `DEAD_WEAK`
+  //     descriptor at struct+16 (see `deadWeakStructAddr`). No key,
+  //     value, action, registry link, or FFI word is published.
+  //     Liveness and triple come from ONE `Weak.activationView`
+  //     snapshot taken BEFORE the `Weak.heapDead` acquire read and
+  //     released before publishing: if the later read says DEAD the
+  //     snapshot is discarded whole (death linearizes at that read);
+  //     if it says LIVE the claim (which always precedes the triple
+  //     clear) had not happened yet, so the snapshot is the intact
+  //     live triple. Neither arm can publish a torn mix.
   //
   // The struct address (`r[0]`) is a canonical per-shape info-table
   // image materialized through the same ByteArray contents bridge the
@@ -783,6 +799,7 @@ public final class UnpackClosureOps {
   // Nothing is entered, forced, or chased on any arm.
 
   /** Native closure type tags for the wave-303 carrier images (pinned ClosureTypes.h). */
+  private static final int TYPE_CONSTR = 1;
   private static final int TYPE_FUN = 8;
   private static final int TYPE_BCO = 23;
   private static final int TYPE_AP = 24;
@@ -892,6 +909,13 @@ public final class UnpackClosureOps {
   /** Shared triple publish for the wave-303 carriers (see the Note above). */
   private static int publishCarrier(Fiber f, int nativeType, int ptrs, int nonptrs, int tag0,
       long[] imageWords, Object[] ptrValues) {
+    return publishCarrierWithStruct(f, carrierStructAddr(nativeType, ptrs, nonptrs, tag0),
+        imageWords, ptrValues);
+  }
+
+  /** Triple publish against an explicit canonical struct (DEAD_WEAK). */
+  private static int publishCarrierWithStruct(Fiber f, Addr structAddr,
+      long[] imageWords, Object[] ptrValues) {
     ByteArray bytes;
     try {
       ByteArray out = new ByteArray(imageWords.length * WORD_BYTES);
@@ -912,7 +936,7 @@ public final class UnpackClosureOps {
     } catch (OutOfMemoryError oom) {
       return f.fault("REFUSED: unpackClosure# payload array allocation failed");
     }
-    f.r[0] = carrierStructAddr(nativeType, ptrs, nonptrs, tag0);
+    f.r[0] = structAddr;
     f.r[1] = bytes;
     f.r[2] = ptrsArr;
     for (int i = 3; i < f.r.length; i++) {
@@ -1016,12 +1040,57 @@ public final class UnpackClosureOps {
     return publishCarrier(f, TYPE_MUT_ARR_DIRTY, 0, 0, 0, image, ptrValues);
   }
 
-  /** WEAK arm (see the Note above): link omitted, cfinalizers null. */
+  /** The one canonical DEAD_WEAK struct address; guarded by {@link #ORDINAL_LOCK}. */
+  private static Addr deadWeakStruct;
+
+  /**
+   * The shared canonical DEAD_WEAK info-table struct. The 16-byte native
+   * header at the returned address is exactly {@code ptrs=0, nonptrs=5,
+   * type=CONSTR(1), tag=0}. Its backing segment additionally carries the
+   * tables-next-to-code surroundings ghc-heap's {@code dataConNames}
+   * reads (Utils.hsc): the word BEFORE the struct holds the Int32 string
+   * offset (0), and the bytes AT struct+16 are the exact ASCII
+   * NUL-terminated {@code DEAD_WEAK} descriptor, so
+   * {@code ptr + stdInfoTableSizeB(16) + offset(0)} lands on it.
+   * Materialized once through the same ByteArray contents bridge as
+   * every other carrier image; no per-death allocation, no registry link.
+   */
+  private static Addr deadWeakStructAddr() {
+    synchronized (ORDINAL_LOCK) {
+      if (deadWeakStruct != null) {
+        return deadWeakStruct;
+      }
+      byte[] descriptor = {'D', 'E', 'A', 'D', '_', 'W', 'E', 'A', 'K'};
+      ByteArray img = new ByteArray(8 + 16 + descriptor.length + 1, true);
+      img.writeInt32(8, 0);
+      img.writeInt32(12, 5);
+      img.writeInt32(16, TYPE_CONSTR);
+      img.writeInt32(20, 0);
+      for (int i = 0; i < descriptor.length; i++) {
+        img.writeInt8(24 + i, descriptor[i]);
+      }
+      deadWeakStruct = img.freeze().immutableContents().plus(8);
+      return deadWeakStruct;
+    }
+  }
+
+  /**
+   * WEAK / DEAD_WEAK arm (see the Note above): live weaks publish the
+   * [null, key, value, action] pointers (link omitted, cfinalizers null);
+   * dead weaks publish the frozen six-word DEAD_WEAK constr with no
+   * references at all. One `activationView` snapshot (released before
+   * publishing) plus the subsequent `heapDead` acquire read decide the
+   * arm with no torn triple in either outcome.
+   */
   private static int unpackWeak(Fiber f, Weak weak) {
-    Object action = weak.action();
+    Object[] view = Weak.activationView(weak);
+    if (Weak.heapDead(weak)) {
+      return publishCarrierWithStruct(f, deadWeakStructAddr(),
+          new long[] {carrierOrdinal("DEAD_WEAK"), 0L, 0L, 0L, 0L, 0L}, new Object[0]);
+    }
     return publishCarrier(f, TYPE_WEAK, 5, 0, 0,
         new long[] {carrierOrdinal("WEAK"), 0L, 0L, 0L, 0L},
-        new Object[] {null, weak.key(), weak.value(), action});
+        new Object[] {null, view[0], view[1], view[2]});
   }
 
   /** BCO arm (see the Note above). */
