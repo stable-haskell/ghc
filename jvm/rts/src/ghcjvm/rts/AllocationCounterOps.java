@@ -229,19 +229,48 @@ public final class AllocationCounterOps {
     if (current == null) {
       rejectNullFiber("AllocationCounterOps.setOther fiber");
     }
-    Fiber target = resolve(tidCarrier);
-    if (target == null) {
+    if (resolve(tidCarrier) == null) {
       return refuseUnresolvableSet(current, tidCarrier);
     }
     // Wave 19 Track 4: same arming contract as {@link #setCurrent}: the
-    // unbounded charge fast path ends before the raw write lands.
+    // unbounded charge fast path ends before the raw write lands. The
+    // unlocked pre-check above preserves the refusal purity (no arming,
+    // no counter touch) for the settled cases; a recycle racing between
+    // pre-check and the locked write is caught by the locked revalidation
+    // in {@link #setOtherLocked} (the arming flip is global and idempotent,
+    // so racing it into a refusal is harmless).
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
-    if (target == current) {
-      target.flushNurseryAlloc();
+    if (setOtherLocked(current, value, tidCarrier)) {
+      return Abi.RETURN;
     }
-    target.allocCounter.set(value);
-    clearStaleRefs(current);
-    return Abi.RETURN;
+    return refuseUnresolvableSet(current, tidCarrier);
+  }
+
+  /**
+   * Locked write leg (See Note [ThreadId Holder Check/Use Atomicity] in
+   * {@link ThreadLabelOps}): carrier resolution and the counter write are
+   * one {@link RtsLock#LOCK} section, so a retirement/checkout cannot
+   * interleave and redirect the write onto the replacement generation.
+   * The section is a flush (plain fields plus at most one atomic RMW) and
+   * one atomic store; the fault refusal path stays outside the lock.
+   *
+   * @return true when the write landed; false when the carrier is
+   *     unresolvable (including any retired holder: writes never touch a
+   *     frozen terminal counter's fiber)
+   */
+  private static boolean setOtherLocked(Fiber current, long value, Object tidCarrier) {
+    synchronized (RtsLock.LOCK) {
+      Fiber target = resolve(tidCarrier);
+      if (target == null) {
+        return false;
+      }
+      if (target == current) {
+        target.flushNurseryAlloc();
+      }
+      target.allocCounter.set(value);
+      clearStaleRefs(current);
+      return true;
+    }
   }
 
   /**
@@ -263,7 +292,10 @@ public final class AllocationCounterOps {
    * getter ({@code rts/PrimOps.cmm:2639-2642}).
    *
    * <p>W12-4: when the target is the running fiber, its nursery buffer is
-   * flushed first so the raw read observes every charge.
+   * flushed first so the raw read observes every charge. An
+   * authentic-retired holder instead reads its frozen terminal counter
+   * snapshot (See Note [ThreadId Lifetime Retirement] in {@link ThreadId});
+   * the write leg above still refuses retired holders.
    *
    * @throws NullPointerException when {@code current} is null
    * @throws IllegalStateException {@code REFUSED} when the carrier is
@@ -273,14 +305,37 @@ public final class AllocationCounterOps {
     if (current == null) {
       rejectNullFiber("AllocationCounterOps.readOther fiber");
     }
-    Fiber target = resolve(tidCarrier);
-    if (target == null) {
+    if (!(tidCarrier instanceof ThreadId holder) || holder.fiber == null) {
       throw refuseUnresolvableRead(tidCarrier);
     }
-    if (target == current) {
-      target.flushNurseryAlloc();
+    return readOtherLocked(current, holder, tidCarrier);
+  }
+
+  /**
+   * Locked read leg (See Note [ThreadId Holder Check/Use Atomicity] in
+   * {@link ThreadLabelOps}): the authentic-retired verdict and the counter
+   * read are one {@link RtsLock#LOCK} section. An authentic-retired holder
+   * reads its frozen {@link ThreadId#terminalAllocCounter} snapshot (never
+   * the replacement generation's counter, and never flushing the
+   * replacement's nursery buffer when the shell is the running fiber); a
+   * retired holder outside its fiber's watermark is forged and refuses
+   * exactly like an unresolvable carrier; a live holder reads the raw
+   * counter (flushing first when it names the running fiber).
+   */
+  private static long readOtherLocked(Fiber current, ThreadId holder, Object tidCarrier) {
+    Fiber target = holder.fiber;
+    synchronized (RtsLock.LOCK) {
+      if (holder.isAuthenticRetiredFor(target)) {
+        return holder.terminalAllocCounter;
+      }
+      if (holder.retired) {
+        throw refuseUnresolvableRead(tidCarrier);
+      }
+      if (target == current) {
+        target.flushNurseryAlloc();
+      }
+      return target.allocCounter.get();
     }
-    return target.allocCounter.get();
   }
 
   /**
@@ -360,6 +415,12 @@ public final class AllocationCounterOps {
    */
   private static Fiber resolve(Object tidCarrier) {
     if (!(tidCarrier instanceof ThreadId holder)) {
+      return null;
+    }
+    if (holder.retired) {
+      // Authentic-retired stale generation (See Note [ThreadId Lifetime
+      // Retirement] in ThreadId): its counter is frozen in the holder;
+      // resolving would read/write the replacement generation's counter.
       return null;
     }
     return holder.fiber;

@@ -96,7 +96,9 @@ import Data.Word (Word64, Word8)
 import Numeric (showHex)
 import Data.Maybe (catMaybes, fromMaybe, isNothing)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removeFile, renameFile)
-import System.Environment (getArgs, getExecutablePath, lookupEnv)
+import System.Environment (getArgs, getExecutablePath, lookupEnv, setEnv)
+import PixelDaemon (servePixel)
+import PixelEpoch (capturePixelEpoch, checkPixelEpoch)
 import GHC.ResponseFile (expandResponse)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
@@ -440,8 +442,14 @@ main = do
   -- untouched. The validated root threads to the two production
   -- app doors, the only places an installed-only ABI/boot-jar
   -- default is taken (See Note [Installed boot-companion default]).
+  -- Save the explicitly selected closure before installed-layout defaults
+  -- bind the distribution's smaller boot.jar. See Note [Pixel daemon snapshot].
+  server <- lookupEnv "GHC_JVM_PIXEL_SERVER"
+  selectedBoot <- lookupEnv "GHC_JVM_PRODUCTION_BOOT_JAR"
   mroot <- configureInstalledLayoutRoot >>= eitherOrRefuse
   case splitTrailingTarget args of
+    _ | args == ["--daemon"], server == Just "1" ->
+          servePixelCompiler mroot selectedBoot
     Just (modeArgs, flag, bs)
       | not (isRunDoor args) && isResidentModeArgs modeArgs ->
           serveQualified flag bs modeArgs
@@ -608,7 +616,10 @@ nativeRequest args = not (any target flags) && any native flags
 -- boot archive before calling the pinned frontend with noBackend.
 -- Do not take over native Cabal queries or native -fno-code sessions.
 noCodeDispatch :: [String] -> Maybe (IO ())
-noCodeDispatch args = case args of
+noCodeDispatch = noCodeDispatchWith Nothing
+
+noCodeDispatchWith :: Maybe PixelBoot -> [String] -> Maybe (IO ())
+noCodeDispatchWith resident args = case args of
   "--make" : "--target=jvm" : "--rts-abi=production" : "--boot-jar" : boot : rest
     | "-fno-code" `elem` rest -> Just $ do
         -- See Note [Typecheck-only option operands].
@@ -629,7 +640,11 @@ noCodeDispatch args = case args of
         _ <- guardWorkingDirPaths (workingDirOfFlags (ccFrontendFlags cfg))
                roots (mkDirsRev opts) >>= eitherOrRefuse
         _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
-        _ <- loadBootJarIndex (Just boot)
+        case resident of
+          Nothing -> do
+            _ <- loadBootJarIndex (Just boot)
+            pure ()
+          Just (path, _) -> requirePixelBoot path (Just boot)
         libdir <- libdirCandidates >>= pickLibdir >>= canonPath
         r <- try (noCodeSession libdir raw) :: IO (Either IOError ())
         case r of
@@ -3819,19 +3834,21 @@ runProductionNoLink :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
                     -> Maybe (FilePath, FilePath) -> IO ()
 runProductionNoLink abi mcfg cfg targets hsInputs mBoot tsTiming mAbsent =
   case (mAbsent, mBoot) of
-    (Just (expected, root), Nothing) -> do
+    (Just (expected, root), validated) -> do
       rTmp <- try (mkdtemp (root </> "bmstg-staging-"))
               :: IO (Either SomeException FilePath)
       case rTmp of
         Left _e -> do
-          ms <- loadBootJarIndexOn tsTiming (ccBootJar cfg)
+          ms <- case validated of
+            Nothing -> loadBootJarIndexOn tsTiming (ccBootJar cfg)
+            Just _ -> pure validated
           makeProductionNoLink abi mcfg cfg targets hsInputs Nothing ms
         Right staging ->
           bracket (pure staging)
             (\dir -> (try (removePathForcibly dir)
                       :: IO (Either SomeException ())) >> pure ())
             (\_dir -> makeProductionNoLink abi mcfg cfg targets hsInputs
-                        (Just (expected, staging)) Nothing)
+                        (Just (expected, staging)) validated)
     _other ->
       makeProductionNoLink abi mcfg cfg targets hsInputs Nothing mBoot
 #else
@@ -5686,7 +5703,10 @@ pickMakeEntry entrySet defEntry modules
 
 -- | The @--make@\/@-c@ door. See Note [W272 --make source-graph dispatch].
 makeMain :: Maybe FilePath -> [String] -> IO ()
-makeMain mroot raw = do
+makeMain = makeMainWith Nothing
+
+makeMainWith :: Maybe PixelBoot -> Maybe FilePath -> [String] -> IO ()
+makeMainWith resident mroot raw = do
   (mExplicitAbi, args) <- eitherOrRefuse (extractRtsAbiExplicit raw)
   (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
   let requested = mkCfg mcfg
@@ -5870,6 +5890,14 @@ makeMain mroot raw = do
              then bmstgAbsentNamespaceFor mcfg cfg bootRoots
              else pure Nothing
   (mBoot, mSnap) <- case (bootAppMode, ccBootJar cfg, mAbsent) of
+    _ | Just (path, snap) <- resident -> do
+      -- The cache replaces only the validated archive input. Capture,
+      -- namespace publication, lowering and linking are per request.
+      requirePixelBoot path (ccBootJar cfg)
+      unless (bootAppMode || bootLibMode) $
+        fail "pixel daemon: expected a production make request"
+      timedGhcdPhase tsTiming "boot-index" $
+        pure (Just (pjsManifests snap), if bootAppMode then Just snap else Nothing)
     (True, Just bootPath, _ns) -> do
       snap <- timedGhcdPhase tsTiming "boot-index"
                 (loadPinnedProductionJarSnapshot bootPath) >>= eitherOrRefuse
@@ -7018,6 +7046,55 @@ stagePipeMain raw = do
       | stgFinalDoor -> pure ()
       | otherwise ->
           refuseBackend "stage: want --emit-bmstg -/--dump-bmstg - or --from-mstg -/--from-bmstg - --to-target=T" >> exitFailure
+
+-- Note [Pixel daemon snapshot]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite selects a merged archive on the command line. It is
+-- distinct from the installed boot.jar even when the compiler prefix
+-- is identical. Retain the pinned, verified snapshot for that path only.
+-- The runner supplies the complete toolchain fingerprint and the server
+-- independently checks its own files before accepting each request.
+-- A change poisons the worker. Never refresh the epoch inside the loop.
+--
+-- A worker processes one request at a time. No GHC session, diagnostics,
+-- package state or mutable output namespace is shared across requests.
+-- The no-link path still stages a fresh private namespace before capture.
+-- The ordinary interactive daemon keeps its existing command protocol.
+type PixelBoot = (FilePath, ProductionJarSnapshot)
+
+requirePixelBoot :: FilePath -> Maybe FilePath -> IO ()
+requirePixelBoot path selected = unless (selected == Just path) $
+  fail "pixel daemon: boot archive changed"
+
+servePixelCompiler :: Maybe FilePath -> Maybe FilePath -> IO ()
+servePixelCompiler mroot selected = do
+  supplied <- lookupEnv "GHC_JVM_PIXEL_EPOCH"
+  case (mroot, selected, supplied) of
+    (Just _, Just boot, Just fingerprint)
+      | validDaemonEpochFingerprint fingerprint -> do
+          setEnv "GHC_JVM_PRODUCTION_BOOT_JAR" boot
+          identity <- capturePixelEpoch
+          timing <- archiveTimingOn
+          snap <- timedGhcdPhase timing "boot-index"
+                    (loadPinnedProductionJarSnapshot boot) >>= eitherOrRefuse
+          checkPixelEpoch identity
+          let resident = Just (boot, snap)
+          servePixel fingerprint $ \args -> do
+            -- Apply installed companion defaults exactly as on the cold
+            -- door. The explicit closure remains selected by --boot-jar.
+            current <- configureInstalledLayoutRoot
+            unless (current == Right mroot) $
+              fail "pixel daemon: installed layout changed"
+            setEnv "GHC_JVM_PRODUCTION_BOOT_JAR" boot
+            checkPixelEpoch identity
+            let compile = case args of
+#if __GLASGOW_HASKELL__ >= 914
+                  _ | Just act <- noCodeDispatchWith resident args -> act
+#endif
+                  _ -> makeMainWith resident mroot args
+            compile `finally` checkPixelEpoch identity
+    _ -> fail "pixel daemon: installed compiler, boot archive and epoch required"
+
 
 -- | Line-command daemon loop for @--daemon@: @version@, @health@,
 -- @ping@, @info@ answered per line; @compile FILE...@ runs one warm-cache

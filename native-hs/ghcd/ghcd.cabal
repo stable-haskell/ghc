@@ -83,6 +83,8 @@ executable ghcd
       GreenCst
     , IncrementalChecker
     , DaemonWarmCache
+    , PixelDaemon
+    , PixelEpoch
     , SidecarShard
     , GhcdSlice9
     , LspServer
@@ -255,6 +257,8 @@ executable ghc
       GreenCst
     , IncrementalChecker
     , DaemonWarmCache
+    , PixelDaemon
+    , PixelEpoch
     , SidecarShard
     , GhcdSlice9
     , LspServer

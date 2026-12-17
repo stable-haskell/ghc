@@ -679,12 +679,15 @@ public final class Fiber implements Stack {
    * duplicated among LIVE fibers (a shell is only pooled after DONE
    * publication, and a checkout re-publishes it as RUNNING), holder
    * identity and {@code holder.id == fiber.id} hold at every instant, and
-   * hash/eq stay consistent because they are fiber-identity based. A
+   * hash/eq stay consistent because they are holder-identity based. A
    * holder retained past its thread's death still names the recycled
-   * shell object, exactly as a retained native {@code ThreadId#} (a TSO
-   * pointer) may alias a later thread reusing the freed TSO slot; this is
-   * target-defined and documented, never a stale reference or a semantic
-   * root (every reusable shell is fully scrubbed below).
+   * shell object under a retired holder (See Note [ThreadId Lifetime
+   * Retirement] in {@link ThreadId}): check-in retires the authentic holder
+   * under {@code RtsLock} before the shell becomes pool-available, so a
+   * retained holder denotes its dead generation only — kills no-op, Eq/Ord
+   * never alias the replacement, and frozen terminal state never reads the
+   * new life. (Native TSO-slot aliasing is deliberately NOT mirrored: a
+   * recycled shell that still aliases would kill the wrong thread.)
    *
    * <p>Fail-closed check-in ({@link #isQuiescentForCarrierReuse}): only a
    * scheduled, DONE, fully drained, unblocked, unbound, memo-consistent
@@ -726,7 +729,16 @@ public final class Fiber implements Stack {
       return false;
     }
     ThreadId tid = threadId;
-    if (tid == null || tid.fiber != this) {
+    if (tid == null || tid.fiber != this || tid.retired) {
+      return false;
+    }
+    // In-flight killThread dispatch pins decline pooling (scoped pin: held
+    // only for the duration of one dispatch, see KillThreadOps). A posted
+    // throwTo that outlives this dispatch is generation-stamped on its
+    // AsyncReq and dropped at owner apply if the shell has been recycled
+    // (see Scheduler.applyThrowToMessage); live waits/pending above are
+    // what block pooling while such a message can still deliver here.
+    if (holderPins != 0) {
       return false;
     }
     Scheduler s = scheduler;
@@ -900,9 +912,18 @@ public final class Fiber implements Stack {
     // the fresh id is assigned and forFiber re-memoizes): a pooled shell
     // keeps its stale memo while parked so census legs never forge a
     // holder with a pre-assign id, and exactly one fresh holder escapes
-    // per checkout. Previously escaped holders keep naming this shell
-    // object (target-defined TSO-slot aliasing, see the Note above).
+    // per checkout. Zeroing the id alongside the memo closes the checkout
+    // window entirely (See Note [ThreadId Lifetime Retirement] in ThreadId):
+    // no racing forFiber can mint a holder carrying the old generation's
+    // id, because the id reads unassigned until the locked publish assigns
+    // the fresh one. Previously escaped holders are authentic-retired (set
+    // at pool check-in) and keep naming their dead generation only.
     threadId = null;
+    id = 0;
+    // holderPins is already zero (quiescence gate). Authentic stale
+    // holders from every earlier life are recognized by their own
+    // retirement witness (See Note [ThreadId Lifetime Retirement] in
+    // ThreadId), never by per-shell state that reset would have to keep.
     causalCallerCc = null;
     causalProducerCc = null;
     causalFrameRsp = null;
@@ -1374,6 +1395,17 @@ public final class Fiber implements Stack {
    * to its fiber, so rooting a memo can never immortalize a blocked fiber.
    */
   public volatile ThreadId threadId;
+  /**
+   * In-flight {@code killThread} dispatch pins (See Note [ThreadId Lifetime
+   * Retirement] in {@link ThreadId}): one scoped pin per validated
+   * canonical resolution, incremented under {@link RtsLock#LOCK} in
+   * {@code KillThreadOps.canonicalTarget} and decremented in its
+   * {@code finally} when the single dispatch returns or throws — never
+   * transferred to a parked sender or a posted message. Nonzero declines
+   * carrier pooling (the pin is nonblocking: retirement simply does not
+   * happen while a dispatch is in flight). Guarded by {@link RtsLock#LOCK}.
+   */
+  int holderPins;
   /**
    * Thread label carrier (ADR 0023 L1): the caller's ByteArray# by
    * reference (no copy — pinned ThreadLabels aliases; observable

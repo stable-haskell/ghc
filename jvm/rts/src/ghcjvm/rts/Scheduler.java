@@ -9,7 +9,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Deterministic capability scheduler (Goal 0009 / W1.2 ownership core).
@@ -665,8 +664,12 @@ public final class Scheduler implements Waker {
    * Survives sender re-park so owner apply can honour revoke without a second
    * allocate (R-3 reuses senders across many posts).
    */
-  private final ConcurrentHashMap<MessageThrowTo, AsyncReq> throwToRequests =
-      new ConcurrentHashMap<>();
+  // Two posts can have identical record components across a cancellation,
+  // including the exact exception object. Each owns a separate revoke bit
+  // and generation proof. Never identify a post by record equality. The
+  // map monitor is a leaf lock. Do not enter RTS code while holding it.
+  private final Map<MessageThrowTo, AsyncReq> throwToRequests =
+      Collections.synchronizedMap(new IdentityHashMap<>());
 
   /**
    * O(1) active-{@code throwTo}-wait index (Perf Wave 8, WT 8-1), owned by
@@ -913,7 +916,9 @@ public final class Scheduler implements Waker {
   }
 
   public List<MessageThrowTo> throwToPendingSnapshot() {
-    return new ArrayList<>(throwToRequests.keySet());
+    synchronized (throwToRequests) {
+      return new ArrayList<>(throwToRequests.keySet());
+    }
   }
 
   /**
@@ -1903,6 +1908,7 @@ public final class Scheduler implements Waker {
   boolean parkCrossSchedulerThrowTo(Fiber sender, Fiber target, HsException ex) {
     final AsyncHarness h;
     final MessageThrowTo msg;
+    final ThreadId targetGeneration;
     synchronized (RtsLock.LOCK) {
       // Dead-target fast path under the target scheduler's lock: matches
       // same-scheduler throwTo's targetDone("dead") rule.
@@ -1912,8 +1918,12 @@ public final class Scheduler implements Waker {
       Capability c = caps.get(target.capId);
       h = target.asyncHarness != null ? target.asyncHarness : c.async;
       msg = new MessageThrowTo(target, sender, ex, true);
+      // Generation stamp captured atomically with the dead check above;
+      // stamped onto the request before publication below (see AsyncReq).
+      targetGeneration = target.threadId;
     }
     AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
+    req.targetGeneration = targetGeneration;
     ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
     throwToRequests.put(msg, req);
     ThrowToBlocker.arrangePark(sender, blocker);
@@ -2003,56 +2013,65 @@ public final class Scheduler implements Waker {
     if (cap < 0 || cap >= caps.size()) {
       throw faultForkCap(cap);
     }
-    // Slice G: short-lived forkIO fibers reuse a scrubbed DONE carrier
-    // shell from the capability pool when available (otherwise fresh).
-    // The shell keeps its stack limit: checkout matches it against the
-    // parent limit, so a pooled shell only serves same-limit forks.
-    Fiber f = null;
-    boolean recycledCarrier = false;
-    // See Note [Scheduler Fast-Runtime Single Probe]: construction-sampled
-    // flag first, so packaged runs skip the property-table locks entirely.
-    if (fastRuntimeAtInit || isFastRuntime()) {
-      Fiber shell = caps.get(cap).carrierPool.acquire(parent.stackLimit());
-      if (shell != null) {
-        shell.resetForCarrierReuse();
-        StackBankPool.BankPair banks = caps.get(cap).bankPool.acquire();
-        if (banks != null) {
-          shell.mountPooledBanks(banks.ws(), banks.rs());
-        } else {
-          shell.mountPooledBanks(
-              new long[Fiber.INITIAL_BANK_SLOTS], new Object[Fiber.INITIAL_BANK_SLOTS]);
-        }
-        f = shell;
-        recycledCarrier = true;
-      }
-    }
-    if (f == null) {
-      // W20-3: short-lived forkIO fibers reuse default-sized overflow banks
-      // from the capability pool when available (otherwise fresh).
-      f =
-          Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, parent.stackLimit(), false);
-      // Post-G/H phase attribution: a fresh fiber was allocated (either the
-      // carrier pool missed/declined or pooling is off in this mode).
-      RtsCounters.bumpCarrierPoolMiss();
-    }
-    f.capId = cap;
-    f.mask = parent.mask;
-    f.scheduler = this;
-    f.asyncHarness = caps.get(cap).async;
-    f.state = FiberState.RUNNING;
-    f.yieldToScheduler = true;
-    f.pushInfo(Stop.frame(0, 0));
-    f.next = entry;
-    // W14-2: the child starts unmounted (zero scratch bytes); stage the
-    // entry action into the parked handoff slot — the dispatch mount
-    // restores it to r[0] (entry carries exactly one ref arg).
-    f.writeHandoffRef0(action);
-    f.capabilityLocked = capabilityLocked;
-    f.osBound = false;
-    // Wave 19 Track 4: record the fork before publication; the second
-    // fiber ends single-fiber unbounded speculation at a global safepoint.
-    RtsSwitchPoints.noteFiberSpawned();
+    // Slice G checkout + ThreadId lifetime publication (See Note [ThreadId
+    // Lifetime Retirement] in ThreadId): carrier acquire, shell reset (memo
+    // cut, id zeroed), bank mount, fresh id allocation, canonical holder
+    // mint, entry configuration, registry/census, and run-queue publication
+    // are ONE RtsLock section. A racing killThread resolves either before
+    // this section (old holder authentic-retired: pinned no-op) or after it
+    // (new holder canonical, already runnable) — the checkout gap in which
+    // a stale-id holder could be minted or installed no longer exists.
+    // Lock order inside the section is RtsLock -> pool leaf locks, matching
+    // maybeRecycleCarrier check-in. The minted holder is captured into
+    // f.threadId before enqueueLocked publishes the child runnable, so the
+    // fork result (ForkOps.spawn) denotes exactly this generation.
+    Fiber f;
     synchronized (RtsLock.LOCK) {
+      boolean recycledCarrier = false;
+      f = null;
+      // See Note [Scheduler Fast-Runtime Single Probe]: construction-sampled
+      // flag first, so packaged runs skip the property-table locks entirely.
+      if (fastRuntimeAtInit || isFastRuntime()) {
+        Fiber shell = caps.get(cap).carrierPool.acquire(parent.stackLimit());
+        if (shell != null) {
+          shell.resetForCarrierReuse();
+          StackBankPool.BankPair banks = caps.get(cap).bankPool.acquire();
+          if (banks != null) {
+            shell.mountPooledBanks(banks.ws(), banks.rs());
+          } else {
+            shell.mountPooledBanks(
+                new long[Fiber.INITIAL_BANK_SLOTS], new Object[Fiber.INITIAL_BANK_SLOTS]);
+          }
+          f = shell;
+          recycledCarrier = true;
+        }
+      }
+      if (f == null) {
+        // W20-3: short-lived forkIO fibers reuse default-sized overflow banks
+        // from the capability pool when available (otherwise fresh).
+        f =
+            Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, parent.stackLimit(), false);
+        // Post-G/H phase attribution: a fresh fiber was allocated (either the
+        // carrier pool missed/declined or pooling is off in this mode).
+        RtsCounters.bumpCarrierPoolMiss();
+      }
+      f.capId = cap;
+      f.mask = parent.mask;
+      f.scheduler = this;
+      f.asyncHarness = caps.get(cap).async;
+      f.state = FiberState.RUNNING;
+      f.yieldToScheduler = true;
+      f.pushInfo(Stop.frame(0, 0));
+      f.next = entry;
+      // W14-2: the child starts unmounted (zero scratch bytes); stage the
+      // entry action into the parked handoff slot — the dispatch mount
+      // restores it to r[0] (entry carries exactly one ref arg).
+      f.writeHandoffRef0(action);
+      f.capabilityLocked = capabilityLocked;
+      f.osBound = false;
+      // Wave 19 Track 4: record the fork before publication; the second
+      // fiber ends single-fiber unbounded speculation at a global safepoint.
+      RtsSwitchPoints.noteFiberSpawned();
       // Slice G: a recycled shell keeps its registry membership (a DONE
       // fiber is never pruned) but consumes a fresh id and a fresh
       // canonical holder, so live fibers never share an id and the
@@ -2864,6 +2883,27 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Post a {@link MessageThrowTo} carrying a prepared, generation-stamped
+   * {@link AsyncReq} (clone-failure leg in {@code StackClone}): register
+   * the request in {@link #throwToRequests} BEFORE publication — the same
+   * order as the foreign throwTo slow leg — so the owner apply resolves
+   * the stamp and drops a stale generation dead. A refused post unregisters
+   * again, so a failed publication never leaks the identity entry. The
+   * caller stamps {@code req.targetGeneration} before calling; this helper
+   * adds no locking beyond the map's leaf monitor and {@link #postToOwner}'s
+   * established section.
+   */
+  void postPreparedThrowTo(Fiber target, MessageThrowTo msg, AsyncReq req) {
+    throwToRequests.put(msg, req);
+    try {
+      postToOwner(target, msg);
+    } catch (RuntimeException | Error e) {
+      throwToRequests.remove(msg);
+      throw e;
+    }
+  }
+
+  /**
    * W35B v2 (Gate-2): single-lock MVar hand-off wake. The Wave 29S v2 direct
    * same-cap owner-carrier bypass and the inbox fallback run inside ONE
    * {@link RtsLock#LOCK} acquisition: when the bypass gate holds, the wake
@@ -3130,6 +3170,7 @@ public final class Scheduler implements Waker {
     try {
       Fiber target = msg.target();
       boolean stale;
+      StackClone.CloneRequest droppedClone = null;
       synchronized (RtsLock.LOCK) {
         // Stale-forward decision with no cached destination: the owner
         // re-read, range validation, caps lookup, inbox append, and trace
@@ -3139,6 +3180,17 @@ public final class Scheduler implements Waker {
           if (current < 0 || current >= caps.size()) {
             if (recordTrace) {
               trace.add("forward-drop bad-cap " + target.id);
+            }
+            // Terminal drop (handled after this lock section): a clone
+            // request carried by this message will never be delivered, so
+            // its send-leg pin must be released and its requester failed
+            // rather than stranded; a dropped throwTo's prepared entry
+            // is unregistered so the identity map cannot leak it.
+            if (msg instanceof MessageWakeup w
+                && w.token() instanceof StackClone.CloneRequest request) {
+              droppedClone = request;
+            } else if (msg instanceof MessageThrowTo th) {
+              throwToRequests.remove(th);
             }
           } else {
             Capability dest = caps.get(current);
@@ -3152,6 +3204,14 @@ public final class Scheduler implements Waker {
         } else {
           stale = false;
         }
+      }
+      if (droppedClone != null) {
+        // Outside RtsLock.LOCK: release the dropped clone's pin exactly
+        // once and raise its captured requester (generation-stamped).
+        StackClone.dropCloneRequest(
+            target,
+            droppedClone,
+            "REFUSED: stg_sendCloneStackMessagezh clone forward-drop bad-cap");
       }
       if (!stale) {
         switch (msg) {
@@ -3274,96 +3334,120 @@ public final class Scheduler implements Waker {
   private void applyThrowToMessage(MessageThrowTo msg) {
     Fiber target = msg.target();
     Fiber sender = msg.sender();
-    // TD-8: drop map entry before DONE check so death cannot leak the slot.
-    AsyncReq prepared = throwToRequests.remove(msg);
-    if (target.state == FiberState.DONE || target.faultMessage() != null) {
-      releaseThrowToSender(sender, target, "dead");
-      return;
-    }
-    // Wave 29AZ: timeout fires prepared their request at fire time (the timer
-    // sender never parks, so no throwToRequests slot exists). A consumed entry
-    // (normal completion won the race after the fire) drops the message with
-    // the dead-ack release; otherwise the prepared request rides the exact
-    // path below (revoke still wins at every delivery check).
-    if (prepared == null) {
-      TimeoutOps.TimeoutEntry te = TimeoutOps.entryForMessage(msg);
-      if (te != null) {
-        if (te.consumed) {
-          releaseThrowToSender(sender, target, "timeout-consumed");
-          return;
-        }
-        prepared = te.req;
-      }
-    }
-    // Exactly-once enqueue (W1.6): foreign throwTo must not pre-mutate pending;
-    // owner always enqueues here. Prefer the AsyncReq prepared at throwTo time
-    // (revoke may have won before apply); fall back to sender's current blocker.
-    if (prepared == null
-        && sender.blockedOn instanceof ThrowToBlocker tb
-        && tb.message() == msg) {
-      prepared = tb.request();
-    }
-    AsyncHarness h = harnessOf(target);
-    // Enqueue, dispatch-marker check, and the delivery/ready decision are
-    // ONE RtsLock section: marker claims also take this lock, so the
-    // carrier cannot claim the target between the check and tryDeliver
-    // and have its running stack unwound from this thread. Pending
-    // mutation inside enqueuePrepared serializes on the same lock
-    // (Fiber.enqueueAsync; reentrant here). Lock order stays
-    // RtsLock -> BoundTask monitor / harness bookkeeping.
+    // Generation proof + enqueue are ONE RtsLock section (See Note [ThreadId
+    // Lifetime Retirement] in ThreadId): map removal (TD-8), the DONE check,
+    // timeout resolution, the AsyncReq generation-stamp check, and the
+    // enqueue/deliver decision all commit atomically against retirement and
+    // checkout, which take the same lock — so a posted message can never slip
+    // between removal and enqueue into a recycled replacement generation.
+    // Sender-cancelled requests still lose to REVOKED below inside the same
+    // section; dropped messages release the sender after the section with
+    // the pinned dead/timeout-consumed acknowledgement.
+    String dropAck = null;
     synchronized (RtsLock.LOCK) {
-      if (prepared != null) {
-        if (prepared.state() == AsyncReq.State.REVOKED) {
-          if (recordTrace) {
-            trace.add("throwto-msg-revoked " + sender.id + " → " + target.id);
-          }
-          return;
-        }
-        h.enqueuePrepared(target, prepared);
+      AsyncReq prepared = throwToRequests.remove(msg);
+      TimeoutOps.TimeoutEntry te = null;
+      if (target.state == FiberState.DONE || target.faultMessage() != null) {
+        dropAck = "dead";
       } else {
-        h.throwTo(target, msg.exception(), "postToOwner", sender);
-      }
-      // Only the carrier may unwind a bound stack while it is running.
-      if (target.osBound && isDispatchingFiber(target)) return;
-      if (target.raised != null) {
-        // Already raised by a foreign sync path — owner only enqueues.
-        // D-014: never requeue the fiber that is currently dispatching;
-        // its wakeup is the dispatch itself. Pending enqueue, raise
-        // commit, and sender ack proceed untouched.
-        if (isDispatchingFiber(target)) {
-          if (recordTrace) {
-            trace.add("throwto-msg-skip-ready-dispatching " + target.id);
-          }
-        } else if (!ready(target)) {
-          if (recordTrace) {
-            trace.add("ready-refuse-after-throwto-msg " + target.id);
-          }
-        }
-      } else if (AsyncHarness.deliverable(target)) {
-        boolean wasBlocked = target.blockedOn != null;
-        int st = h.tryDeliver(target, "throwto-msg");
-        if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
-          // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
-          // D-014: same dispatching-fiber guard as above; no
-          // reject-all-RUNNING — queued fibers and YIELD need that state.
-          if (isDispatchingFiber(target)) {
-            if (recordTrace) {
-              trace.add("throwto-msg-skip-ready-dispatching " + target.id);
-            }
-          } else if (!ready(target)) {
-            if (recordTrace) {
-              trace.add("ready-refuse-after-throwto-msg " + target.id);
+        // Wave 29AZ: timeout fires prepared their request at fire time (the timer
+        // sender never parks, so no throwToRequests slot exists). A consumed entry
+        // (normal completion won the race after the fire) drops the message with
+        // the dead-ack release; otherwise the prepared request rides the exact
+        // path below (revoke still wins at every delivery check).
+        if (prepared == null) {
+          te = TimeoutOps.entryForMessage(msg);
+          if (te != null) {
+            if (te.consumed) {
+              dropAck = "timeout-consumed";
+            } else {
+              prepared = te.req;
             }
           }
         }
-        // Wave 19 Track 4: tryDeliver may have committed a raise on the target;
-        // refresh its poll word (no-op when the target is queued for dispatch,
-        // which re-syncs at mount).
-        target.refreshPollFlags();
+        // Exactly-once enqueue (W1.6): foreign throwTo must not pre-mutate pending;
+        // owner always enqueues here. Prefer the AsyncReq prepared at throwTo time
+        // (revoke may have won before apply); fall back to sender's current blocker.
+        if (dropAck == null && prepared == null
+            && sender.blockedOn instanceof ThrowToBlocker tb
+            && tb.message() == msg) {
+          prepared = tb.request();
+        }
+        ThreadId proof = prepared != null ? prepared.targetGeneration : null;
+        if (proof == null && te != null) {
+          proof = te.targetHolder;
+        }
+        if (dropAck == null && proof != null && target.threadId != proof) {
+          // Stale generation: the shell has been recycled since this message
+          // was stamped. Never deliver into the replacement; dead-ack below.
+          dropAck = "dead";
+        }
+        if (dropAck == null) {
+          AsyncHarness h = harnessOf(target);
+          // Enqueue, dispatch-marker check, and the delivery/ready decision are
+          // in this same RtsLock section: marker claims also take this lock, so the
+          // carrier cannot claim the target between the check and tryDeliver
+          // and have its running stack unwound from this thread. Pending
+          // mutation inside enqueuePrepared serializes on the same lock
+          // (Fiber.enqueueAsync; reentrant here). Lock order stays
+          // RtsLock -> BoundTask monitor / harness bookkeeping.
+          if (prepared != null) {
+            if (prepared.state() == AsyncReq.State.REVOKED) {
+              if (recordTrace) {
+                trace.add("throwto-msg-revoked " + sender.id + " → " + target.id);
+              }
+              return;
+            }
+            h.enqueuePrepared(target, prepared);
+          } else {
+            h.throwTo(target, msg.exception(), "postToOwner", sender);
+          }
+          // Only the carrier may unwind a bound stack while it is running.
+          if (target.osBound && isDispatchingFiber(target)) return;
+          if (target.raised != null) {
+            // Already raised by a foreign sync path — owner only enqueues.
+            // D-014: never requeue the fiber that is currently dispatching;
+            // its wakeup is the dispatch itself. Pending enqueue, raise
+            // commit, and sender ack proceed untouched.
+            if (isDispatchingFiber(target)) {
+              if (recordTrace) {
+                trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+              }
+            } else if (!ready(target)) {
+              if (recordTrace) {
+                trace.add("ready-refuse-after-throwto-msg " + target.id);
+              }
+            }
+          } else if (AsyncHarness.deliverable(target)) {
+            boolean wasBlocked = target.blockedOn != null;
+            int st = h.tryDeliver(target, "throwto-msg");
+            if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
+              // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
+              // D-014: same dispatching-fiber guard as above; no
+              // reject-all-RUNNING — queued fibers and YIELD need that state.
+              if (isDispatchingFiber(target)) {
+                if (recordTrace) {
+                  trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+                }
+              } else if (!ready(target)) {
+                if (recordTrace) {
+                  trace.add("ready-refuse-after-throwto-msg " + target.id);
+                }
+              }
+            }
+            // Wave 19 Track 4: tryDeliver may have committed a raise on the target;
+            // refresh its poll word (no-op when the target is queued for dispatch,
+            // which re-syncs at mount).
+            target.refreshPollFlags();
+          }
+          if (recordTrace) {
+            trace.add("throwto-msg " + sender.id + " → " + target.id);
+          }
+        }
       }
-      if (recordTrace) {
-        trace.add("throwto-msg " + sender.id + " → " + target.id);
-      }
+    }
+    if (dropAck != null) {
+      releaseThrowToSender(sender, target, dropAck, msg);
     }
   }
 
@@ -3674,13 +3758,21 @@ public final class Scheduler implements Waker {
    * draining that message).
    */
   void releaseThrowToSender(Fiber sender, Fiber target, String ack) {
+    releaseThrowToSender(sender, target, ack, null);
+  }
+
+  // An obsolete post can arrive after the sender has blocked on a new
+  // throw to the same recycled shell. Check the exact post under the
+  // same lock that selects its wake token, including the tokenless path.
+  private void releaseThrowToSender(
+      Fiber sender, Fiber target, String ack, MessageThrowTo expected) {
     // D-081: a cross-scheduler ack must wake the sender on its own
     // scheduler: posting to this scheduler's caps would publish the wakeup
     // on the target scheduler (or throw when sender.capId is out of range
     // here). Dispatch once; the recursive call sees scheduler == this and
     // runs the owner path below.
     if (sender.scheduler != null && sender.scheduler != this) {
-      sender.scheduler.releaseThrowToSender(sender, target, ack);
+      sender.scheduler.releaseThrowToSender(sender, target, ack, expected);
       return;
     }
     // Wave 29W: fast skip when there is nothing to release. On a single-cap
@@ -3703,10 +3795,11 @@ public final class Scheduler implements Waker {
     Object token = null;
     boolean throwToBlocker = false;
     synchronized (RtsLock.LOCK) {
-      if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target) {
+      if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target
+          && (expected == null || tb.message() == expected)) {
         token = sender.waitToken;
         throwToBlocker = true;
-      } else if (sender.blockedOn == target) {
+      } else if (expected == null && sender.blockedOn == target) {
         // Legacy harness that still pins blockedOn to the target Fiber.
         unlinkThrowToWaiter(sender.blockedOn, sender);
         sender.blockedOn = null;
@@ -3733,7 +3826,8 @@ public final class Scheduler implements Waker {
       }
     } else if (throwToBlocker) {
       synchronized (RtsLock.LOCK) {
-        if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target) {
+        if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target
+            && (expected == null || tb.message() == expected)) {
           unlinkThrowToWaiter(sender.blockedOn, sender);
           sender.blockedOn = null;
           sender.waitToken = null;
@@ -6503,7 +6597,7 @@ public final class Scheduler implements Waker {
       return "blocked";
     }
     if (!slow.onOwner) {
-      return throwToForeignSlow(sender, target, slow.msg, slow.harness, ex);
+      return throwToForeignSlow(sender, target, slow.msg, slow.harness, slow.targetGeneration, ex);
     }
     return throwToOwnerSlow(sender, target, ex, slow.msg, slow.harness, slow.act);
   }
@@ -6520,12 +6614,16 @@ public final class Scheduler implements Waker {
     final AsyncHarness harness;
     final MessageThrowTo msg;
     final OwnerActivity act;
+    /** Target generation at probe time (see AsyncReq); stamped on the request. */
+    final ThreadId targetGeneration;
 
-    ThrowToSlowSel(boolean onOwner, AsyncHarness harness, MessageThrowTo msg, OwnerActivity act) {
+    ThrowToSlowSel(boolean onOwner, AsyncHarness harness, MessageThrowTo msg, OwnerActivity act,
+        ThreadId targetGeneration) {
       this.onOwner = onOwner;
       this.harness = harness;
       this.msg = msg;
       this.act = act;
+      this.targetGeneration = targetGeneration;
     }
   }
 
@@ -6572,7 +6670,9 @@ public final class Scheduler implements Waker {
     // are already excluded above; this keeps the single check site).
     MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
     OwnerActivity act = onOwner ? OwnerActivity.begin(this, c) : null;
-    return new ThrowToSlowSel(onOwner, h, msg, act);
+    // Captured under the caller's RtsLock section, atomically with the
+    // live-target probe above (see AsyncReq.targetGeneration).
+    return new ThrowToSlowSel(onOwner, h, msg, act, target.threadId);
   }
 
   /**
@@ -6582,10 +6682,12 @@ public final class Scheduler implements Waker {
    * Verbatim: req prepare, blocker link, park, counter, and the gated trace.
    */
   private String throwToForeignSlow(
-      Fiber sender, Fiber target, MessageThrowTo msg, AsyncHarness h, HsException ex) {
+      Fiber sender, Fiber target, MessageThrowTo msg, AsyncHarness h, ThreadId targetGeneration,
+      HsException ex) {
     // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
     // Never mutate shared AsyncHarness / target.pending (R-3).
     AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
+    req.targetGeneration = targetGeneration;
     ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
     throwToRequests.put(msg, req);
     ThrowToBlocker.arrangePark(sender, blocker);
@@ -6633,6 +6735,7 @@ public final class Scheduler implements Waker {
           deadNow = true;
         } else {
           AsyncReq mine = h.throwTo(target, ex, throwToSource(sender), sender);
+          mine.targetGeneration = target.threadId;
           // Bound dispatching target: pending stays on the fiber and the
           // carrier delivers it at its safe point or BLOCK transition,
           // releasing the sender there (TD-1) -- never unwind its stack
@@ -6908,6 +7011,7 @@ public final class Scheduler implements Waker {
       return null;
     }
     AsyncReq req = h.prepare(ex, throwToSource(sender), sender);
+    req.targetGeneration = target.threadId;
     target.maskedSlot = req;
     // The queued leg of the poll word changes here (mirrors enqueueAsync;
     // NoAsyncThrow was already invalidated at throwTo entry).
@@ -7080,14 +7184,40 @@ public final class Scheduler implements Waker {
    */
   void maybeRecycleCarrier(Fiber f) {
     // See Note [Scheduler Fast-Runtime Single Probe].
-    if (!(fastRuntimeAtInit || isFastRuntime()) || !f.isQuiescentForCarrierReuse()) {
+    if (!(fastRuntimeAtInit || isFastRuntime())) {
       return;
     }
-    int c = f.capId;
-    if (c < 0 || c >= caps.size()) {
-      return;
+    // ThreadId lifetime retirement (See Note [ThreadId Lifetime Retirement]
+    // in ThreadId): quiescence check, authentic-holder retirement, and pool
+    // release are one coordinated RtsLock section, so a racing kill either
+    // holds its scoped dispatch pin (holderPins != 0 declines pooling) or
+    // resolves after retirement (authentic-retired no-op) — never in
+    // between. Lock order is RtsLock -> carrier-pool leaf lock, the same
+    // order as checkout.
+    synchronized (RtsLock.LOCK) {
+      if (!f.isQuiescentForCarrierReuse()) {
+        return;
+      }
+      int c = f.capId;
+      if (c < 0 || c >= caps.size()) {
+        return;
+      }
+      ThreadId authentic = f.threadId;
+      // isQuiescentForCarrierReuse proved authentic != null, fiber == f,
+      // not retired. Freeze the terminal snapshot (status is FINISHED/DIED
+      // by faultMessage, as in ThreadOps.status) and retire before the shell
+      // becomes pool-available.
+      int terminalStatus =
+          f.faultMessage() != null ? ThreadOps.DIED : ThreadOps.FINISHED;
+      authentic.retire(
+          terminalStatus,
+          f.capId,
+          f.capabilityLocked,
+          f.label,
+          f.allocCounter.get(),
+          f.allocatedStackBytes());
+      caps.get(c).carrierPool.release(f);
     }
-    caps.get(c).carrierPool.release(f);
   }
 
   /**

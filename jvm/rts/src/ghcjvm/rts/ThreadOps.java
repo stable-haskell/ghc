@@ -150,7 +150,23 @@ public final class ThreadOps {
     if (f == null) {
       throw refuseNullFiber();
     }
-    return f.state == FiberState.DONE;
+    // Check-and-use is one RtsLock section (See Note [ThreadId Holder
+    // Check/Use Atomicity] in ThreadLabelOps): retirement and carrier checkout mutate
+    // (retired, watermark, fiber state) only under this lock, so the
+    // authentic-retired verdict and the state read can never straddle a
+    // recycle into the replacement generation.
+    synchronized (RtsLock.LOCK) {
+      if (holder.isAuthenticRetiredFor(f)) {
+        // Authentic-retired stale generation: terminated by definition,
+        // even when the recycled shell now serves a live replacement (See
+        // Note [ThreadId Lifetime Retirement] in ThreadId).
+        return true;
+      }
+      if (holder.retired) {
+        throw refuseUnauthenticRetired();
+      }
+      return f.state == FiberState.DONE;
+    }
   }
 
   /**
@@ -166,6 +182,25 @@ public final class ThreadOps {
     if (f == null) {
       throw refuseNullFiber();
     }
+    // Check-and-use atomicity: see {@link #isTerminated} (See Note [ThreadId
+    // Holder Check/Use Atomicity] in ThreadLabelOps).
+    synchronized (RtsLock.LOCK) {
+      if (holder.isAuthenticRetiredFor(f)) {
+        // Frozen terminal triple (See Note [ThreadId Lifetime Retirement] in
+        // ThreadId): never report the replacement generation's cap/locked.
+        return new int[] {
+          holder.terminalStatus, holder.terminalCap, holder.terminalLocked ? 1 : 0
+        };
+      }
+      if (holder.retired) {
+        throw refuseUnauthenticRetired();
+      }
+      return statusLocked(f);
+    }
+  }
+
+  /** Live-generation status triple; caller holds {@link RtsLock#LOCK}. */
+  private static int[] statusLocked(Fiber f) {
     int cap = f.capId;
     int locked = f.capabilityLocked ? 1 : 0;
     FiberState st = f.state;
@@ -178,6 +213,16 @@ public final class ThreadOps {
       status = NOT_BLOCKED;
     }
     return new int[] {status, cap, locked};
+  }
+
+  /**
+   * Cold unauthentic-retired refusal (B3 discipline): a holder claiming
+   * retirement outside its fiber's watermark is forged; neither its frozen
+   * snapshot nor the live (possibly replacement) fiber may be trusted.
+   */
+  private static IllegalStateException refuseUnauthenticRetired() {
+    return new IllegalStateException(
+        "ThreadOps: retired ThreadId# holder is not authentic-retired for its fiber");
   }
 
   private static int blockedStatus(Fiber f) {

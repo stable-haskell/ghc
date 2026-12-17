@@ -923,20 +923,33 @@ public final class WeakTrace {
   static boolean isKeyLive(
       Object key, IdentityHashMap<Object, Boolean> marked, Ledger ledger, TraceCtx ctx) {
     if (key instanceof ThreadId t) {
-      // D3: a ThreadId# key IS the TSO pointer (native parity): live exactly
-      // when its captured fiber is semantically retained, whether
-      // execution-live or retained-DONE. Uncaptured resolves to death (no
-      // retention was ever established); a frozen id/identity mismatch
-      // aborts fail-closed like the holder edge.
+      // D3 (native parity: a ThreadId# key IS the TSO pointer) under the
+      // frozen-snapshot rule (See Note [ThreadId Lifetime Retirement] in
+      // ThreadId): this pass decides from the immutable snapshot, never
+      // from the holder's live `retired` flag. The snapshot carries no
+      // lifetime, so generation identity here is captured-fiber identity
+      // plus the frozen id. When the snapshot names this exact generation
+      // it predates any later retirement/recycle, and liveness is the
+      // frozen retention flag (execution-live or retained-DONE) even if
+      // the live holder has since retired. When the snapshot names a
+      // replacement generation instead, only a genuine authentic-retired
+      // holder resolves to death — never crediting the replacement
+      // occupant through the old weak key. A captured mismatch that is not
+      // authentic-retired (forged duplicate, retired flag set by hand)
+      // aborts fail-closed like the holder edge; an uncaptured holder
+      // resolves to death (D3: no retention was ever established).
       Integer at = ctx.fiberOwnerIndex.get(t.fiber);
+      if (at != null && ctx.snap.fibers().get(at).fiberId == t.id) {
+        return ctx.fiberRetained[at];
+      }
+      if (t.isAuthenticRetiredFor(t.fiber)) {
+        return false;
+      }
       if (at == null) {
         return false;
       }
-      if (ctx.snap.fibers().get(at).fiberId != t.id) {
-        throw new UnsupportedRootException(
-            "ThreadId key id/fiber mismatch for captured fiber id " + t.id);
-      }
-      return ctx.fiberRetained[at];
+      throw new UnsupportedRootException(
+          "ThreadId key id/fiber mismatch for captured fiber id " + t.id);
     }
     Object cur = key;
     IdentityHashMap<Object, Boolean> seen = null;
@@ -1291,6 +1304,24 @@ public final class WeakTrace {
       ArrayDeque<Object> work,
       IdentityHashMap<Object, Boolean> marked,
       Ledger ledger) {
+    // Frozen-snapshot rule, as in isKeyLive: consult the live `retired`
+    // flag only when the snapshot does not name this exact generation
+    // (captured-fiber identity plus frozen id; the snapshot carries no
+    // lifetime). A holder the snapshot names traces its frozen contents
+    // even if it has since retired live — the snapshot copies, never the
+    // recycled shell. Only a genuine authentic-retired holder whose
+    // snapshot names a replacement (or nothing) contributes ONLY its
+    // frozen terminal label — never resolving to, marking, or retaining
+    // the replacement generation. Every other uncaptured or mismatched
+    // holder (including a forged duplicate with a hand-set retired flag)
+    // falls through to resolveHolder and aborts fail-closed.
+    Integer captured = ctx.fiberOwnerIndex.get(t.fiber);
+    boolean snapshotNames =
+        captured != null && ctx.snap.fibers().get(captured).fiberId == t.id;
+    if (!snapshotNames && t.isAuthenticRetiredFor(t.fiber)) {
+      offer(work, t.terminalLabel, marked, ledger);
+      return;
+    }
     int at = resolveHolder(t, ctx);
     RootSnapshot.FiberRoots fr = ctx.snap.fibers().get(at);
     if (fr.state == FiberState.DONE) {
