@@ -106,6 +106,44 @@ validateBackendEntry entry@(firstChar : _)
       [c] -> c == '.'
       (_ : rest) -> endsDot rest
 
+-- | Validate one internal class name at this leg's boundary: the
+-- same shape 'emitBackendJar' has always required of the main class
+-- (non-empty, @[A-Za-z0-9_$][A-Za-z0-9_$\/]*@, no edge slash, no
+-- empty @\/@\/@ segment), named by the role the caller passes.
+-- See Note [W311 Backend Jar Name Validation].
+validateClassName :: String -> String -> Either String ()
+validateClassName role name
+  | null name =
+      Left ("jvm backend: empty " ++ role ++ " class name (refusing to emit a jar with no entrypoint)")
+  | not (all validClassChar name) || edgeSlash name || emptySegment name =
+      Left ("jvm backend: malformed " ++ role ++ " class name " ++ show name)
+  | otherwise = Right ()
+  where
+    validClassChar c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '/'
+    edgeSlash ('/' : _) = True
+    edgeSlash nm = case reverse nm of
+      ('/' : _) -> True
+      _ -> False
+    emptySegment ('/' : '/' : _) = True
+    emptySegment (_ : rest) = emptySegment rest
+    emptySegment [] = False
+
+-- Note [W311 Backend Jar Name Validation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Before this slice only 'emitBackendJar' validated the main-class
+-- name, and only the main name: 'verifyBackendClasses' and
+-- 'verifyBackendJar' accepted an empty or malformed main name (an
+-- empty name even verified, since @.class@ is an infix of every
+-- entry name), and sibling class names reached the jar writer
+-- unvalidated at this boundary. Every door now runs
+-- 'validateClassName' over the main name and every class name, and
+-- 'verifyBackendJar' additionally refuses a suffix-only entry match
+-- (see 'hasExactEntry'): the name must occur as a whole entry name,
+-- not as the tail of a longer one.
+-- See Note [W311 Backend Jar Name Validation].
+
 -- | Verify one lowered program's classes and return the class
 -- count. Every class must clear the per-class emission gate
 -- (non-empty, magic, v69 version, pool count) and the main class
@@ -113,6 +151,8 @@ validateBackendEntry entry@(firstChar : _)
 -- See Note [W263b Real MSTG JVM Jar Emission].
 verifyBackendClasses :: String -> [(String, BS.ByteString)] -> Either String Int
 verifyBackendClasses mainName classes = do
+  validateClassName "main" mainName
+  mapM_ (\(name, _) -> validateClassName "class" name) classes
   report <- verifyEmittedClasses mainName classes
   Right (evrClasses report)
 
@@ -124,7 +164,8 @@ verifyBackendClasses mainName classes = do
 -- See Note [W263b Real MSTG JVM Jar Emission].
 emitBackendJar :: String -> [(String, BS.ByteString)] -> Either String BS.ByteString
 emitBackendJar mainName classes = do
-  checkMainName mainName
+  validateClassName "main" mainName
+  mapM_ (\(name, _) -> validateClassName "class" name) classes
   _ <- verifyEmittedClasses mainName classes
   jar <- writeJar (Just (dotName mainName)) entries
   _ <- verifyBackendJar mainName jar
@@ -132,22 +173,6 @@ emitBackendJar mainName classes = do
   where
     entries = [(name ++ ".class", bytes) | (name, bytes) <- classes]
     dotName = map (\c -> if c == '/' then '.' else c)
-    checkMainName name
-      | null name =
-          Left "jvm backend: empty main class name (refusing to emit a jar with no entrypoint)"
-      | not (all validClassChar name) || edgeSlash name || emptySegment name =
-          Left ("jvm backend: malformed main class name " ++ show name)
-      | otherwise = Right ()
-    validClassChar c =
-      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '/'
-    edgeSlash ('/' : _) = True
-    edgeSlash name = case reverse name of
-      ('/' : _) -> True
-      _ -> False
-    emptySegment ('/' : '/' : _) = True
-    emptySegment (_ : rest) = emptySegment rest
-    emptySegment [] = False
 
 -- | Structural re-verification of finished jar bytes: at least
 -- @22@ bytes (the end-of-central-directory record), a local-file
@@ -159,12 +184,13 @@ emitBackendJar mainName classes = do
 -- See Note [W263b Real MSTG JVM Jar Emission].
 verifyBackendJar :: String -> BS.ByteString -> Either String Int
 verifyBackendJar mainName jar = do
+  validateClassName "main" mainName
   checkLength
   checkSignature 0 [0x50, 0x4b, 0x03, 0x04] "local file header"
   checkSignature (BS.length jar - 22) [0x50, 0x4b, 0x05, 0x06]
     "end of central directory"
   entryBytes <- encodeUtf8 (mainName ++ ".class")
-  checkPresent (BS.isInfixOf entryBytes jar)
+  checkPresent (hasExactEntry entryBytes jar)
     ("main class entry " ++ mainName ++ ".class missing from jar")
   let count = countClassMagics jar
   checkPresent (count > 0) "no class magic found in jar"
@@ -180,6 +206,27 @@ verifyBackendJar mainName jar = do
       | otherwise = Left ("jvm backend: bad " ++ what ++ " signature in jar")
     checkPresent True _ = Right ()
     checkPresent False why = Left ("jvm backend: " ++ why)
+
+-- | 'True' when @needle@ (a whole @.class@ entry name) occurs in
+-- the jar at a position that is not immediately preceded by a
+-- class-name character, i.e. as a whole entry name rather than the
+-- suffix of a longer one (@"ain.class"@ inside @"Main.class"@ must
+-- not verify a main class named @ain@). See Note [W311 Backend Jar
+-- Name Validation].
+hasExactEntry :: BS.ByteString -> BS.ByteString -> Bool
+hasExactEntry needle jar = go 0
+  where
+    len = BS.length jar
+    nlen = BS.length needle
+    go i
+      | i + nlen > len = False
+      | BS.take nlen (BS.drop i jar) == needle && exactAt i = True
+      | otherwise = go (i + 1)
+    exactAt 0 = True
+    exactAt i = not (isClassByte (BS.index jar (i - 1)))
+    isClassByte b =
+      (b >= 97 && b <= 122) || (b >= 65 && b <= 90)
+        || (b >= 48 && b <= 57) || b == 95 || b == 36 || b == 47
 
 -- | Count @0xCAFEBABE@ magics anywhere in the archive bytes.
 countClassMagics :: BS.ByteString -> Int
