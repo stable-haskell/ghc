@@ -25,6 +25,7 @@
 -- state (handles, working directory, environment) is restored.
 module PixelDaemon (servePixel) where
 
+import Control.Concurrent (forkIO, killThread, threadDelay)
 import Control.Exception (AsyncException, SomeException, bracket, finally,
                           fromException, throwIO, try)
 import qualified Data.ByteString as B
@@ -35,6 +36,7 @@ import System.Directory (getTemporaryDirectory, doesDirectoryExist,
                          removeFile, setCurrentDirectory)
 import System.Environment (getEnvironment, lookupEnv, withArgs)
 import System.Posix.Env (setEnvironment)
+import System.Posix.Process (exitImmediately, getParentProcessID)
 import System.Posix.Temp (mkdtemp)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import System.Exit (ExitCode (..))
@@ -118,7 +120,7 @@ servePixel epoch callback
 -- directory.  Capture files live only there; no request field can
 -- name a server temporary path.
 serveWith :: String -> FilePath -> ([String] -> IO ()) -> IO ()
-serveWith epoch boot callback =
+serveWith epoch boot callback = withBrokerLifetime $
   bracket (getTemporaryDirectory >>= \base -> mkdtemp (base </> "ghcd-pixel-"))
           (\dir -> ignoreIOError (removeDirectoryRecursive dir))
           (\tmpDir -> do
@@ -165,6 +167,23 @@ serveWith epoch boot callback =
                     Right (Right (rc, outBytes, errBytes)) -> do
                       writeResult epoch req rc outBytes errBytes
                       go tmpDir leftover
+
+-- Note [Pixel worker lifetime]
+-- The broker normally terminates each worker group. If the outer
+-- testsuite supervisor kills the broker, an idle worker gets EOF, but
+-- an active worker can be inside GHC with stdin redirected. Watch the
+-- parent independently so a lost run cannot keep compiling into a test
+-- directory after its owner has gone. See Note [Pixel daemon scoped execution].
+withBrokerLifetime :: IO a -> IO a
+withBrokerLifetime action = do
+  owner <- getParentProcessID
+  let watch = do
+        threadDelay 500000
+        parent <- getParentProcessID
+        if parent == owner && parent > 1
+          then watch
+          else exitImmediately (ExitFailure 1)
+  bracket (forkIO watch) killThread (const action)
 
 -- | Read one bounded request line, returning the line (without the
 -- newline) and any leftover bytes already read past it.  At most

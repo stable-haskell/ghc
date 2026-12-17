@@ -12,6 +12,7 @@
 -- internally failing requests poison the worker (EOF, no reply).
 module Main (main) where
 
+import Control.Concurrent (threadDelay)
 import Control.Exception (evaluate, try)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as BC
@@ -19,7 +20,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char (ord)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Numeric (showHex)
-import System.Directory (canonicalizePath, getTemporaryDirectory,
+import System.Directory (canonicalizePath, doesFileExist, getTemporaryDirectory,
                          getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getArgs, getEnvironment, getExecutablePath,
                            lookupEnv)
@@ -27,8 +28,9 @@ import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.FilePath ((</>))
 import System.IO (Handle, hClose, hFlush, hPutStrLn,
                   hSetBinaryMode, stdin, stdout, stderr)
+import System.Posix.Process (exitImmediately)
 import System.Posix.Temp (mkdtemp)
-import System.Process (StdStream (CreatePipe, NoStream), ProcessHandle,
+import System.Process (StdStream (CreatePipe, Inherit, NoStream), ProcessHandle,
                        createProcess, env, proc, std_err, std_in, std_out,
                        terminateProcess, waitForProcess)
 import System.Timeout (timeout)
@@ -49,6 +51,7 @@ main = do
   args <- getArgs
   case args of
     ["pixel-daemon-self"] -> servePixel testEpoch testCallback
+    ["pixel-lost-broker", boot, dir] -> dropBroker boot dir
     _other -> runChecks
 
 -- | The guest callback under test.  Scenarios are selected by the
@@ -57,6 +60,10 @@ main = do
 testCallback :: [String] -> IO ()
 testCallback args = case drop 5 args of
   ["scenario-ok"] -> scenarioOk
+  ["scenario-busy"] -> do
+    writeFile "busy" "running"
+    threadDelay 5000000
+    writeFile "late" "broker no longer alive"
   ["scenario-bytes"] -> scenarioBytes
   ["scenario-exit3"] -> do
     putStrLn "BEFORE-EXIT"
@@ -296,6 +303,45 @@ expectPoison check label raw bootAbs = do
   exited <- closeAndWait child
   check label (readyOk && hdr == Just Nothing && exited)
 
+-- Keep a pipe open in the nested worker so EOF proves that the worker
+-- has exited. Wait for the callback to begin before its parent disappears.
+dropBroker :: FilePath -> FilePath -> IO ()
+dropBroker boot dir = do
+  exe <- getExecutablePath
+  parentEnv <- getEnvironment
+  let clean = filter ((`notElem` [bootJarEnvName, "GHC_JVM_PIXEL_EPOCH"]) . fst) parentEnv
+      childEnv = (bootJarEnvName, boot) : ("GHC_JVM_PIXEL_EPOCH", testEpoch) : clean
+      body = requestJson testId testEpoch dir (argsFor boot "scenario-busy") [] False
+  child <- createProcess (proc exe ["pixel-daemon-self"])
+    { env = Just childEnv, std_in = CreatePipe, std_out = Inherit }
+  case child of
+    (Just hin, _, _, _) -> do
+      hPutStrLn hin body
+      hFlush hin
+      let awaitBusy = do
+            running <- doesFileExist (dir </> "busy")
+            if running then pure () else threadDelay 20000 >> awaitBusy
+      started <- timeout 3000000 awaitBusy
+      exitImmediately (if started == Just () then ExitSuccess else ExitFailure 1)
+    _ -> exitFailure
+
+checkBrokerLoss :: FilePath -> FilePath -> IO Bool
+checkBrokerLoss boot dir = do
+  exe <- getExecutablePath
+  broker <- createProcess (proc exe ["pixel-lost-broker", boot, dir])
+    { std_out = CreatePipe }
+  case broker of
+    (_, Just hout, _, ph) -> do
+      rc <- timeout 6000000 (waitForProcess ph)
+      case rc of
+        Nothing -> terminateProcess ph >> pure False
+        Just code -> do
+          reply <- timeout 3000000 (B.hGetContents hout)
+          late <- doesFileExist (dir </> "late")
+          pure (code == ExitSuccess && not late &&
+                reply == Just (BC.pack ("pixel-ready-v1 " ++ testEpoch ++ "\n")))
+    _ -> pure False
+
 runChecks :: IO ()
 runChecks = do
   ref <- newIORef (0 :: Int, 0 :: Int)
@@ -436,4 +482,6 @@ runChecks = do
                        (argsFor bootAbs "scenario-boom") envBoot True))
         ]
   mapM_ (\(label, raw) -> expectPoison check label raw bootAbs) negatives
+  lost <- checkBrokerLoss bootAbs dirB
+  check "R3 busy worker exits when its parent disappears" lost
   finish [dirARaw, dirBRaw]
