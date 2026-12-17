@@ -1042,7 +1042,9 @@ projectCompactDocument what input = do
 -- and diagnostics are unchanged; only their reporting stage moves.
 extractProjectedLink :: Text.Text -> Either String ProjectedLink
 extractProjectedLink input = do
-  (link, _, _) <- extractManifest input 0
+  (link, rest, off) <- extractManifest input 0
+  unless (Text.null rest)
+    (Left ("V1.1: trailing input at offset " ++ show off))
   pure link
 
 -- | Advance past one validated value, capturing its exact range.
@@ -1208,7 +1210,7 @@ arrayElements input offset startIndex walkRow = case Text.uncons input of
 
 extractCtorRows :: Text.Text -> ValRange -> Either String [Text.Text]
 extractCtorRows name range = do
-  (rows, _, _) <- arrayElements (rangeText range) 0 2 (extractCtorRow name)
+  (rows, _, _) <- arrayElements (rangeText range) 0 0 (extractCtorRow name)
   pure rows
 
 extractCtorRow :: Text.Text -> Int -> Text.Text -> Int -> Either String (Text.Text, Text.Text, Int)
@@ -1227,7 +1229,7 @@ extractBindingRows :: Text.Text -> ValRange -> Either String [(Text.Text, ProjBi
 extractBindingRows name range = do
   let topOwner = name == "GHC.Internal.TopHandler"
       displayOwner = name == "GHC.Internal.Exception.Type"
-  (rows, _, _) <- arrayElements (rangeText range) 0 2 (extractBindingRow topOwner displayOwner name)
+  (rows, _, _) <- arrayElements (rangeText range) 0 0 (extractBindingRow topOwner displayOwner name)
   pure rows
 
 extractBindingRow :: Bool -> Bool -> Text.Text -> Int -> Text.Text -> Int
@@ -1306,7 +1308,7 @@ walkRef _ elemText elemOff = case Text.uncons elemText of
 
 extractStaticRows :: ValRange -> Either String (Map.Map Text.Text (Maybe [ProjStaticArg]))
 extractStaticRows range = do
-  (rows, _, _) <- arrayElements (rangeText range) 0 2 extractStaticRow
+  (rows, _, _) <- arrayElements (rangeText range) 0 0 extractStaticRow
   pure (insertAll Map.empty rows)
   where
     -- Total: explicit strict recursion over rows (no bare 'foldl'').
@@ -1738,9 +1740,11 @@ spliceLinkDocument :: Set.Set String -> Text.Text
                    -> Either String (Builder.Builder, Integer, PruneCounts)
 spliceLinkDocument keys input = case Text.uncons input of
   Just ('{', after) -> do
-    (pieces, sawBindings, counts, _, _) <-
+    (pieces, sawBindings, counts, rest, off) <-
       spliceTopFields keys after 1 [] False (0, 0, 0, 0)
     unless sawBindings (Left "indexed link has no bindings array")
+    unless (Text.null rest)
+      (Left ("V1.1: trailing input at offset " ++ show off))
     let (origB, keptB, origS, keptS) = counts
         emitted = [piece | (piece, _) <- pieces]
         widths = [width | (_, width) <- pieces]
