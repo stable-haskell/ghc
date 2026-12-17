@@ -109,7 +109,11 @@ class Triad(unittest.TestCase):
         self.assertIn("rejectNegativeSize", chg[chg.index("public static long newByteArrayBytes"):chg.index("public static long otherKindBytes")])
         into = pool[pool.index("boolean acquireInto(Fiber f)"):pool.index("boolean release(long[] ws, Object[] rs)")]
         self.assertLess(into.index("stashForThread()"), into.index("synchronized (this)")); self.assertIn("installTrustedBanks(ws, rs)", into)
-        self.assertIn("volatile Thread stashOwner;", pool); self.assertIn("void installTrustedBanks(long[] banksW, Object[] banksR)", fib)
+        self.assertIn("record StashEntry(Thread owner, Stash cell)", pool)
+        self.assertIn("volatile StashEntry stashEntry;", pool)
+        self.assertIn("entry.owner() == t", pool)
+        self.assertNotIn("volatile Thread stashOwner;", pool)
+        self.assertIn("void installTrustedBanks(long[] banksW, Object[] banksR)", fib)
         inst = fib[fib.index("void installPooledBanks(long[] banksW, Object[] banksR)"):fib.index("void installTrustedBanks")]
         self.assertIn("IllegalArgumentException", inst); recv = fib[fib.index("private Info effectiveReceiverInfo"):fib.index("public void clearResultBank")]
         self.assertIn("Info underflow = UnderflowFrame.frame();", recv); self.assertIn("entry == underflow", recv)
