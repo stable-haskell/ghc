@@ -470,6 +470,12 @@ validatePkgCasHeader total hdr = do
   if totalClaimed /= total
     then Left (pkgCasCorrupt "header" 0x70 8 "st_size != totalByteSize")
     else Right ()
+  -- See Note [PkgCas v1 Header & Section Alignment]: every honest
+  -- pack size is a 64 B multiple (sections are 64 B padded), so an
+  -- unaligned claimed total is corrupt, never a truncated pack.
+  if total `mod` 64 /= 0
+    then Left (pkgCasCorrupt "header" 0x70 8 "pack size not 64-multiple")
+    else Right ()
   let sc = fromIntegral sectionCount :: Word64
       tl = fromIntegral tocLen :: Word64
   if sc < minPkgCasSectionCount || sc > maxPkgCasSectionCount || sc > maxSectionCount
