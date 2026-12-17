@@ -1605,6 +1605,72 @@ def _invoke_hsc2hs(hargv: list[str], gen: Path, cwd: str) -> None:
         raise ValueError(f"hsc2hs failed for {gen}: {exc} {detail}".rstrip()) from exc
 
 
+def _preprocess_hsc_modules(
+    gen_specs: list[tuple[str, str, Path, str]], *,
+    unit_id: str, gen_root: Path, hsc2hs: Path | None,
+    template: Path | None, inc_dirs: list[str],
+    required_mods: set[str],
+) -> None:
+    """Preprocess every `.hsc` in `gen_specs` into fresh `gen_root`.
+
+    Note [hsc retry salvage]: a full-unit batch requires every module
+    (`required_mods` is the whole batch), so the first generation
+    failure fails the batch closed and the caller retries per module.
+    A per-module retry passes the full unit as `gen_specs` (so same-unit
+    imports resolve via the generated `-i` root) but requires only its
+    target module: a different, optional sibling whose generation
+    fails is discarded and skipped loudly, letting the retry generate
+    and compile its independent target instead of being poisoned by
+    the sibling (regression: the fail-fast batch path aborted every
+    retry at the first bad sibling before the frontend ever ran).
+    A target failure always raises. Failed output is discarded in
+    both cases, so no stale or partial generated `.hs` can be picked
+    up through the fresh per-attempt `gen_root`.
+    """
+    for _out_name, _unit, pkg_root, mod_name in gen_specs:
+        src = _oot_module_source(pkg_root, unit_id, mod_name)
+        if src is None or src.suffix != ".hsc":
+            continue
+        gen = gen_root / (mod_name.replace(".", "/") + ".hs")
+        try:
+            hsc_cwd, hsc_rel = _prepare_hsc_relative_source(
+                src, pkg_root, unit_id, mod_name, gen_root / "hsc-cwd")
+            macros = _unit_cabal_macros(unit_id)
+            paths = [hsc2hs, gen, template, macros, *inc_dirs]
+            if hsc2hs is None or any(path is not None and not Path(path).is_absolute()
+                                     for path in paths):
+                raise ValueError(f"missing hsc2hs or relative tool/header/output for {src}")
+            try:
+                gen.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ValueError(f"cannot prepare hsc2hs target {gen}: {exc}") from exc
+            hargv = [str(hsc2hs)]
+            if template is not None:
+                hargv.append("--template=%s" % template)
+            if macros is not None:
+                hargv.append(f"--include={macros}")
+            hargv += [f"-I{inc}" for inc in inc_dirs]
+            hargv += [str(hsc_rel), "-o", str(gen)]
+            _invoke_hsc2hs(hargv, gen, cwd=str(hsc_cwd))
+        except (ValueError, OSError) as exc:
+            # Discard any partial/stale output first (a sibling's
+            # leftover could otherwise be picked up via `-i{gen_root}`);
+            # failing to discard fails closed either way.
+            try:
+                gen.unlink(missing_ok=True)
+            except OSError as cleanup:
+                raise ValueError(
+                    f"cannot discard hsc2hs output {gen}: {cleanup}") from exc
+            if mod_name in required_mods:
+                if isinstance(exc, ValueError):
+                    raise
+                raise ValueError(f"hsc2hs failed for {gen}: {exc}") from exc
+            print("build_testsuite_closure: hsc2hs refused %s (%s): %s; "
+                  "skipping optional sibling for %s"
+                  % (src, unit_id, exc, ", ".join(sorted(required_mods))),
+                  file=sys.stderr)
+
+
 def _prepare_hsc_relative_source(
     src: Path, pkg_root: Path, unit_id: str, mod_name: str, cwd_root: Path,
 ) -> tuple[Path, Path]:
@@ -3363,30 +3429,15 @@ def ensure_testsuite_closure(build: Path | None = None,
                 raise ValueError(f"cannot create hsc2hs staging directory: {exc}") from exc
             hsc2hs = _find_hsc2hs() if unit_id in OOT_HSC_UNITS else None
             template = _hsc_template()
-            for _out_name, _unit, pkg_root, mod_name in (gen_specs or batch):
-                src = _oot_module_source(pkg_root, unit_id, mod_name)
-                if src is None or src.suffix != ".hsc":
-                    continue
-                gen = gen_root / (mod_name.replace(".", "/") + ".hs")
-                hsc_cwd, hsc_rel = _prepare_hsc_relative_source(
-                    src, pkg_root, unit_id, mod_name, gen_root / "hsc-cwd")
-                macros = _unit_cabal_macros(unit_id)
-                paths = [hsc2hs, gen, template, macros, *inc_dirs]
-                if hsc2hs is None or any(path is not None and not Path(path).is_absolute()
-                                         for path in paths):
-                    raise ValueError(f"missing hsc2hs or relative tool/header/output for {src}")
-                try:
-                    gen.parent.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    raise ValueError(f"cannot prepare hsc2hs target {gen}: {exc}") from exc
-                hargv = [str(hsc2hs)]
-                if template is not None:
-                    hargv.append("--template=%s" % template)
-                if macros is not None:
-                    hargv.append(f"--include={macros}")
-                hargv += [f"-I{inc}" for inc in inc_dirs]
-                hargv += [str(hsc_rel), "-o", str(gen)]
-                _invoke_hsc2hs(hargv, gen, cwd=str(hsc_cwd))
+            # See Note [hsc retry salvage]: this invocation requires
+            # exactly its `batch` targets. A full batch therefore
+            # fails closed on any sibling, while a per-module retry
+            # (`batch=[spec]`, `gen_specs=batch`) skips a different
+            # optional sibling so its independent target can generate.
+            _preprocess_hsc_modules(
+                gen_specs or batch, unit_id=unit_id, gen_root=gen_root,
+                hsc2hs=hsc2hs, template=template, inc_dirs=inc_dirs,
+                required_mods={mod for _o, _u, _r, mod in batch})
             for _out_name, _unit, pkg_root, mod_name in batch:
                 src = _oot_module_source(pkg_root, unit_id, mod_name)
                 if src is not None and src.suffix == ".hsc":

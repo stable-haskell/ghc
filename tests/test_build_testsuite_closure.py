@@ -34,6 +34,7 @@ from build_testsuite_closure import (  # noqa: E402
     _find_hsc2hs,
     _invoke_hsc2hs,
     _prepare_hsc_relative_source,
+    _preprocess_hsc_modules,
     _sha256_file,
     check_closure_agrees,
     unified_producer_fingerprint,
@@ -540,12 +541,19 @@ class HscRelativeSourceInvocation(unittest.TestCase):
         text = (ROOT / "scripts/build_testsuite_closure.py").read_text(
             encoding="utf-8"
         )
-        start = text.index("def _build_oot_batch(")
-        segment = text[start:text.index("def _build_in_tree_batch(", start)]
+        start = text.index("def _preprocess_hsc_modules(")
+        segment = text[start:text.index(
+            "\ndef _prepare_hsc_relative_source(", start)]
         self.assertIn("_prepare_hsc_relative_source(", segment)
         self.assertIn('hargv += [str(hsc_rel), "-o", str(gen)]', segment)
         self.assertIn("cwd=str(hsc_cwd)", segment)
         self.assertNotIn('hargv += [str(src), "-o", str(gen)]', segment)
+        batch_start = text.index("def _build_oot_batch(")
+        batch_segment = text[batch_start:text.index(
+            "def _build_in_tree_batch(", batch_start)]
+        self.assertIn("_preprocess_hsc_modules(", batch_segment)
+        self.assertNotIn('hargv += [str(src), "-o", str(gen)]',
+                         batch_segment)
 
     def test_positive_time_lib_and_process_9141_and_base_layouts(self):
         import tempfile
@@ -801,6 +809,146 @@ class HscRelativeSourceInvocation(unittest.TestCase):
         )
         self.assertIn('b"closure-frontend-exe-unified-4\\0"', text)
         self.assertNotIn('b"closure-frontend-exe-unified-3\\0"', text)
+
+    # Note [hsc retry salvage] triad: the fail-fast batch generation
+    # path aborted every per-module retry at the first bad `.hsc`
+    # sibling (retries pass the full unit as gen_specs), so a good
+    # module could never be salvaged on a host missing a generated
+    # header/tool. The helper under test is the exact generation loop
+    # `_build_oot_batch` runs for both the batch and each retry.
+
+    def _preprocess_fixture(self, tmp: str, failing_parts: set) -> dict:
+        pkg = Path(tmp) / "pkg"
+        specs = {
+            "Bad.Module": ("Bad.Module.jstg.json", self.UNIT, pkg,
+                           "Bad.Module"),
+            "Good.Module": ("Good.Module.jstg.json", self.UNIT, pkg,
+                            "Good.Module"),
+        }
+        gen_root = Path(tmp) / "gen-root"
+        gen_root.mkdir(parents=True)
+        calls: list = []
+
+        def fake_invoke(argv, gen, cwd=None):
+            calls.append(Path(gen))
+            if Path(gen).parts[len(gen_root.parts)] in failing_parts:
+                # Partial output left behind, as a real tool may:
+                # strict cleanup must discard it, never reuse it.
+                Path(gen).write_text("-- partial\n", encoding="utf-8")
+                raise ValueError("hsc2hs failed for %s: boom" % gen)
+            Path(gen).write_text("-- generated\n", encoding="utf-8")
+
+        def fake_source(root, _unit, mod):
+            return Path(root) / (mod.replace(".", "/") + ".hsc")
+
+        def fake_prepare(_src, _root, _unit, mod, cwd_root):
+            return (Path(cwd_root),
+                    Path("libraries/unix")
+                    / (mod.replace(".", "/") + ".hsc"))
+
+        patches = [
+            mock.patch("build_testsuite_closure._invoke_hsc2hs",
+                       side_effect=fake_invoke),
+            mock.patch("build_testsuite_closure._oot_module_source",
+                       side_effect=fake_source),
+            mock.patch("build_testsuite_closure._prepare_hsc_relative_source",
+                       side_effect=fake_prepare),
+            mock.patch("build_testsuite_closure._unit_cabal_macros",
+                       return_value=None),
+        ]
+        return {"specs": specs, "gen_root": gen_root, "calls": calls,
+                "patches": patches, "tool": Path(tmp) / "hsc2hs"}
+
+    def _run_preprocess(self, fx: dict, gen_mods: list,
+                          required_mods: set) -> None:
+        for patch in fx["patches"]:
+            patch.start()
+        try:
+            _preprocess_hsc_modules(
+                [fx["specs"][mod] for mod in gen_mods],
+                unit_id=self.UNIT, gen_root=fx["gen_root"],
+                hsc2hs=fx["tool"], template=None, inc_dirs=[],
+                required_mods=required_mods)
+        finally:
+            for patch in fx["patches"]:
+                patch.stop()
+
+    def _gen(self, fx: dict, mod: str) -> Path:
+        return fx["gen_root"] / (mod.replace(".", "/") + ".hs")
+
+    def test_regression_retry_skips_failed_optional_sibling(self):
+        # Failing-first shape: bad sibling first in gen_specs (the
+        # retry poisoning order), target required, sibling optional.
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="hsc-salvage-") as tmp:
+            fx = self._preprocess_fixture(tmp, {"Bad"})
+            self._run_preprocess(
+                fx, ["Bad.Module", "Good.Module"], {"Good.Module"})
+            # Both modules were attempted; the bad sibling's partial
+            # output was discarded and the good target generated.
+            self.assertEqual(
+                [self._gen(fx, m) for m in ("Bad.Module", "Good.Module")],
+                fx["calls"])
+            self.assertFalse(self._gen(fx, "Bad.Module").exists())
+            self.assertEqual(
+                self._gen(fx, "Good.Module").read_text(encoding="utf-8"),
+                "-- generated\n")
+
+    def test_positive_all_generated_on_batch_and_retry(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="hsc-salvage-pos-") as tmp:
+            fx = self._preprocess_fixture(tmp, set())
+            # Full batch: every module required, all generate.
+            self._run_preprocess(
+                fx, ["Bad.Module", "Good.Module"],
+                {"Bad.Module", "Good.Module"})
+            for mod in ("Bad.Module", "Good.Module"):
+                self.assertEqual(
+                    self._gen(fx, mod).read_text(encoding="utf-8"),
+                    "-- generated\n")
+
+    def test_negative_batch_failure_fails_closed_full_set(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="hsc-salvage-batch-") as tmp:
+            fx = self._preprocess_fixture(tmp, {"Bad"})
+            with self.assertRaises(ValueError):
+                self._run_preprocess(
+                    fx, ["Good.Module", "Bad.Module"],
+                    {"Bad.Module", "Good.Module"})
+            # No stale/partial output for the failed module survives.
+            self.assertFalse(self._gen(fx, "Bad.Module").exists())
+
+    def test_negative_retry_target_failure_fails(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="hsc-salvage-neg-") as tmp:
+            fx = self._preprocess_fixture(tmp, {"Bad"})
+            with self.assertRaises(ValueError):
+                self._run_preprocess(
+                    fx, ["Bad.Module", "Good.Module"], {"Bad.Module"})
+            self.assertFalse(self._gen(fx, "Bad.Module").exists())
+            # Target failure aborts before the sibling is attempted.
+            self.assertEqual(fx["calls"], [self._gen(fx, "Bad.Module")])
+
+    def test_hsc_retry_salvage_wiring_in_build_oot_batch(self):
+        text = (ROOT / "scripts/build_testsuite_closure.py").read_text(
+            encoding="utf-8"
+        )
+        start = text.index("def _build_oot_batch(")
+        segment = text[start:text.index("def _build_in_tree_batch(", start)]
+        # Required set is exactly this invocation's batch targets:
+        # whole unit for a batch, the single spec for a retry.
+        self.assertIn(
+            "required_mods={mod for _o, _u, _r, mod in batch}", segment)
+        # Both actual retry call sites pass the full unit for
+        # generation while targeting one module.
+        self.assertIn(
+            "_build_oot_batch(unit_id, [spec], gen_specs=batch)", text)
+        self.assertIn(
+            "_build_oot_batch(_u, [spec], gen_specs=_b)", text)
 
 
 if __name__ == "__main__":
