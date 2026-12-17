@@ -34,8 +34,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from testsuite_t_parser import parse_t_file  # noqa: E402
 try:
+    from testsuite_expected import expect_broken as _expected_expect_broken
+    from testsuite_expected import expect_fail_gated as _expected_expect_fail_gated
+    from testsuite_expected import (
+        normalize_raw_status as _expected_normalize_raw_status)
+    from testsuite_expected import stale_req_th_xpass as _expected_stale_req_th_xpass
     from testsuite_expected import suite_bucket as _xpass_suite_bucket
 except ImportError:  # pragma: no cover - module ships beside us
+    _expected_expect_broken = None
+    _expected_expect_fail_gated = None
+    _expected_normalize_raw_status = None
+    _expected_stale_req_th_xpass = None
     _xpass_suite_bucket = None
 
 # Canonical 8-variant keys (single source: scripts/compiler_variants.py,
@@ -557,8 +566,12 @@ def normalize_raw_status(raw):
     Unknown text passes through stripped (downstream ``NOT_RUN``);
     non-strings pass through untouched.  Normalization only folds
     spelling -- a FAIL token never becomes PASS/XPASS (INV-TEST-003).
-    Mirrors ``testsuite_expected.normalize_raw_status``.
+    Delegates to ``testsuite_expected.normalize_raw_status`` when that
+    module is importable; the local fallback below is kept byte-synced
+    with it (reason underscores stripped, empty reason dropped).
     """
+    if _expected_normalize_raw_status is not None:
+        return _expected_normalize_raw_status(raw)
     if not isinstance(raw, str):
         return raw
     s = raw.strip()
@@ -574,8 +587,11 @@ def normalize_raw_status(raw):
         return known[low]
     head, sep, tail = low.partition(":")
     if sep and head in known:
-        return "%s:%s" % (known[head], tail.strip().split()[0].upper()
-                          if tail.strip() else "")
+        # ``low`` folds spaces to underscores, so ``FAIL: pre cmd`` arrives
+        # as ``fail:_pre_cmd``; strip those separator underscores or the
+        # reason gains a spurious leading ``_`` downstream never matches.
+        reason = tail.strip().strip("_").split()[0] if tail.strip("_") else ""
+        return "%s:%s" % (known[head], reason.upper()) if reason else known[head]
     return s
 
 
@@ -591,6 +607,25 @@ def _norm_suite(suite):
     return s.rstrip("/")
 
 
+def _gates(test):
+    """Gate tags, failing closed on malformed shapes.
+
+    A bare string (``"expect_broken"``) would substring-match gate
+    checks and a dict would iterate its keys -- both are malformed
+    catalog records, so they raise ``ValueError`` (callers fail
+    closed to ``unknown``) rather than granting a genuine tag.
+    Synced with ``testsuite_expected._gates``.  Valid catalog records
+    always carry ``g`` as a list (or omit it), so no valid verdict
+    changes.
+    """
+    gates = test.get("g")
+    if gates is None:
+        return []
+    if not isinstance(gates, (list, tuple)):
+        raise ValueError("malformed gates %r" % (gates,))
+    return gates
+
+
 def _expect_broken(test, way):
     # Structured entries (xb) are way-precise: a bare ticket applies to
     # every way, a [ticket, ways] entry only to its listed ways. Without
@@ -598,9 +633,19 @@ def _expect_broken(test, way):
     # structured entries (wrong arity, bare-string ways that would
     # substring-match) raise ValueError so callers fail closed to
     # `unknown`, never to a genuine/stale tag.  Tuple entries are
-    # way-precise like lists (mirrors testsuite_expected.expect_broken).
+    # way-precise like lists.  Delegates to
+    # ``testsuite_expected.expect_broken`` when importable; the local
+    # fallback below is kept synced with it.
+    if _expected_expect_broken is not None:
+        return _expected_expect_broken(test, way)
+    if not isinstance(test, dict):
+        raise ValueError("unknown test record %r" % (test,))
     xb = test.get("xb")
     if xb:
+        if not isinstance(xb, (list, tuple)):
+            # A string/dict xb would iterate chars/keys and fall into the
+            # bare-ticket branch below, failing open to genuine.
+            raise ValueError("malformed xb %r" % (xb,))
         for entry in xb:
             if isinstance(entry, (list, tuple)):
                 if len(entry) != 2:
@@ -610,10 +655,15 @@ def _expect_broken(test, way):
                     raise ValueError("malformed xb ways %r" % (ways,))
                 if not ways or way in ways:
                     return True
-            else:
+            elif entry is None or (isinstance(entry, int)
+                                   and not isinstance(entry, bool)):
+                # Bare ticket (or ticket-less marker, ``None`` as emitted
+                # for digit-less aliases) applies to every way.
                 return True
+            else:
+                raise ValueError("malformed xb entry %r" % (entry,))
         return False
-    gates = test.get("g") or []
+    gates = _gates(test)
     if "expect_broken_for" in gates:
         return True
     return "expect_broken" in gates
@@ -654,16 +704,20 @@ def _expect_fail_gated(test):
     test stays ``PASS``, mirroring the stock oracle ingestion),
     and ``_fail``-lane unexpected compile success never maps here
     (callers downgrade that path back to ``FAIL``).
+
+    Delegates to ``testsuite_expected.expect_fail_gated`` when
+    importable; the local fallback below is kept synced with it.
     """
-    gates = test.get("g") or []
+    if _expected_expect_fail_gated is not None:
+        return _expected_expect_fail_gated(test)
+    if not isinstance(test, dict):
+        raise ValueError("unknown test record %r" % (test,))
+    gates = _gates(test)
     if "expect_fail" not in gates:
         return False
     if "arch_specific" in gates or "os_specific" in gates:
         return False
-    runner = str(test.get("r") or "")
-    if runner in _RUN_LANE_RUNNERS:
-        return False
-    return True
+    return str(test.get("r") or "") not in _RUN_LANE_RUNNERS
 
 
 #: Suites whose upstream ``all.T`` file-scopes ``setTestOpts(req_th)``
@@ -719,10 +773,15 @@ def _stale_req_th_xpass(test, way):
     ``expect_broken`` (structured ``xb`` or gate tag) or ``expect_fail``
     gate keeps its XPASS verbatim (``INV-TEST-001``): only the
     req_th/req_interp-only class normalizes.
+
+    Delegates to ``testsuite_expected.stale_req_th_xpass`` when
+    importable; the local fallback below is kept synced with it.
     """
+    if _expected_stale_req_th_xpass is not None:
+        return _expected_stale_req_th_xpass(test, way)
     if _expect_broken(test, way):
         return False
-    gates = test.get("g") or []
+    gates = _gates(test)
     # No blanket ``expect_broken_for`` gate-tag block here: when xb is
     # absent ``_expect_broken`` above already honored the legacy tag,
     # and when xb is present it is way-precise -- e.g. ``th:T25252``
@@ -834,7 +893,7 @@ def xpass_diagnostic(raw_status, test, way):
         tag = "stale_req_th"
     elif _expect_broken(test, way):
         tag = "genuine_expect_broken"
-    elif isinstance(test, dict) and "expect_fail" in (test.get("g") or []):
+    elif "expect_fail" in _gates(test):
         # classify_ingested never normalizes expect_fail XPASS.
         tag = "genuine_expect_fail"
     elif status == "PASS":
