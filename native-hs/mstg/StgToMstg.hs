@@ -692,7 +692,9 @@ external i j = do
 -- types only (unlifted and erased tokens keep their backend token
 -- treatment), evaluated value unfoldings only ('isEvaldUnfolding'),
 -- the head must be a data constructor ('isDataConId_maybe'), every
--- argument is a dropped 'Type' or a translated 'Lit', and any
+-- argument is a dropped 'Type' or a translated 'Lit' other than a
+-- 'LitNumBigNat' (whose '@unlifted@' @ByteArray#@ field has no
+-- static-wire encoding; see the 'argLit' refusal below), and any
 -- coercion, tick, cast, or nested value keeps the plain external
 -- entry. Recursive manifest constants (for example @:%@ over two
 -- manifest arguments) are not unfolded; they stay external until a
@@ -776,6 +778,17 @@ manifestConst i = case typePrimRep_maybe (idType i) of
     -- shape refuses here instead of falling through a catch-all.
     argLit :: CoreArg -> Maybe (Maybe Literal)
     argLit (Type _) = Just Nothing
+    -- A BigNat literal is not a closed literal the static wire can
+    -- carry: its field rep is @unlifted@ (a @ByteArray#@), the linker
+    -- admits no byte-array payload in a static argument, and
+    -- @JvmProductionStatics@ rightly refuses it ("invalid static
+    -- literal for unlifted", upstream @simpl021@: the imported
+    -- @IP# (LitNumBigNat ...)#@ constant). Genuine BigNat values are
+    -- materialized by CorePrep's @newByteArray#@ sequence in the
+    -- defining (home) module, so refuse materialization here and
+    -- keep the plain external entry, exactly like every other
+    -- non-materializable argument shape below.
+    argLit (Lit (LitNumber LitNumBigNat _)) = Nothing
     argLit (Lit l) = Just (Just l)
     argLit (Var _) = Nothing
     argLit (App _ _) = Nothing

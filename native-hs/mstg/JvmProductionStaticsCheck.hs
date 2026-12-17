@@ -153,6 +153,27 @@ unboundRef :: MstgModule
 unboundRef = mkModule ["lifted"]
   [MBindGroup False [conBind [MVarArg (top "v" "nope")]]]
 
+-- Regression shape from upstream simpl021 (live246 probe): the
+-- defining module's big 'Integer' constant, materialized into the
+-- importing module by 'synthManifest' from its pre-CorePrep
+-- interface unfolding, is 'IP#' applied to a 'LitNumBigNat' over
+-- the '@unlifted@' ('ByteArray#') field. No static wire encoding
+-- exists for that shape (the Linker admits no byte-array payload
+-- in a static argument), so 'plan' must refuse it fail-closed;
+-- the adapters now keep such constants as plain external entries
+-- instead of synthesizing this binding (see 'argLit' in
+-- 'StgToMstg' and its twin in 'GhcJvm.Frontend.Export'). The
+-- small-constant twin ('IS#' over an '@int@' field, '123') and a
+-- reference-shaped '@unlifted@' field remain representable.
+bigNatUnlifted :: MstgModule
+bigNatUnlifted = litModule "unlifted" (NumberLit "bignat" "12345678901234567890123")
+
+unliftedRef :: MstgModule
+unliftedRef = mkModule ["unlifted"]
+  [ MBindGroup False [codeBind]
+  , MBindGroup False [conBind [MVarArg (top "v" "code1")]]
+  ]
+
 dupStaticCode :: MstgModule
 dupStaticCode = mkModule ["word"] [stringItem, MBindGroup False [codeBindFor "str1"]]
 
@@ -199,6 +220,16 @@ checks =
   , eqCase "+ref-declared-code"
       (Just [L.ArgStatic (identOf (top "v" "code1")) "binding"])
       (defArgs (staticTables identOf codeRef))
+    -- simpl021 triad: the small-'Integer' twin ('IS#' over '@int@',
+    -- '123') and a reference-shaped '@unlifted@' field plan exactly;
+    -- the big-'Integer' shape ('IP#' over '@unlifted@' carrying a
+    -- 'bignat' number) refuses on every lane (see '-bignat-*' below).
+  , eqCase "+intlit-int-small-integer"
+      (Just [L.ArgWord "123"])
+      (defArgs (staticTables identOf (litModule "int" (NumberLit "int" "123"))))
+  , eqCase "+ref-unlifted-declared-code"
+      (Just [L.ArgStatic (identOf (top "v" "code1")) "binding"])
+      (defArgs (staticTables identOf unliftedRef))
     -- -: fail closed.
   , badCase "-unbound-ref" unboundRef
   , badCase "-duplicate-static-code" dupStaticCode
@@ -238,6 +269,14 @@ checks =
   , badCase "-intlit-int64-rep" (litModule "int64" (NumberLit "int" "2"))
   , badCase "-int8lit-word8-rep" (litModule "word8" (NumberLit "int8" "2"))
   , badCase "-intlit-float-rep" (litModule "float" (NumberLit "int" "2"))
+    -- -bignat (simpl021 regression shape): a 'bignat' number has no
+    -- admitting lane on any field rep -- not the '@unlifted@'
+    -- 'ByteArray#' field it genuinely rides, not a word lane it
+    -- could be truncated to, and not under a negative spelling.
+  , badCase "-bignat-unlifted-regression" bigNatUnlifted
+  , badCase "-bignat-negative" (litModule "unlifted" (NumberLit "bignat" "-5"))
+  , badCase "-bignat-int-rep" (litModule "int" (NumberLit "bignat" "7"))
+  , badCase "-bignat-word-rep" (litModule "word" (NumberLit "bignat" "7"))
   ]
 
 main :: IO ()
