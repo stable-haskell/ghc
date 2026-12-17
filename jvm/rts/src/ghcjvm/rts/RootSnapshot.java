@@ -606,6 +606,13 @@ public final class RootSnapshot {
         }
         messageRoots(m, index, frozen, inboxExns, inboxLive, handoffs);
       }
+      // W313: null stable-pointer elements fail closed like every other
+      // coordinator root list, not as a bare NPE from List.copyOf.
+      for (StableTable.StablePtr sp : stablePtrs) {
+        if (sp == null) {
+          throw nullRootFail("stable pointer");
+        }
+      }
       ArrayList<Integer> threadIdLive = new ArrayList<>(threadIdKeeps.size());
       for (Fiber f : threadIdKeeps) {
         Integer at = f == null ? null : index.get(f);
@@ -693,6 +700,9 @@ public final class RootSnapshot {
         List<HsException> exns,
         List<Integer> liveFibers)
         throws SnapshotFailedException {
+      if (th.exception() == null) {
+        throw nullRootFail("throwTo exception");
+      }
       exns.add(th.exception());
       liveFibers.add(requireFiber(th.target(), "throwTo target", index));
       liveFibers.add(requireFiber(th.sender(), "throwTo sender", index));
@@ -709,6 +719,9 @@ public final class RootSnapshot {
         List<HsException> exns,
         List<Integer> liveFibers)
         throws SnapshotFailedException {
+      if (bi.exception() == null) {
+        throw nullRootFail("blocked-indefinitely exception");
+      }
       exns.add(bi.exception());
       liveFibers.add(requireFiber(bi.target(), "blocked-indefinitely target", index));
     }
@@ -786,6 +799,20 @@ public final class RootSnapshot {
       int depth = f.pendingAsyncCount();
       if (depth > pend.size()) {
         throw pendingSupplyFail(f.id, depth, pend.size());
+      }
+      // W313: null elements must fail the capture as SnapshotFailedException,
+      // never as a bare NPE from List.copyOf below.
+      for (HsException pe : pend) {
+        if (pe == null) {
+          throw nullRootFail("pending-async exception");
+        }
+      }
+      if (f.stmWatchTokens != null) {
+        for (StmTxn.StmWatch w : f.stmWatchTokens) {
+          if (w == null || w.tvar == null) {
+            throw fiberFail(f.id, "malformed STM watch");
+          }
+        }
       }
       List<StmTxn.StmWatch> watches =
           f.stmWatchTokens == null ? List.of() : List.copyOf(f.stmWatchTokens);

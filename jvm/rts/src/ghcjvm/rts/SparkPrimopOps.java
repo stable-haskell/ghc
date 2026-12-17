@@ -220,7 +220,19 @@ public final class SparkPrimopOps {
     if (pool == null) {
       throw new NullPointerException("numSparks#: SparkPool");
     }
+    // W313: name the primop in the bad-capability refusal (same outlined
+    // IOOBE shape as getSpark) instead of leaking the deque list's index
+    // message; a negative cap must never read as a count.
+    int ncaps = pool.capCount();
+    if (cap < 0 || cap >= ncaps) {
+      throw numSparksCapRefuseSlow(cap, ncaps);
+    }
     return pool.pending(cap);
+  }
+
+  /** Cold bounds refusal of {@link #numSparks} (See Note [B3 Sched MVar Inline Budget]). */
+  private static IndexOutOfBoundsException numSparksCapRefuseSlow(int cap, int ncaps) {
+    return new IndexOutOfBoundsException("numSparks# cap " + cap + " over " + ncaps);
   }
 
   /**

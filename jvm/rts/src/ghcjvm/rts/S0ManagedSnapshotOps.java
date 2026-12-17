@@ -238,6 +238,11 @@ public final class S0ManagedSnapshotOps {
       if (live == null || !live.live || token <= 0L || live.token != token) {
         return S0_WRITEBACK_STALE_TOKEN;
       }
+      // W313: saturate busy at the int ceiling instead of wrapping negative,
+      // which would defeat the release/close activeOps>0 guards.
+      if (live.activeOps == Integer.MAX_VALUE) {
+        return S0_BUSY;
+      }
       live.activeOps++;
       borrowed = live;
       snap = live.bytes;
@@ -273,7 +278,8 @@ public final class S0ManagedSnapshotOps {
    */
   private static void retireBorrow(Realm state, Entry borrowed) {
     synchronized (state) {
-      borrowed.activeOps--;
+      // W313: never drive the borrow count negative on a corrupt retire.
+      borrowed.activeOps = borrowed.activeOps > 0 ? borrowed.activeOps - 1 : 0;
       if (state.closing && borrowed.activeOps == 0) {
         borrowed.live = false;
         borrowed.bytes = null;

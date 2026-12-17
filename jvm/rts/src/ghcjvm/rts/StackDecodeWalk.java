@@ -48,6 +48,11 @@ public final class StackDecodeWalk {
     if (result == null) {
       throw failNullResult();
     }
+    // W313: refuse short/unmounted result lanes before the walk publishes
+    // any bank (never r[0]/w[0] stores followed by a raw AIOOBE on w[1]).
+    if (result.r == null || result.r.length < 1 || result.w == null || result.w.length < 2) {
+      throw failShortLanes();
+    }
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
     if (offset < 0) {
       throw failNegativeOffset();
@@ -105,7 +110,7 @@ public final class StackDecodeWalk {
         // Same target the old re-resolving nextChunk lane validated.
         nextCarrier = StackDecodeLayout.cursorForChild(cursor, at.linkTarget());
         nextOffset = 0;
-      } else if (at.info().kind == Abi.STOP) {
+      } else if (at.info() != null && at.info().kind == Abi.STOP) {
         nextCarrier = null;
         nextOffset = 0;
         hasNext = 0;
@@ -125,6 +130,10 @@ public final class StackDecodeWalk {
   /** Cold fault constructors for the advance above: identical diagnostics, outlined. */
   private static StackClone.CloneFailedException failNullResult() {
     return StackDecodeCursor.fault("null result fiber");
+  }
+
+  private static StackClone.CloneFailedException failShortLanes() {
+    return StackDecodeCursor.fault("result fiber lanes too short");
   }
 
   private static StackClone.CloneFailedException failNegativeOffset() {

@@ -18,6 +18,11 @@ public final class StackDecodeSmallBitmap {
     if (result == null) {
       throw failNullResult();
     }
+    // W313: an unmounted/short result lane must refuse before any bank is
+    // published (never a partial w[0] store followed by a raw AIOOBE).
+    if (result.w == null || result.w.length < 2) {
+      throw failShortLanes();
+    }
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
     StackClone.Frame frame = StackDecodeLayout.frameRefAt(cursor, offset);
     int words = frame.wordsInternal().length;
@@ -37,6 +42,10 @@ public final class StackDecodeSmallBitmap {
   /** Cold fault constructors for the lane above: identical diagnostics, outlined. */
   private static StackClone.CloneFailedException failNullResult() {
     return StackDecodeCursor.fault("null result fiber");
+  }
+
+  private static StackClone.CloneFailedException failShortLanes() {
+    return StackDecodeCursor.fault("result fiber word lanes too short");
   }
 
   private static StackClone.CloneFailedException failLargePayload() {
