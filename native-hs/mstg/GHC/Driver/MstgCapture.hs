@@ -54,6 +54,7 @@ import GHC.Driver.Config.Finder (initFinderOpts)
 import GHC.Driver.Env
   ( hsc_FC, hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger
   , hscSetActiveUnitId, hscSetFlags, mainModIs )
+import GHC.Data.Graph.Directed (SCC (..))
 import GHC.Driver.Downsweep (summariseFile)
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
@@ -702,11 +703,28 @@ resolveCaptureUnlit libdir configured df
 -- it expects to be able to load ordinary objects. We never have those
 -- objects. Retain the STG hook in the same load so that we neither run a
 -- splice twice nor lose the target code for a provider.
+-- Note [Splice providers on cyclic graphs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'mgReachable' reads 'mg_graph', built by pinned 'mkTransDeps' with
+-- the DAG-only 'graphReachability', which diverges on a cyclic
+-- graph. An unresolved import cycle through a Template Haskell
+-- consumer therefore hung capture here, before 'Make.load'' could
+-- diagnose it. Gate on the pinned SCCs first:
+-- 'Make.topSortModuleGraph False graph Nothing' preserves hs-boot
+-- nodes, so a resolved @{-# SOURCE #-}@ cycle is acyclic there and
+-- only a genuinely unresolved cycle yields 'CyclicSCC'. Evaluating
+-- the guard forces the SCC spine to the first cycle or the end of
+-- the list, so the 'mgReachable' branch runs only after a full
+-- acyclic traversal. On a cycle, return the graph unchanged and
+-- let pinned GHC itself diagnose it in 'Make.load''; no custom
+-- diagnostic is invented and the interpreter refusal above keeps
+-- its precedence.
 spliceGraph :: ModuleGraph -> Either String ModuleGraph
 spliceGraph graph
   | null consumers = Right graph
   | any (gopt Opt_ExternalInterpreter . ms_hspp_opts) summaries =
       Left "capture: Template Haskell requires the in-process interpreter"
+  | hasCycle = Right graph
   | otherwise = do
       providers <- Set.unions <$> mapM dependencies consumers
       let enable ms
@@ -719,6 +737,10 @@ spliceGraph graph
     summaries = mgModSummaries graph
     consumers = filter isTemplateHaskellOrQQNonBoot summaries
     key = NodeKey_Module . msKey
+    hasCycle = any isCyclicSCC (Make.topSortModuleGraph False graph Nothing)
+    isCyclicSCC scc = case scc of
+      AcyclicSCC _ -> False
+      CyclicSCC _ -> True
     dependencies ms = case mgReachable graph (key ms) of
       Just nodes -> Right (Set.delete (key ms) (Set.fromList (map mkNodeKey nodes)))
       Nothing -> Left "capture: missing splice module in dependency graph"
