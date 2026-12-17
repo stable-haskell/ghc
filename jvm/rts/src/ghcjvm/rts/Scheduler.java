@@ -2883,6 +2883,27 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Post a {@link MessageThrowTo} carrying a prepared, generation-stamped
+   * {@link AsyncReq} (clone-failure leg in {@code StackClone}): register
+   * the request in {@link #throwToRequests} BEFORE publication — the same
+   * order as the foreign throwTo slow leg — so the owner apply resolves
+   * the stamp and drops a stale generation dead. A refused post unregisters
+   * again, so a failed publication never leaks the identity entry. The
+   * caller stamps {@code req.targetGeneration} before calling; this helper
+   * adds no locking beyond the map's leaf monitor and {@link #postToOwner}'s
+   * established section.
+   */
+  void postPreparedThrowTo(Fiber target, MessageThrowTo msg, AsyncReq req) {
+    throwToRequests.put(msg, req);
+    try {
+      postToOwner(target, msg);
+    } catch (RuntimeException | Error e) {
+      throwToRequests.remove(msg);
+      throw e;
+    }
+  }
+
+  /**
    * W35B v2 (Gate-2): single-lock MVar hand-off wake. The Wave 29S v2 direct
    * same-cap owner-carrier bypass and the inbox fallback run inside ONE
    * {@link RtsLock#LOCK} acquisition: when the bypass gate holds, the wake
@@ -3149,6 +3170,7 @@ public final class Scheduler implements Waker {
     try {
       Fiber target = msg.target();
       boolean stale;
+      StackClone.CloneRequest droppedClone = null;
       synchronized (RtsLock.LOCK) {
         // Stale-forward decision with no cached destination: the owner
         // re-read, range validation, caps lookup, inbox append, and trace
@@ -3158,6 +3180,17 @@ public final class Scheduler implements Waker {
           if (current < 0 || current >= caps.size()) {
             if (recordTrace) {
               trace.add("forward-drop bad-cap " + target.id);
+            }
+            // Terminal drop (handled after this lock section): a clone
+            // request carried by this message will never be delivered, so
+            // its send-leg pin must be released and its requester failed
+            // rather than stranded; a dropped throwTo's prepared entry
+            // is unregistered so the identity map cannot leak it.
+            if (msg instanceof MessageWakeup w
+                && w.token() instanceof StackClone.CloneRequest request) {
+              droppedClone = request;
+            } else if (msg instanceof MessageThrowTo th) {
+              throwToRequests.remove(th);
             }
           } else {
             Capability dest = caps.get(current);
@@ -3171,6 +3204,14 @@ public final class Scheduler implements Waker {
         } else {
           stale = false;
         }
+      }
+      if (droppedClone != null) {
+        // Outside RtsLock.LOCK: release the dropped clone's pin exactly
+        // once and raise its captured requester (generation-stamped).
+        StackClone.dropCloneRequest(
+            target,
+            droppedClone,
+            "REFUSED: stg_sendCloneStackMessagezh clone forward-drop bad-cap");
       }
       if (!stale) {
         switch (msg) {

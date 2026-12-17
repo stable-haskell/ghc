@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Owner-local, non-destructive, cold clone of the live explicit fiber stack.
@@ -494,6 +495,27 @@ public final class StackClone {
      * Requests constructed directly (tests, legacy legs) carry no pin.
      */
     private final boolean holderPinned;
+    /**
+     * Requester's canonical {@link ThreadId} holder captured at request
+     * creation (the pinned send leg captures it inside the same
+     * {@link RtsLock#LOCK} section that takes the target pin; direct
+     * construction captures the fiber's holder memo). Delivery failure
+     * binds its prepared {@code AsyncReq} to this generation
+     * ({@code AsyncReq.targetGeneration}), so a delayed failure post can
+     * never reach a replacement occupant of a recycled requester shell.
+     * Null only when no holder existed at creation (legacy/unowned
+     * requesters); {@link #failRequester} then re-resolves the current
+     * generation at failure time on the legacy direct-construction path.
+     */
+    private final ThreadId requesterHolder;
+    /**
+     * Exactly-once spend claim for this request's terminal pin release:
+     * whichever terminal leg reaches the request first (owner delivery
+     * or a scheduler forward-drop) releases the pin; later legs spend
+     * nothing, so a repeated drop can never consume another request's
+     * pin from the shared {@code holderPins} counter.
+     */
+    private final AtomicBoolean spent = new AtomicBoolean();
 
     CloneRequest(MVar mvar, Info snapshotInfo) {
       this(mvar, snapshotInfo, null);
@@ -510,10 +532,22 @@ public final class StackClone {
     }
 
     CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester, boolean holderPinned) {
+      this(mvar, snapshotInfo, requester, holderPinned,
+          requester == null ? null : requester.threadId);
+    }
+
+    CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester, boolean holderPinned,
+        ThreadId requesterHolder) {
       this.mvar = mvar;
       this.snapshotInfo = snapshotInfo;
       this.requester = requester;
       this.holderPinned = holderPinned;
+      this.requesterHolder = requesterHolder;
+    }
+
+    /** Claim this request's one terminal pin release; true for the first caller only. */
+    boolean trySpendTerminal() {
+      return spent.compareAndSet(false, true);
     }
 
     /** Destination cell the snapshot is published into. */
@@ -528,6 +562,11 @@ public final class StackClone {
      */
     public Fiber requester() {
       return requester;
+    }
+
+    /** Requester generation captured at creation, or null (legacy/unowned). */
+    ThreadId requesterHolder() {
+      return requesterHolder;
     }
 
     /**
@@ -605,6 +644,7 @@ public final class StackClone {
     // generation whose stack delivery would then clone by mistake.
     // Delivery releases the pin; every send failure below releases it too.
     Scheduler sched;
+    ThreadId requesterHolder;
     synchronized (RtsLock.LOCK) {
       if (tid.retired) {
         // Authentic-retired stale generation (See Note [ThreadId Lifetime
@@ -614,6 +654,11 @@ public final class StackClone {
       }
       target.holderPins++;
       sched = target.scheduler;
+      // Capture the requesting generation in the same lock section as
+      // the target pin: a later delivery failure binds its prepared
+      // AsyncReq to exactly this holder, so it can never be delivered
+      // into a replacement occupant of the requester's recycled shell.
+      requesterHolder = captureRequesterHolder(requester);
     }
     try {
       Object payload = StablePtrOps.deRef(stablePtrCarrier);
@@ -625,7 +670,8 @@ public final class StackClone {
       }
       sched.postToOwner(
           target,
-          new MessageWakeup(target, new CloneRequest(mvar, snapshotInfo, requester, true)));
+          new MessageWakeup(
+              target, new CloneRequest(mvar, snapshotInfo, requester, true, requesterHolder)));
     } catch (RuntimeException | Error e) {
       releaseClonePin(target);
       throw e;
@@ -643,6 +689,54 @@ public final class StackClone {
         target.holderPins--;
       }
     }
+  }
+
+  /**
+   * Requesting generation for {@code requester}, caller holding
+   * {@link RtsLock#LOCK}: the fiber's holder memo, minted via
+   * {@link ThreadId#forFiber} only when the fiber is allocator-owned
+   * (scheduler present, id assigned) so legacy/unowned requesters keep
+   * the pre-capture shape (null) instead of gaining a refusal here. A
+   * memo naming another fiber is corrupt and resolves to null; the
+   * failure leg then fails closed rather than stamping a foreign holder.
+   */
+  private static ThreadId captureRequesterHolder(Fiber requester) {
+    if (requester == null) {
+      return null;
+    }
+    ThreadId memo = requester.threadId;
+    if (memo != null) {
+      return memo.fiber == requester ? memo : null;
+    }
+    if (requester.scheduler != null && requester.id >= 1) {
+      return ThreadId.forFiber(requester);
+    }
+    return null;
+  }
+
+  /**
+   * Terminal leg for a clone request the scheduler could not forward
+   * (bad-capability drop in {@code Scheduler.applyInboxMessage}): the
+   * message will never be delivered, so this request is spent exactly
+   * once — its send-leg pin is released and its captured requester is
+   * failed instead of hanging forever on the reply MVar. A repeated
+   * drop of the same request spends nothing (no pin underflow, no
+   * second failure post). Runs outside {@link RtsLock#LOCK}; the pin
+   * release and the failure post each take only their established
+   * short sections.
+   *
+   * @param target the fiber named by the dropped message
+   * @param request the in-flight request carried by the dropped message
+   * @param detail synchronous-fallback diagnostic for the requester
+   */
+  static void dropCloneRequest(Fiber target, CloneRequest request, String detail) {
+    if (request == null || !request.trySpendTerminal()) {
+      return;
+    }
+    if (target != null && request.holderPinned) {
+      releaseClonePin(target);
+    }
+    failRequester(request, detail);
   }
 
   /**
@@ -727,7 +821,10 @@ public final class StackClone {
       }
       return publishOrFault(request, target, new Con.R1(snapshotInfo, snap));
     } finally {
-      if (pinned) {
+      // Exactly-once terminal spend: a request already spent by the
+      // scheduler's forward-drop leg releases nothing here.
+      boolean firstTerminal = request != null && request.trySpendTerminal();
+      if (pinned && firstTerminal) {
         releaseClonePin(target);
       }
     }
@@ -742,7 +839,12 @@ public final class StackClone {
    * locking discipline), applied by the unmodified owner path
    * ({@code applyThrowToMessage} → async enqueue → deliverable raise),
    * which cancels an MVar block via {@code clearBlockForAsync} and wakes
-   * the requester. A masked requester keeps the exception pending until
+   * the requester. The posted message always carries a prepared {@link
+   * AsyncReq} stamped with the requesting generation captured at request
+   * creation (see {@link CloneRequest}), never a raw unstamped post: if
+   * the requester shell was recycled in between, the owner apply drops
+   * the failure dead instead of raising the replacement occupant. A
+   * masked requester keeps the exception pending until
    * its next interruptible point, per ordinary {@code throwTo} semantics.
    *
    * <p>Payload discipline: no exception type is fabricated here. The
@@ -763,6 +865,10 @@ public final class StackClone {
    * the target: a legacy request with no captured requester names no
    * waiter, so nothing is raised and nothing is published; a DONE/faulted
    * requester has no waiter left to strand, so nothing is posted; a
+   * requester whose shell was recycled since the generation was captured
+   * (its current holder is a different object, or the captured holder
+   * names another fiber) likewise posts nothing — the original waiter is
+   * gone and the replacement occupant must never be raised; a
    * scheduler-less requester, or a posting refused by the owner leg (bad
    * capability after migration/teardown), falls back to recording {@code
    * detail} on the requester itself via {@link Fiber#fault} — the
@@ -782,15 +888,35 @@ public final class StackClone {
       requester.fault(detail);
       return;
     }
+    // Bind the failure to the requesting generation captured at request
+    // creation: the prepared AsyncReq is stamped with that holder and
+    // registered before posting (Scheduler.postPreparedThrowTo), so the
+    // owner apply drops it dead if the requester shell has since been
+    // recycled — a delayed failure can never raise a replacement occupant.
+    // A request carrying no captured holder (legacy direct construction)
+    // binds to the generation current at failure time instead. A captured
+    // holder naming another fiber, or no longer the fiber's current
+    // holder, means the original waiter is gone: fail closed quietly
+    // (like the DONE edge above), never posting into the replacement.
+    ThreadId holder = request.requesterHolder();
+    synchronized (RtsLock.LOCK) {
+      if (holder == null) {
+        holder = captureRequesterHolder(requester);
+      }
+      ThreadId current = requester.threadId;
+      if (holder != null
+          && (holder.fiber != requester || (current != null && current != holder))) {
+        return;
+      }
+    }
+    HsException ex =
+        new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnMVar());
+    MessageThrowTo msg = new MessageThrowTo(requester, requester, ex, true);
     try {
-      sched.postToOwner(
-          requester,
-          new MessageThrowTo(
-              requester,
-              requester,
-              new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnMVar()),
-              true));
-    } catch (IllegalArgumentException | NullPointerException refused) {
+      AsyncReq req = sched.harnessOf(requester).prepare(ex, "postToOwner", requester);
+      req.targetGeneration = holder;
+      sched.postPreparedThrowTo(requester, msg, req);
+    } catch (IllegalArgumentException | NullPointerException | IndexOutOfBoundsException refused) {
       requester.fault(detail);
     }
   }

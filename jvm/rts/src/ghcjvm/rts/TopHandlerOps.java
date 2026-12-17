@@ -41,7 +41,9 @@ package ghcjvm.rts;
  *       the slot is empty, so a re-point can never resurrect the root before install or
  *       after teardown.
  *   <li>{@link #readMainThread} is the native get: snapshot under the lock, then resolve
- *       outside it. Absent or dead reads {@code null}; a live weak yields its key
+ *       outside it. Absent or dead reads {@code null}, as does a live weak whose key
+ *       holder is authentic-retired (its dead generation must never resolve to the
+ *       recycled shell's replacement fiber); a live weak yields its key
  *       {@link ThreadId}'s {@link Fiber} (the TSO — no Java {@code Thread} mapping exists
  *       anywhere on this path, per INV-RTS-001); a corrupt shape fails closed.
  *   <li>{@link #releaseMainThread} is teardown: free the root and re-null the slot.
@@ -181,6 +183,16 @@ public final class TopHandlerOps {
       }
       Object key = w.key();
       if (key instanceof ThreadId t) {
+        // Stale generation (See Note [ThreadId Lifetime Retirement] in
+        // ThreadId): the weak may outlive its key's retirement until the
+        // next trace clears it. The retired main generation is dead —
+        // read null like DEAD_WEAK, never the recycled shell's
+        // replacement fiber. The witness-before-retired publication
+        // makes this lock-free read sound; no RtsLock is taken here (the
+        // weak monitor is held, and LOCK-before-weak is the leaf order).
+        if (t.isAuthenticRetiredFor(t.fiber)) {
+          return null;
+        }
         return t.fiber;
       }
       throw new IllegalStateException(
