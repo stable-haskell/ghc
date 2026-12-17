@@ -52,7 +52,7 @@ class W305SparkNioTriad(unittest.TestCase):
         if not shutil.which("javac") or not RTS.is_dir():
             raise unittest.SkipTest("needs javac and built rts (make rts-build-fast)")
         self.assertEqual(find_banned_git_log_s([Path(__file__)]), [])
-        with tempfile.TemporaryDirectory(prefix="w305-", dir="/tmp") as td:
+        with tempfile.TemporaryDirectory(prefix="w305-") as td:
             classes = cached_javac([CHECK_SRC], classpath=[RTS], cache_root=Path(td) / "cache")
             env = {k: v for k, v in os.environ.items()
                    if not any(s in k.upper() for s in ("TOKEN", "SECRET", "PASSWORD"))}
