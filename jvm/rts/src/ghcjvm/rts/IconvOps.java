@@ -1372,13 +1372,16 @@ public final class IconvOps {
     return java.util.Map.copyOf(m);
   }
 
-  /** The raw byte a ROUNDTRIP escape code point stands for, or -1. */
+  /**
+   * The raw byte a ROUNDTRIP escape code point stands for, or -1. Decoders
+   * emit only U+DC00..U+DCFF escapes. U+E000..U+E0FF are genuine code
+   * points (GBK user-defined pairs AAA1.. decode to them), never escapes:
+   * treating them here rewrites AAA1 to byte 0x00 instead of preserving
+   * U+E000 through the GBK encoder.
+   */
   private static int roundtripByte(int cp) {
     if (cp >= 0xDC00 && cp <= 0xDCFF) {
       return cp - 0xDC00;
-    }
-    if (cp >= 0xE000 && cp <= 0xE0FF) {
-      return cp - 0xE000;
     }
     return -1;
   }
@@ -1457,6 +1460,13 @@ public final class IconvOps {
               paired = cb.charAt(0);
             }
           } catch (java.nio.charset.CharacterCodingException e) {
+            paired = -1;
+          }
+          // A2E3 also decodes to U+20AC, but writeCp936 emits the canonical
+          // single byte 0x80 for U+20AC. Under //ROUNDTRIP escape the lead
+          // byte instead so A2E3 roundtrips byte-identically; the single
+          // byte 0x80 branch above is unaffected.
+          if (paired == 0x20AC && mode == ErrorMode.ROUNDTRIP) {
             paired = -1;
           }
         }

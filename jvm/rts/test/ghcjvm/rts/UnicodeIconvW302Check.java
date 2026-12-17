@@ -128,6 +128,51 @@ public final class UnicodeIconvW302Check {
     byte[] mutant = {(byte) 0xA1, (byte) 0xB6, (byte) 0xFF, 0x41, (byte) 0x81, 0x30, (byte) 0xC3, 0x28};
     ck("cp936-roundtrip-mutant", Arrays.equals(
         IconvOps.transcode(mutant, "CP936//ROUNDTRIP", "CP936//ROUNDTRIP"), mutant));
+    // Genuine 257/65536 pair mismatches (pre-fix): AAA1 -> 00 through the
+    // U+E000..U+E0FF escape hijack in roundtripByte (256 pairs), and
+    // A2E3 -> 80 through the canonical U+20AC single-byte override.
+    ck("cp936-roundtrip-aaa1", Arrays.equals(
+        IconvOps.transcode(new byte[] {(byte) 0xAA, (byte) 0xA1},
+            "CP936//ROUNDTRIP", "CP936//ROUNDTRIP"),
+        new byte[] {(byte) 0xAA, (byte) 0xA1}));
+    ck("cp936-roundtrip-a2e3", Arrays.equals(
+        IconvOps.transcode(new byte[] {(byte) 0xA2, (byte) 0xE3},
+            "CP936//ROUNDTRIP", "CP936//ROUNDTRIP"),
+        new byte[] {(byte) 0xA2, (byte) 0xE3}));
+    // Whole two-byte pair space roundtrips byte-identically.
+    int pairMismatches = 0;
+    for (int x = 0; x < 65536; x++) {
+      byte[] pair = {(byte) (x >>> 8), (byte) x};
+      if (!Arrays.equals(
+          IconvOps.transcode(pair, "CP936//ROUNDTRIP", "CP936//ROUNDTRIP"), pair)) {
+        pairMismatches++;
+      }
+    }
+    ck("cp936-roundtrip-allpairs-" + pairMismatches, pairMismatches == 0);
+    // Positive: genuine U+E000 is preserved, not escaped to byte 0x00.
+    byte[] e000Utf8 = "\uE000".getBytes(StandardCharsets.UTF_8);
+    byte[] aaa1 = {(byte) 0xAA, (byte) 0xA1};
+    ck("cp936-e000-encode", Arrays.equals(
+        IconvOps.transcode(e000Utf8, "UTF-8", "CP936//ROUNDTRIP"), aaa1));
+    ck("cp936-e000-decode", Arrays.equals(
+        IconvOps.transcode(aaa1, "CP936", "UTF-8"), e000Utf8));
+    // Positive: canonical Euro forms unchanged (single byte 0x80).
+    ck("cp936-roundtrip-euro80", Arrays.equals(
+        IconvOps.transcode(new byte[] {(byte) 0x80},
+            "CP936//ROUNDTRIP", "CP936//ROUNDTRIP"),
+        new byte[] {(byte) 0x80}));
+    ck("cp936-euro-encode", Arrays.equals(
+        IconvOps.transcode("\u20AC".getBytes(StandardCharsets.UTF_8), "UTF-8", "CP936"),
+        new byte[] {(byte) 0x80}));
+    ck("cp936-euro-decode-strict", Arrays.equals(
+        IconvOps.transcode(new byte[] {(byte) 0xA2, (byte) 0xE3}, "CP936", "UTF-8"),
+        "\u20AC".getBytes(StandardCharsets.UTF_8)));
+    // Negative: genuine U+E000 refuses (lossless-or-refuse) where the
+    // target cannot hold it, instead of emitting raw byte 0x00.
+    rf("e000-cp1251-roundtrip-refuse", () -> IconvOps.transcode(
+        e000Utf8, "UTF-8", "CP1251//ROUNDTRIP"));
+    rf("e000-ascii-roundtrip-refuse", () -> IconvOps.transcode(
+        e000Utf8, "UTF-8", "US-ASCII//ROUNDTRIP"));
     ck("cp1251-roundtrip-undef", Arrays.equals(
         IconvOps.transcode(new byte[] {(byte) 0x98, 0x41}, "CP1251//ROUNDTRIP", "CP1251//ROUNDTRIP"),
         new byte[] {(byte) 0x98, 0x41}));
