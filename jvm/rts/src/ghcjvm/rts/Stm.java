@@ -333,18 +333,9 @@ public final class Stm {
     // here instead of losing it to the unwind. No record (already
     // resumed, or never handed off) is a no-op.
     MVar.recoverHandedOff(fiber);
+    // Cancels both TVar-watched groups (via clearWatchesOnWake) and
+    // watch-less empty-read-set StmRetryGroup parks (+ canonical edge).
     StmTxn.cancelWatches(fiber);
-    // w308: the watch-less timeout park (empty read set, blockedOn is
-    // the StmRetryGroup itself) registers no TVar watches, so the drain
-    // above returns on its empty-list guard without settling the group
-    // or its canonical edge — a zombie BLOCKED edge. Settle exactly
-    // once here: a WAKE_CLAIMED group refuses the cancel and its AWAKE
-    // canonical edge survives, mirroring the D-028 cancel boundary.
-    synchronized (RtsLock.LOCK) {
-      if (fiber.blockedOn instanceof StmRetryGroup group && group.tryCancelUnderLock()) {
-        group.canonical().tryCancel();
-      }
-    }
     clearResume(fiber);
   }
 

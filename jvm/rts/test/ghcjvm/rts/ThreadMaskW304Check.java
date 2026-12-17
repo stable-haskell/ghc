@@ -44,10 +44,12 @@ public final class ThreadMaskW304Check {
     catch (Throwable t) { ck("reg-detached-ofd-lane", false); }
     try { ck("reg-detached-open-lane", detachedStatus(s, OpenRequestOps.SAFE_LANE) == 10); }
     catch (Throwable t) { ck("reg-detached-open-lane", false); }
-    try { ck("reg-detached-stm-group", detachedStatus(s,
-        new StmRetryGroup(root(s), new WaitEdge(WaitEdge.Kind.STM_RETRY,
-            WaitEdge.EdgeClass.RESOURCE_TO_WAITER, null, null, 1))) == 6); }
-    catch (Throwable t) { ck("reg-detached-stm-group", false); }
+    try {
+      Fiber grpFiber = root(s);
+      ck("reg-detached-stm-group", detachedStatus(s,
+          new StmRetryGroup(grpFiber, new WaitEdge(WaitEdge.Kind.STM_RETRY,
+              WaitEdge.EdgeClass.RESOURCE_TO_WAITER, null, grpFiber, 1))) == 6);
+    } catch (Throwable t) { ck("reg-detached-stm-group", false); }
     try { ck("reg-detached-legacy-throwto", detachedStatus(s, root(s)) == 12); }
     catch (Throwable t) { ck("reg-detached-legacy-throwto", false); }
     try { ck("reg-detached-boundtask-lane", detachedStatus(s,

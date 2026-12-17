@@ -4562,8 +4562,16 @@ public final class StmTxn {
     // can ever claim. Cancel the group and clear the park exactly like the
     // TVar-pinned arm below (tryCancel is a no-op when a wake already
     // claimed the group; the async raise still owns delivery).
+    // Cancel the group and its canonical WaitEdge together under
+    // RtsLock.LOCK before clearing the park (preserve RtsLock->edge order;
+    // a WAKE_CLAIMED group refuses cancel and its AWAKE canonical edge
+    // survives, mirroring the D-028 cancel boundary).
     if (fiber.blockedOn instanceof StmRetryGroup group) {
-      group.tryCancel();
+      synchronized (RtsLock.LOCK) {
+        if (group.tryCancelUnderLock()) {
+          group.canonical().tryCancel();
+        }
+      }
     }
     if (fiber.blockedOn instanceof TVar || fiber.blockedOn instanceof StmRetryGroup) {
       fiber.blockedOn = null;

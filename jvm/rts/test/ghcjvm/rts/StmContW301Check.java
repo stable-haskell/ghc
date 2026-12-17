@@ -126,12 +126,12 @@ public final class StmContW301Check {
         String nm = fr.info().name;
         if (nm.equals("<catchStm>")) {
           catchStm = true;
-          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 1) == txn;
-          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 2) == action;
-          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 3) == handler;
+          // StackDecodeLayout maps native fixed offsets 1/2 -> action/handler.
+          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 1) == action;
+          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 2) == handler;
         } else if (nm.equals("<atomically>")) {
           atomically = true;
-          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 1) == txn;
+          refsOk &= StackDecodeWalk.getStackClosure(cur, off + 1) == action;
         } else if (nm.equals("<prompt>")) {
           prompt = true;
           refsOk &= StackDecodeWalk.getStackClosure(cur, off + 1) == tag;

@@ -110,14 +110,17 @@ public final class WaitEdge {
   }
 
   public WaitEdge(Kind kind, EdgeClass edgeClass, Object resource, Fiber waiter, long cancelToken) {
-    // Fail closed on the identity fields: a null kind/class/waiter edge
-    // would only fault far from its park site. `resource` alone may be
-    // null — the watch-less STM timeout park installs its group after
-    // construction (see StmTxn parkRetry).
+    // Fail closed on the identity fields: a null kind/class edge — or a
+    // non-admin edge missing its waiter — would only fault far from its
+    // park site. `resource` may be null (watch-less STM timeout parks
+    // install their group after construction), and ADMIN_ONLY edges (such
+    // as StableTable / BoundThread entries) carry no waiter fiber.
     this.kind = java.util.Objects.requireNonNull(kind, "WaitEdge kind");
     this.edgeClass = java.util.Objects.requireNonNull(edgeClass, "WaitEdge edgeClass");
     this.resource = resource;
-    this.waiter = java.util.Objects.requireNonNull(waiter, "WaitEdge waiter");
+    this.waiter = edgeClass == EdgeClass.ADMIN_ONLY
+        ? waiter
+        : java.util.Objects.requireNonNull(waiter, "WaitEdge waiter");
     this.cancelToken = cancelToken;
     this.state = State.BLOCKED;
   }

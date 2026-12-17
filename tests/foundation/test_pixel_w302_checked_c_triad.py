@@ -40,9 +40,11 @@ def nix_rows():
 
 
 def parsed_rows(rows):
-    libs = [{"sources": {n: d}, "image": n[:-2] + ".dylib", "sha256": "0" * 64,
+    fixture_order = {f[1]: idx for idx, f in enumerate(FIXTURES)}
+    libs = [{"sources": {n: d}, "image": n[:-2] + ".dylib",
+             "sha256": f"{fixture_order[n]:064x}",
              "symbols": {s: g}} for n, (d, s, g) in rows.items()
-            if n in (f[1] for f in FIXTURES)]
+            if n in fixture_order]
     return cc.parse_index(json.dumps({"version": 1, "libraries": libs},
         sort_keys=True, separators=(",", ":")).encode())
 
@@ -64,14 +66,14 @@ class PureLaneTriad(unittest.TestCase):
         self.assertIsNotNone(corpus(), "pinned corpus absent")
         rows = nix_rows()
         src_dir = corpus() / "testsuite/tests/rts/linker/T21556"
-        for _hs, c_name, _o in FIXTURES:
+        for idx, (_hs, c_name, _o) in enumerate(FIXTURES):
             with self.subTest(c=c_name):
                 self.assertIn(c_name, rows, "no nix row (fail-before)")
                 digest, sym, sig = rows[c_name]
                 self.assertEqual(sym, "hello"); self.assertEqual(sig, "int32->void")
                 self.assertEqual(hashlib.sha256(
                     (src_dir / c_name).read_bytes()).hexdigest(), digest)
-                self.assertEqual(binding(c_name), "0" * 64 + ":hello:int32->void")
+                self.assertEqual(binding(c_name), f"{idx:064x}:hello:int32->void")
 
     def test_negative_undeclared_mutated_ambient_refused(self):
         parsed, nix = parsed_rows(nix_rows()), \
