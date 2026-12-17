@@ -192,6 +192,86 @@ public final class StackCloneShadowW308Check {
           ra.w0 == 7L && ra.r0 == r && rb.r0 == r && rb.w0 == 9L && rc.w0 == 1L && rc.r1 == null,
           "lane mismatch");
     }
+    // regression: stash publication must never serve a foreign pair. Each
+    // thread repeatedly releases then acquires its own marked pair; its
+    // stash is empty at every release (the previous acquire took its own
+    // pair back), so post-fix every acquire returns its own pair by
+    // identity. The pre-fix multi-store pairing could splice one thread's
+    // identity onto another's cell and serve the foreign pair (or null).
+    {
+      StackBankPool pool = new StackBankPool();
+      int nThreads = 8;
+      int iters = 2000;
+      java.util.concurrent.CyclicBarrier gate = new java.util.concurrent.CyclicBarrier(nThreads);
+      boolean[] good = new boolean[nThreads];
+      Thread[] ts = new Thread[nThreads];
+      for (int ti = 0; ti < nThreads; ti++) {
+        int id = ti;
+        ts[ti] = new Thread(() -> {
+          boolean ok = true;
+          try {
+            gate.await();
+            for (int i = 0; i < iters && ok; i++) {
+              long[] ws = new long[Fiber.INITIAL_BANK_SLOTS];
+              Object[] rs = new Object[Fiber.INITIAL_BANK_SLOTS];
+              ws[0] = id + 1L;
+              ok = pool.release(ws, rs, 0);
+              StackBankPool.BankPair back = ok ? pool.acquire() : null;
+              ok = ok && back != null && back.ws() == ws && back.rs() == rs && back.ws()[0] == id + 1L;
+              if (back != null && back.ws() != ws) pool.release(back.ws(), back.rs(), 0);
+            }
+          } catch (Exception e) {
+            ok = false;
+          }
+          good[id] = ok;
+        });
+      }
+      for (Thread th : ts) th.start();
+      for (Thread th : ts) th.join(10_000);
+      boolean allGood = true;
+      boolean allDone = true;
+      for (int i = 0; i < nThreads; i++) { allGood &= good[i]; allDone &= !ts[i].isAlive(); }
+      check("reg-stash-publication-ownership", allDone && allGood, "foreign pair served");
+    }
+    // positive: ownership switches re-seed cleanly; each thread gets its
+    // own pair back after the other thread used the cache in between.
+    {
+      StackBankPool pool = new StackBankPool();
+      long[] ws = new long[Fiber.INITIAL_BANK_SLOTS];
+      Object[] rs = new Object[Fiber.INITIAL_BANK_SLOTS];
+      boolean mainRel = pool.release(ws, rs, 0);
+      boolean[] seen = {false};
+      Thread t = new Thread(() -> {
+        long[] tws = new long[Fiber.INITIAL_BANK_SLOTS];
+        Object[] trs = new Object[Fiber.INITIAL_BANK_SLOTS];
+        StackBankPool.BankPair back = pool.release(tws, trs, 0) ? pool.acquire() : null;
+        seen[0] = back != null && back.ws() == tws && back.rs() == trs;
+      });
+      t.start();
+      t.join(10_000);
+      StackBankPool.BankPair back = pool.acquire();
+      check("pos-stash-reseed-own-pair",
+          mainRel && seen[0] && !t.isAlive() && back != null && back.ws() == ws && back.rs() == rs,
+          "re-seed lost own pair");
+    }
+    // negative: a foreign thread is never served this thread's stashed
+    // pair (its own stash and the shared stack are both empty), and the
+    // owner's pair stays put for its owner.
+    {
+      StackBankPool pool = new StackBankPool();
+      long[] ws = new long[Fiber.INITIAL_BANK_SLOTS];
+      Object[] rs = new Object[Fiber.INITIAL_BANK_SLOTS];
+      boolean rel = pool.release(ws, rs, 0);
+      boolean[] gotNull = {false};
+      Thread t = new Thread(() -> { gotNull[0] = pool.acquire() == null; });
+      t.start();
+      t.join(10_000);
+      StackBankPool.BankPair back = pool.acquire();
+      check("neg-stash-foreign-never-served",
+          rel && gotNull[0] && !t.isAlive() && back != null && back.ws() == ws
+              && back.rs() == rs && pool.pooledPairs() == 0,
+          "foreign thread served owner's pair");
+    }
     if (failures != 0) { System.out.println("w308-check FAIL " + failures); System.exit(1); }
     System.out.println("w308-check PASS");
   }

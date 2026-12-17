@@ -56,17 +56,19 @@ package ghcjvm.rts;
  * ThreadLocalMap probe (hash, table walk) before touching the pair.
  * Capability carrier threads are long-lived and sticky: forkIO spawn and
  * death churn revisit the same (thread, pool) stash over and over. A
- * one-entry volatile cache ({@link #stashOwner} / {@link #stashFast})
+ * one-entry volatile cache (a single immutable ownership pairing)
  * therefore fronts the ThreadLocal: a caller whose thread identity
  * matches the cache reads the stash cell directly with no map probe, and
  * any mismatch falls back to {@code stash.get()} and re-seeds the cache.
- * Publication order (stash cell first, owner second, both volatile)
- * guarantees a matching reader never observes a foreign cell; the cell
- * itself is only ever mutated by its owning thread (fast path is
- * identity-gated, fallback path is the thread's own ThreadLocal entry),
- * so no cross-thread publication or pairing change occurs. The cache
- * retains one Thread reference per pool (the most recent stash user),
- * mirroring the ThreadLocalMap retention the thread already carries.
+ * The cache is a single volatile reference to an immutable ownership
+ * pairing (owner and cell in one record, published by one store; See
+ * Note [W308 Stash Cache Publication]), so no interleaving can expose a
+ * mismatched pair. The cell itself is only ever mutated by its owning
+ * thread (fast path is identity-gated on that immutable pairing,
+ * fallback path is the thread's own ThreadLocal entry), so no foreign
+ * cell is ever touched. The cache retains one Thread reference per pool
+ * (the most recent stash user), mirroring the ThreadLocalMap retention
+ * the thread already carries.
  * Checkout additionally installs via {@code Fiber.installTrustedBanks}:
  * this pool only retains {@code INITIAL_BANK_SLOTS} pairs ({@code
  * release} refuses all other shapes), so revalidating the shape on the
@@ -126,37 +128,44 @@ final class StackBankPool {
 
   private final ThreadLocal<Stash> stash = ThreadLocal.withInitial(Stash::new);
 
-  // W291 (See Note [W291 Stash Thread Cache]): one-entry stash thread
-  // cache. Writers publish stashFast before stashOwner (both volatile);
-  // readers matching the owner identity use the cell directly and any
-  // mismatch re-seeds through the ThreadLocal below.
-  private volatile Thread stashOwner;
-  private volatile Stash stashFast;
+  // W291 (See Note [W291 Stash Thread Cache]) + W308 (See Note [W308
+  // Stash Cache Publication]): one-entry stash thread cache as a single
+  // volatile reference to an immutable (owner, cell) pairing. One store
+  // publishes both halves together, so a mismatched pair (one thread's
+  // identity with another's cell) is unrepresentable in the cache.
+  private record StashEntry(Thread owner, Stash cell) {}
+
+  private volatile StashEntry stashEntry;
 
   /**
    * This thread's stash cell (W291 fast cache, ThreadLocal fallback).
    *
-   * <p>Note [W308 Stash Cache Publication]: publishing fast-then-owner let a
-   * reader racing a second thread's re-seed observe the old owner paired
-   * with the new fast cell and mutate a foreign thread's stash (lane
-   * isolation violated). Publication is now null-first (owner cleared, then
-   * cell, then owner) and the fast reader re-reads the owner after the
-   * cell: a foreign publish in between changes the owner read (null or the
-   * foreign thread), so the reader falls back to its own ThreadLocal cell
-   * instead of touching the foreign one.
+   * <p>Note [W308 Stash Cache Publication]: publishing owner and cell as
+   * separate volatile stores races even null-first (three stores: owner
+   * cleared, then cell, then owner). If A pauses before publishing its
+   * owner, B publishes its whole pair, and A then publishes its owner,
+   * the cache permanently pairs A's identity with B's cell; a reader
+   * re-checking the owner afterwards sees a consistent-looking match and
+   * mutates a foreign thread's stash (lane isolation violated). The
+   * cache is therefore one volatile reference to an immutable pairing
+   * record holding owner and cell together: a single store publishes the
+   * whole pairing, the record's final fields are safely published by the
+   * volatile write/read pair, and a reader checks the one entry it read.
+   * A racing re-seed can only replace the whole entry (the displaced
+   * thread re-seeds through its own ThreadLocal cell on its next access),
+   * never splice half of one pairing onto another. Hits allocate nothing
+   * and take no lock: one volatile read plus an identity check. The only
+   * allocation is the pairing record on a re-seed (owner switch), never
+   * on a hit.
    */
   private Stash stashForThread() {
     Thread t = Thread.currentThread();
-    if (t == stashOwner) {
-      Stash fast = stashFast;
-      if (fast != null && t == stashOwner) {
-        return fast;
-      }
+    StashEntry entry = stashEntry;
+    if (entry != null && entry.owner() == t) {
+      return entry.cell();
     }
     Stash s = stash.get();
-    stashOwner = null;
-    stashFast = s;
-    stashOwner = t;
+    stashEntry = new StashEntry(t, s);
     return s;
   }
 

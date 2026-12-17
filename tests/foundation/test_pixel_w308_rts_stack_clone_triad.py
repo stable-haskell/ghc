@@ -4,7 +4,8 @@
 
 Defects fixed: (1) StackBankPool negative liveRhw clamped to 0 retained every
 stale ref; (2) double-release aliased one bank pair into two checkouts and the
-stash fast-cache could pair a foreign cell with a stale owner; (3)
+stash fast-cache published owner/cell as separate stores, so a paused
+publisher could splice its identity onto a foreign cell; (3)
 ShadowEvalContext served a stale memoized identity after publish;
 (4) StackClone.Snapshot.segment leaked raw array bounds. Regression legs fail
 pre-fix in StackCloneShadowW308Check. (+): bounded scrub kept, clone deep
@@ -35,23 +36,28 @@ class TriadTests(unittest.TestCase):
     def test_regression(self) -> None:
         out = _run(self)
         for leg in ("reg-neg-rhw-failclosed-scrub", "reg-pool-double-release-no-alias",
+                    "reg-stash-publication-ownership",
                     "reg-shadow-no-stale-memo", "reg-clone-segment-bounds"):
             self.assertIn("ok " + leg, out)
         pool = (RTS_SRC / "StackBankPool.java").read_text(encoding="utf-8")
         self.assertIn("alreadyRetainedShared", pool)
         self.assertIn("liveRhw < 0 ? rs.length", pool)
+        self.assertIn("private volatile StashEntry stashEntry;", pool)
+        self.assertIn("record StashEntry(Thread owner, Stash cell)", pool)
+        self.assertEqual(pool.count("stashEntry = new StashEntry"), 1)
+        self.assertNotIn("stashOwner", pool); self.assertNotIn("stashFast", pool)
         shadow = (RTS_SRC / "ShadowEvalContext.java").read_text(encoding="utf-8")
         self.assertIn("t.payload()", shadow.split("resolveShadow")[1].split("peek")[0])
     def test_positive(self) -> None:
         out = _run(self)
-        for leg in ("pos-pool-bounded-scrub-kept", "pos-clone-deep-independence",
+        for leg in ("pos-pool-bounded-scrub-kept", "pos-stash-reseed-own-pair", "pos-clone-deep-independence",
                     "pos-capture-slice", "pos-shadow-uneval-memo", "pos-shadow-discard",
                     "pos-unboxedret-lanes"):
             self.assertIn("ok " + leg, out)
         self.assertIn("w308-check PASS", out)
     def test_negative_and_hygiene(self) -> None:
         out = _run(self)
-        for leg in ("neg-capture-no-prompt", "neg-pool-full-untouched",
+        for leg in ("neg-capture-no-prompt", "neg-pool-full-untouched", "neg-stash-foreign-never-served",
                     "neg-clone-budget-and-null"):
             self.assertIn("ok " + leg, out)
         text = Path(__file__).read_text(encoding="utf-8")
