@@ -12,7 +12,9 @@ Positive (+): valid nested restore, running status, self Eq, same-
 scheduler dead kill. Negative (-): unknown detached resource and
 live cross-scheduler kill refuse; null raise fiber/payload refuse.
 Probe: jvm/rts/test/ghcjvm/rts/ThreadMaskW304Check.java ( conc007 /
-conc034 / conc031 / mask001 / async001 audit surface ).
+conc034 / conc031 / mask001 / async001 audit surface ) and
+ThreadIdLifetimeCheck.java (ThreadId holder equality after c0266bd15,
+posted-generation and concurrent-recycle legs).
 """
 from __future__ import annotations
 import os, shutil, subprocess, sys, tempfile, unittest
@@ -23,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 RTS = ROOT / ".build" / "jvm" / "rts"
 SRC = ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
 PROBE_SRC = ROOT / "jvm" / "rts" / "test" / "ghcjvm" / "rts" / "ThreadMaskW304Check.java"
+LIFETIME_SRC = ROOT / "jvm" / "rts" / "test" / "ghcjvm" / "rts" / "ThreadIdLifetimeCheck.java"
+LIFETIME_LEGS = ("threadid-lifetime-regression", "threadid-lifetime-positive",
+                 "threadid-lifetime-negative", "threadid-posted-generation",
+                 "threadid-lifetime-concurrent")
 REG = ("reg-detached-ofd-lane", "reg-detached-open-lane", "reg-detached-stm-group",
        "reg-detached-legacy-throwto", "reg-detached-boundtask-lane",
        "reg-kill-cross-dead-noop", "reg-eq-setup-same-id",
@@ -39,15 +45,17 @@ class W304RtsThreadMaskTriad(unittest.TestCase):
         if not (RTS / "ghcjvm" / "rts" / "ThreadOps.class").is_file():
             raise unittest.SkipTest("RTS classes absent; run make rts-build-fast first")
         cls._tmp = tempfile.TemporaryDirectory()
-        cls.probe_dir = cached_javac([PROBE_SRC], classpath=[RTS],
+        cls.probe_dir = cached_javac([PROBE_SRC, LIFETIME_SRC], classpath=[RTS],
                                      cache_root=Path(cls._tmp.name) / "cache")
         env = {k: v for k, v in os.environ.items()
                if "allowUserFfi" not in k and "fastRuntime" not in k}
         env.pop("JAVA_TOOL_OPTIONS", None); env.pop("GHCRTS", None)
-        cls.out = subprocess.run(
-            [shutil.which("java"), "-cp", f"{cls.probe_dir}{os.pathsep}{RTS}",
-             "ghcjvm.rts.ThreadMaskW304Check"],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=180, env=env)
+        def run(main):
+            return subprocess.run(
+                [shutil.which("java"), "-cp", f"{cls.probe_dir}{os.pathsep}{RTS}", main],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=180, env=env)
+        cls.out = run("ghcjvm.rts.ThreadMaskW304Check")
+        cls.lifetime_out = run("ghcjvm.rts.ThreadIdLifetimeCheck")
 
     @classmethod
     def tearDownClass(cls):
@@ -67,6 +75,13 @@ class W304RtsThreadMaskTriad(unittest.TestCase):
         for leg in NEG:
             self.assertIn(f"ok {leg}", self.out.stdout)
 
+    def test_threadid_lifetime(self):
+        self.assertEqual(self.lifetime_out.returncode, 0,
+                         self.lifetime_out.stdout + self.lifetime_out.stderr)
+        self.assertIn("ThreadIdLifetimeCheck PASS", self.lifetime_out.stdout)
+        for leg in LIFETIME_LEGS:
+            self.assertIn(f"ok {leg}", self.lifetime_out.stdout)
+
     def test_regression_sources(self):
         ops = (SRC / "ThreadOps.java").read_text(encoding="utf-8")
         for sig in ("OfdWaitOps.OfdLane", "OpenRequestOps.OpenLane",
@@ -76,8 +91,8 @@ class W304RtsThreadMaskTriad(unittest.TestCase):
         kill = (SRC / "KillThreadOps.java").read_text(encoding="utf-8")
         self.assertIn("target.state == FiberState.DONE", kill)
         obs = (SRC / "ThreadObserveOps.java").read_text(encoding="utf-8")
-        self.assertIn("ta.fiber == tb.fiber", obs)
-        self.assertIn("ta.fiber != tb.fiber", obs)
+        self.assertIn("f.r[0] = ta.equals(tb) ? trueCon : falseCon;", obs)
+        self.assertIn("f.r[0] = !ta.equals(tb) ? trueCon : falseCon;", obs)
         mask = (SRC / "MaskFrame.java").read_text(encoding="utf-8")
         self.assertIn("restored != Abi.UNMASKED", mask)
 
