@@ -1202,6 +1202,23 @@ def _merge_rts_opts(base: Sequence[str],
     return merged
 
 
+def _rts_opts_for_invocation(env: Mapping[str, str],
+                             program_args: Sequence[str],
+                             ) -> tuple[list[str], list[str]]:
+    """Validate GHCRTS first, then the command-line bracket.
+
+    Pinned ``setupRtsFlags`` calls ``procRtsOpts`` on GHCRTS
+    before scanning the command line, so a GHCRTS error (usage
+    exit 1 or refusal exit 2) wins over any command-line RTS
+    error even when the command line would later override the
+    same property. Translating in that order preserves both
+    the error precedence and the later-source-wins merge.
+    """
+    ghcrts_opts = translate_ghcrts_args(env)
+    cmdline_opts, rest = translate_rts_args(program_args)
+    return _merge_rts_opts(ghcrts_opts, cmdline_opts), rest
+
+
 # Wrapper-only launch knobs consumed from the raw env before execve and
 # never meaningful to the guest program: the cross emulator selection
 # (already resolved into argv[0]) and the target heap override (already
@@ -1283,11 +1300,11 @@ def main(argv: Sequence[str] | None = None,
         if kind == "jar":
             check_variant_route(env)
             check_arguments(program_args, env)
-            # Pinned precedence (w304): GHCRTS first, command
-            # line overrides it per launch property.
-            cmdline_opts, program_args = translate_rts_args(program_args)
-            rts_opts = _merge_rts_opts(translate_ghcrts_args(env),
-                                       cmdline_opts)
+            # Pinned precedence (w304): GHCRTS validated
+            # first, command line then overrides it per
+            # launch property.
+            rts_opts, program_args = _rts_opts_for_invocation(
+                env, program_args)
             profile = runtime_profile(env)
             java = resolve_java(env)
             # See Note [W276 single-pass JAR scan]: one ZIP open answers
