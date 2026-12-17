@@ -21,9 +21,17 @@ a managed ``exe-ghc`` production route (``temurin-jar`` /
 executable, sandbox profile, production boot jar (current closure
 included), installed companions (RTS classes, native assets,
 licenses, BouncyCastle jar, GHC libdir), validator/adapter code,
-and this module into a SHA-256 epoch recomputed before spawn,
-after spawn, and before every client request.  No epoch is ever
-derived from timestamps.
+and this module into a SHA-256 epoch computed in full at pool
+startup (before spawn, revalidated after spawn).  Per request the
+broker revalidates that startup epoch against a strict metadata
+snapshot taken during the startup hash -- path, kind, device,
+inode, mode, size, nanosecond mtime/ctime, symlink target and
+resolved target, and full directory membership -- before a worker
+is reached and again after compilation, before any reply is
+returned or the worker is reused.  Snapshot reuse is worker
+lifetime scope only: every new pool invocation recomputes the
+full SHA-256 binding, and any snapshot mismatch fails closed.
+No epoch is ever derived from timestamps alone.
 """
 from __future__ import annotations
 
@@ -36,6 +44,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import socket
 import subprocess
 import sys
@@ -81,7 +90,8 @@ _DAEMON_STRIP_KEYS = frozenset({
 })
 _CODE_FILES = (
     "pixel_daemon.py", "ghc_testsuite_compiler_adapter.py",
-    "unified_testsuite_argv.py", "run_upstream_runtests.py",
+    "unified_testsuite_argv.py", "production_boot_closure.py",
+    "run_upstream_runtests.py",
 )
 
 MAX_REQUEST_BYTES = 1048576
@@ -129,6 +139,7 @@ class _Binding:
     closure: str
     companions: tuple[tuple[str, str], ...]
     prefix: str
+    prefix_boot: str = ""
 
 
 def _arg(args: object, name: str) -> object:
@@ -139,87 +150,293 @@ def _arg(args: object, name: str) -> object:
     return getattr(args, name, None)
 
 
-def _hash_file_into(digest, label: str, path: Path) -> None:
+# A snapshot record is a plain tuple:
+#   (label, path, kind, l_dev, l_ino, l_mode, l_size, l_mtime_ns,
+#    l_ctime_ns, link_target, resolved_path, s_dev, s_ino, s_mode,
+#    s_size, s_mtime_ns, s_ctime_ns)
+# ``kind`` comes from lstat; the ``s_*`` fields are the follow-stat
+# identity (populated for symlinks, mirroring lstat otherwise).
+# Absent paths record kind "absent" with -1 numeric fields so a
+# later appearance (or disappearance) is itself drift.  Records
+# deliberately carry high-resolution ctime: rewriting content and
+# restoring mtime (or replacing the file and restoring mtime)
+# still changes ctime, and replacement changes inode/device.
+_ABSENT = -1
+
+
+def _absent_record(label: str, path: str) -> tuple:
+    return (label, path, "absent", _ABSENT, _ABSENT, _ABSENT,
+            _ABSENT, _ABSENT, _ABSENT, "", "",
+            _ABSENT, _ABSENT, _ABSENT, _ABSENT, _ABSENT, _ABSENT)
+
+
+def _entry_record(label: str, path: Path) -> tuple:
     try:
-        size = path.stat().st_size
+        lst = os.lstat(path)
+    except FileNotFoundError:
+        return _absent_record(label, str(path))
     except OSError as exc:
         raise OSError("pixel epoch: cannot inspect %s (%s)"
                       % (label, exc)) from exc
+    if stat.S_ISLNK(lst.st_mode):
+        kind = "link"
+    elif stat.S_ISDIR(lst.st_mode):
+        kind = "dir"
+    elif stat.S_ISREG(lst.st_mode):
+        kind = "file"
+    else:
+        kind = "other"
+    target = ""
+    resolved = ""
+    s_dev, s_ino, s_mode = lst.st_dev, lst.st_ino, lst.st_mode
+    s_size, s_mtime, s_ctime = lst.st_size, lst.st_mtime_ns, lst.st_ctime_ns
+    if kind == "link":
+        try:
+            target = os.readlink(path)
+        except OSError as exc:
+            raise OSError("pixel epoch: cannot read link %s (%s)"
+                          % (label, exc)) from exc
+        resolved = os.path.realpath(path)
+        try:
+            followed = os.stat(path)
+            s_dev, s_ino, s_mode = (followed.st_dev, followed.st_ino,
+                                    followed.st_mode)
+            s_size = followed.st_size
+            s_mtime = followed.st_mtime_ns
+            s_ctime = followed.st_ctime_ns
+        except OSError:
+            s_dev = s_ino = s_mode = s_size = s_mtime = s_ctime = _ABSENT
+    return (label, str(path), kind, lst.st_dev, lst.st_ino, lst.st_mode,
+            lst.st_size, lst.st_mtime_ns, lst.st_ctime_ns, target,
+            resolved, s_dev, s_ino, s_mode, s_size, s_mtime, s_ctime)
+
+
+def _digest_record(digest, record: tuple) -> None:
+    digest.update(repr(record).encode("utf-8"))
+    digest.update(b"\0")
+
+
+def _hash_file_snapshot(digest, label: str, path: Path) -> tuple:
+    """Hash one regular file's bytes, refusing any mid-read change."""
+    before = _entry_record(label, path)
+    try:
+        followed = os.stat(path)
+    except OSError as exc:
+        raise OSError("pixel epoch: cannot inspect %s (%s)"
+                      % (label, exc)) from exc
+    if not stat.S_ISREG(followed.st_mode):
+        raise OSError("pixel epoch: %s is not a regular file: %s"
+                      % (label, path))
     digest.update(label.encode("utf-8"))
     digest.update(b"\0")
     digest.update(str(path).encode("utf-8"))
     digest.update(b"\0")
-    digest.update(str(size).encode("ascii"))
+    digest.update(str(followed.st_size).encode("ascii"))
     digest.update(b"\0")
+    counted = 0
     try:
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1 << 20), b""):
+                counted += len(chunk)
                 digest.update(chunk)
     except OSError as exc:
         raise OSError("pixel epoch: cannot read %s (%s)"
                       % (label, exc)) from exc
+    if counted != followed.st_size:
+        raise OSError("pixel epoch: %s changed size during hashing: %s"
+                      % (label, path))
     digest.update(b"\0")
+    after = _entry_record(label, path)
+    if after != before:
+        raise OSError("pixel epoch: %s changed during hashing: %s"
+                      % (label, path))
+    _digest_record(digest, before)
+    return before
 
 
-def _hash_tree_into(digest, label: str, root: Path) -> None:
-    if not root.is_dir():
+def _hash_file_into(digest, label: str, path: Path) -> None:
+    _hash_file_snapshot(digest, label, path)
+
+
+def _scan_tree(label: str, root: Path):
+    """Stat-only membership scan: root record plus every entry.
+
+    Real subdirectories are descended; symlinked entries (including
+    a symlinked root such as an installed libdir) are recorded as
+    leaves with their target and resolved follow-stat identity,
+    never descended through a second link.
+    """
+    root_record = _entry_record(label + ":.", root)
+    try:
+        followed = os.stat(root)
+    except OSError as exc:
+        raise OSError("pixel epoch: %s is not a directory: %s (%s)"
+                      % (label, root, exc)) from exc
+    if not stat.S_ISDIR(followed.st_mode):
         raise OSError("pixel epoch: %s is not a directory: %s"
                       % (label, root))
+    records = [root_record]
+    entries = []
+
+    def walk(dir_path: Path, prefix: str) -> None:
+        try:
+            with os.scandir(dir_path) as iterator:
+                children = sorted(iterator, key=lambda e: e.name)
+        except OSError as exc:
+            raise OSError("pixel epoch: cannot walk %s (%s)"
+                          % (label, exc)) from exc
+        for child in children:
+            rel = child.name if not prefix else prefix + "/" + child.name
+            path = Path(child.path)
+            record = _entry_record(label + ":" + rel, path)
+            records.append(record)
+            entries.append((rel, path, record))
+            if record[2] == "dir":
+                walk(path, rel)
+
+    walk(root, "")
+    return tuple(records), entries
+
+
+def _hash_tree_snapshot(digest, label: str, root: Path) -> tuple:
+    """Hash a tree's file bytes, refusing any mid-hash change."""
+    before, entries = _scan_tree(label, root)
+    if not entries:
+        raise OSError("pixel epoch: %s is empty: %s" % (label, root))
     digest.update(label.encode("utf-8"))
     digest.update(b"\0")
     digest.update(str(root).encode("utf-8"))
     digest.update(b"\0")
-    try:
-        entries = sorted(root.rglob("*"),
-                         key=lambda p: p.relative_to(root).as_posix())
-    except (OSError, RuntimeError) as exc:
-        raise OSError("pixel epoch: cannot walk %s (%s)"
-                      % (label, exc)) from exc
-    if not entries:
-        raise OSError("pixel epoch: %s is empty: %s" % (label, root))
-    for entry in entries:
-        rel = entry.relative_to(root).as_posix()
+    _digest_record(digest, before[0])
+    for rel, entry, record in entries:
         digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
-        if entry.is_symlink():
+        if record[2] == "link":
             digest.update(b"link:")
-            digest.update(os.readlink(entry).encode("utf-8"))
-        elif entry.is_dir():
+            digest.update(record[9].encode("utf-8"))
+            _digest_record(digest, record)
+        elif record[2] == "dir":
             digest.update(b"dir")
-        elif entry.is_file():
-            _hash_file_into(digest, label + ":" + rel, entry)
+            _digest_record(digest, record)
+        elif record[2] == "file":
+            _hash_file_snapshot(digest, label + ":" + rel, entry)
             continue
         else:
             raise OSError("pixel epoch: %s has a non-regular entry: %s"
                           % (label, entry))
+    after, _entries = _scan_tree(label, root)
+    if after != before:
+        raise OSError("pixel epoch: %s changed during hashing: %s"
+                      % (label, root))
+    return before
+
+
+def _hash_tree_into(digest, label: str, root: Path) -> None:
+    _hash_tree_snapshot(digest, label, root)
+
+
+def _collect(binding: _Binding, digest):
+    """Snapshot records for every bound input, in binding order.
+
+    With ``digest`` given, also fold every regular file's raw bytes
+    (and every record) into it; without, this is a stat-only scan
+    that must reproduce the startup snapshot exactly.
+    """
+    records: list = []
+
+    def add_file(label: str, path: Path) -> None:
+        if digest is not None:
+            records.append(_hash_file_snapshot(digest, label, path))
+        else:
+            records.append(_entry_record(label, path))
+
+    def add_absent(label: str) -> None:
+        record = _absent_record(label, "")
+        records.append(record)
+        if digest is not None:
+            digest.update(label.encode("utf-8"))
+            digest.update(b"\0absent\0")
+            _digest_record(digest, record)
+
+    def add_sidecar(label: str, target: str) -> None:
+        if not target:
+            add_absent(label)
+            return
+        sidecar = Path(target + ".producer-sha256")
+        if digest is not None:
+            records.append(
+                _hash_file_snapshot(digest, label, sidecar)
+                if os.path.lexists(sidecar)
+                else _entry_record(label, sidecar))
+            if records[-1][2] == "absent":
+                digest.update(label.encode("utf-8"))
+                digest.update(b"\0absent\0")
+                _digest_record(digest, records[-1])
+        else:
+            records.append(_entry_record(label, sidecar))
+
+    if digest is not None:
+        digest.update(b"pixel-daemon-epoch-v2\0")
+        digest.update(binding.target.encode("utf-8"))
         digest.update(b"\0")
-
-
-def _compute_epoch(binding: _Binding) -> str:
-    """SHA-256 over every bound asset's raw bytes (never timestamps)."""
-    digest = hashlib.sha256()
-    digest.update(b"pixel-daemon-epoch-v1\0")
-    digest.update(binding.target.encode("utf-8"))
-    digest.update(b"\0")
     sandbox = Path(SANDBOX)
-    if not sandbox.is_file():
+    if digest is not None and not sandbox.is_file():
         raise OSError("pixel epoch: sandbox-exec missing: %s" % sandbox)
-    _hash_file_into(digest, "sandbox", sandbox)
-    _hash_file_into(digest, "exe", Path(binding.exe))
-    _hash_file_into(digest, "profile", Path(binding.profile))
-    _hash_file_into(digest, "boot", Path(binding.boot))
+    add_file("sandbox", sandbox)
+    add_file("exe", Path(binding.exe))
+    add_file("profile", Path(binding.profile))
+    add_file("boot", Path(binding.boot))
+    if binding.prefix_boot:
+        add_file("prefix-boot", Path(binding.prefix_boot))
+    else:
+        add_absent("prefix-boot")
     if binding.closure:
-        _hash_file_into(digest, "extra-closure", Path(binding.closure))
+        add_file("extra-closure", Path(binding.closure))
+    else:
+        add_absent("extra-closure")
+    add_sidecar("sidecar:boot", binding.boot)
+    add_sidecar("sidecar:prefix-boot", binding.prefix_boot)
+    add_sidecar("sidecar:extra-closure", binding.closure)
     for key, raw in binding.companions:
         path = Path(raw)
         if path.is_dir() and not path.is_file():
-            _hash_tree_into(digest, "asset:" + key, path)
+            if digest is not None:
+                records.extend(
+                    _hash_tree_snapshot(digest, "asset:" + key, path))
+            else:
+                tree_records, _entries = _scan_tree("asset:" + key, path)
+                records.extend(tree_records)
         else:
-            _hash_file_into(digest, "asset:" + key, path)
+            add_file("asset:" + key, path)
     here = Path(__file__).resolve().parent
     for name in _CODE_FILES:
-        _hash_file_into(digest, "code:" + name, here / name)
-    return digest.hexdigest()
+        add_file("code:" + name, here / name)
+    return tuple(records)
+
+
+def _compute_epoch_snapshot(binding: _Binding):
+    """Full startup SHA-256 binding plus its metadata snapshot."""
+    digest = hashlib.sha256()
+    snapshot = _collect(binding, digest)
+    return digest.hexdigest(), snapshot
+
+
+def _compute_epoch(binding: _Binding) -> str:
+    """SHA-256 over every bound asset's raw bytes (never timestamps).
+
+    Always a full recomputation: callers that need per-request
+    revalidation use :func:`_validate_snapshot` against the
+    snapshot captured by :func:`_compute_epoch_snapshot`.
+    """
+    return _compute_epoch_snapshot(binding)[0]
+
+
+def _validate_snapshot(binding: _Binding, snapshot: tuple) -> None:
+    """Fail closed unless bound inputs still match ``snapshot``."""
+    rebuilt = _collect(binding, None)
+    if rebuilt != tuple(snapshot):
+        raise OSError("pixel epoch: bound inputs drifted from the "
+                      "startup snapshot")
 
 
 def _resolve_binding(args: object, env: Mapping[str, str]):
@@ -289,6 +506,14 @@ def _resolve_binding(args: object, env: Mapping[str, str]):
         return None
     if not boot.is_file() or boot.stat().st_size <= 0:
         raise OSError("pixel pool: boot jar missing or empty: %s" % boot)
+    # Installed merged-boot lane: the prefix boot jar is a selected
+    # input of the merged archive, so bind it separately whenever
+    # the effective boot jar is a different file.
+    prefix_boot = ""
+    if assets and PRODUCTION_BOOT_JAR_ENV in assets:
+        candidate = assets[PRODUCTION_BOOT_JAR_ENV]
+        if os.path.realpath(candidate) != os.path.realpath(boot):
+            prefix_boot = str(candidate)
     profile_raw = env.get(PROFILE_ENV, "")
     if not (isinstance(profile_raw, str) and profile_raw.strip()):
         for attr in ("sandbox_profile", "profile"):
@@ -328,7 +553,8 @@ def _resolve_binding(args: object, env: Mapping[str, str]):
     return _Binding(target=target, exe=str(exe), profile=str(profile),
                     boot=str(boot), closure=closure,
                     companions=tuple(sorted(companions.items())),
-                    prefix=str(exe.parent.parent))
+                    prefix=str(exe.parent.parent),
+                    prefix_boot=prefix_boot)
 
 
 class _FdReader:
@@ -529,9 +755,11 @@ class _Worker:
 
 class _PixelPool:
     def __init__(self, binding: _Binding, base_env: Mapping[str, str],
-                 epoch: str) -> None:
+                 epoch: str, snapshot: tuple = ()) -> None:
         self.binding = binding
         self.epoch = epoch
+        # Worker-lifetime only: never shared across pool invocations.
+        self._snapshot = tuple(snapshot)
         self._daemon_env = _sanitize_daemon_env(base_env, binding, epoch)
         timing = base_env.get(PIXEL_TIMING_ENV, "")
         self._timing_path = timing if _is_absolute_word(timing) else ""
@@ -586,8 +814,11 @@ class _PixelPool:
                 raise OSError("pixel daemon: malformed ready line")
             if proc.poll() is not None:
                 raise OSError("pixel daemon: worker exited at startup")
-            if _compute_epoch(self.binding) != self.epoch:
-                raise OSError("pixel daemon: epoch drift at startup")
+            try:
+                _validate_snapshot(self.binding, self._snapshot)
+            except OSError as exc:
+                raise OSError("pixel daemon: epoch drift at startup") \
+                    from exc
         except BaseException:
             worker.kill()
             raise
@@ -712,11 +943,12 @@ class _PixelPool:
                 dead = self._dead or self._closed
             if dead:
                 raise OSError("pixel daemon: pool is unavailable")
-            validated = _compute_epoch(self.binding)
-            epoch_checked = time.monotonic()
-            if validated != self.epoch:
+            try:
+                _validate_snapshot(self.binding, self._snapshot)
+            except OSError:
                 self._discard_all()
                 raise OSError("pixel daemon: epoch drift")
+            epoch_checked = time.monotonic()
             try:
                 worker = self._idle.get(
                     timeout=max(0.0, deadline - time.monotonic()))
@@ -741,6 +973,18 @@ class _PixelPool:
                              "elapsed_ms=%d" % (req_id, int(
                                  (time.monotonic() - started) * 1000)))
                 self._replace_worker()
+                return
+            # Drift during compilation voids the reply: discard the
+            # worker and pool, return no partial result.
+            try:
+                _validate_snapshot(self.binding, self._snapshot)
+            except OSError:
+                self._discard(worker)
+                self._discard_all()
+                self._send_error(fd, req_id)
+                self._timing("pixel-request id=%s error=epoch-drift "
+                             "elapsed_ms=%d" % (req_id, int(
+                                 (time.monotonic() - started) * 1000)))
                 return
             header = ("pixel-result-v1 %s %s %d %d %d\n"
                       % (req_id, self.epoch, rc, len(out), len(err))
@@ -831,8 +1075,8 @@ def managed_pixel_pool(args, env):
     try:
         binding = _resolve_binding(args, base)
         if binding is not None:
-            epoch = _compute_epoch(binding)
-            pool = _PixelPool(binding, base, epoch)
+            epoch, snapshot = _compute_epoch_snapshot(binding)
+            pool = _PixelPool(binding, base, epoch, snapshot)
             endpoint = pool.start()
     except Exception as exc:
         if pool is not None:

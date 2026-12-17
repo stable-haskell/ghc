@@ -51,6 +51,10 @@ for line in sys.stdin.buffer:
         out.write(b"bogus\\n")
         out.flush()
         continue
+    drift = req.get("env", {}).get("PIXEL_TEST_DRIFT_AFTER")
+    if drift:
+        with open(drift, "wb") as fh:
+            fh.write(b"drifted-during-compile")
     body_out = ("out:" + req["args"][-1]).encode("utf-8")
     body_err = b"" if req["merged"] else b"err-bytes"
     rc = 3 if "FAILRC.hs" in req["args"] else 0
@@ -261,6 +265,100 @@ class PixelDaemonTest(unittest.TestCase):
             self.assertIsNotNone(ok)
             self.assertEqual(ok.stdout, b"out:Main.hs")
             self.assertEqual(self._count_lines(), 2)
+
+    def _restore_mtime(self, path, before):
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    def test_regression_drift_during_compile_yields_no_partial_result(self):
+        with pixel_mod.managed_pixel_pool(self._args(), self._env()) as d:
+            bad = dict(d)
+            bad["PIXEL_TEST_DRIFT_AFTER"] = str(self.boot)
+            with self.assertRaises(OSError):
+                pixel_mod.run_pixel_request(self._argv(), bad, merged=False)
+            self.assertEqual(self._count_lines(), 1)
+            with self.assertRaises(OSError):
+                pixel_mod.run_pixel_request(
+                    self._argv(), d, merged=False)
+            self.assertEqual(self._count_lines(), 1)
+
+    def test_negative_same_size_restored_mtime_and_replacement_drift(self):
+        for label in ("content", "replacement", "mode", "membership"):
+            with self.subTest(label=label):
+                with pixel_mod.managed_pixel_pool(
+                        self._args(), self._env()) as d:
+                    baseline = self._count_lines()
+                    ok = pixel_mod.run_pixel_request(
+                        self._argv(), d, merged=False)
+                    self.assertIsNotNone(ok)
+                    self.assertEqual(self._count_lines(), baseline + 1)
+                    before = self.boot.stat()
+                    if label == "content":
+                        self.boot.write_bytes(b"boot-v2")
+                        self._restore_mtime(self.boot, before)
+                    elif label == "replacement":
+                        tmp = self.root / "boot-replacement.jar"
+                        tmp.write_bytes(self.boot.read_bytes())
+                        os.replace(tmp, self.boot)
+                        self._restore_mtime(self.boot, before)
+                    elif label == "mode":
+                        self.boot.chmod(0o600)
+                    else:
+                        _write(self.root, "libdir/new-entry", b"x\n")
+                    with self.assertRaises(OSError):
+                        pixel_mod.run_pixel_request(
+                            self._argv(), d, merged=False)
+                    self.assertEqual(self._count_lines(), baseline + 1)
+
+    def test_negative_symlinked_libdir_retarget_identical_content(self):
+        alt = self.root / "libdir-alt"
+        for rel in ("settings", "package.conf.d/pkg.conf"):
+            src = self.root / "libdir" / rel
+            _write(alt, rel, src.read_bytes())
+        link = self.root / "libdir-link"
+        link.symlink_to(self.root / "libdir")
+        env = self._env(GHC_JVM_GHC_LIBDIR=str(link))
+        with pixel_mod.managed_pixel_pool(self._args(), env) as d:
+            ok = pixel_mod.run_pixel_request(self._argv(), d, merged=False)
+            self.assertIsNotNone(ok)
+            link.unlink()
+            link.symlink_to(alt)
+            with self.assertRaises(OSError):
+                pixel_mod.run_pixel_request(self._argv(), d, merged=False)
+            self.assertEqual(self._count_lines(), 1)
+
+    def test_negative_producer_sidecar_drift(self):
+        sidecar = Path(str(self.boot) + ".producer-sha256")
+        sidecar.write_bytes(b"ghc-jvm-link=3 abc\n")
+        with pixel_mod.managed_pixel_pool(self._args(), self._env()) as d:
+            ok = pixel_mod.run_pixel_request(self._argv(), d, merged=False)
+            self.assertIsNotNone(ok)
+            before = sidecar.stat()
+            sidecar.write_bytes(b"ghc-jvm-link=3 xyz\n")
+            self._restore_mtime(sidecar, before)
+            with self.assertRaises(OSError):
+                pixel_mod.run_pixel_request(self._argv(), d, merged=False)
+            self.assertEqual(self._count_lines(), 1)
+
+    def test_positive_prefix_boot_sidecar_and_validator_in_snapshot(self):
+        import dataclasses
+        binding = pixel_mod._resolve_binding(self._args(), self._env())
+        self.assertIsNotNone(binding)
+        prefix_boot = _write(self.root, "prefix-boot.jar", b"prefix-v1")
+        sidecar = Path(str(prefix_boot) + ".producer-sha256")
+        sidecar.write_bytes(b"ghc-jvm-link=3 pfx\n")
+        bound = dataclasses.replace(binding, prefix_boot=str(prefix_boot))
+        epoch, snapshot = pixel_mod._compute_epoch_snapshot(bound)
+        self.assertRegex(epoch, r"^[0-9a-f]{64}$")
+        labels = {record[0] for record in snapshot}
+        self.assertIn("prefix-boot", labels)
+        self.assertIn("sidecar:prefix-boot", labels)
+        self.assertIn("code:production_boot_closure.py", labels)
+        pixel_mod._validate_snapshot(bound, snapshot)
+        before = prefix_boot.stat()
+        prefix_boot.write_bytes(b"prefix-v2")
+        self._restore_mtime(prefix_boot, before)
+        with self.assertRaises(OSError):
+            pixel_mod._validate_snapshot(bound, snapshot)
 
     def test_negative_oversize_request_never_submitted(self):
         with pixel_mod.managed_pixel_pool(self._args(), self._env()) as d:
