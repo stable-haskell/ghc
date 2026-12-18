@@ -26,20 +26,13 @@ package ghcjvm.rts;
  *   (raw word64).
  * </pre>
  *
- * <p>Linux rows are test branches selecting pinned layouts for the
- * direct-check suite; they are not a native-qualification claim (which
- * requires a Linux run, not supplied here). No cross-profile ABI
- * parity is claimed.
- *
  * <p>Haskell-side contract (HsBase.h:324-325 in the pinned store:
  * {@code __hscore_st_dev} returns {@code dev_t}, {@code
  * __hscore_st_ino} returns {@code ino_t}): {@code st_dev} is observed
  * as a SIGNED 32-bit word, sign-extended to a long — exact on Darwin
  * where {@code dev_t} is {@code __int32_t} — and {@code st_ino} is
- * observed as the raw 64-bit word. Linux {@code dev_t} is unsigned64,
- * so the signed-32 contract does NOT extend there: {@link #statDevice}
- * refuses loudly off Darwin until a per-profile wrapper width is
- * bound. {@link #statInode} is raw word64 on all pinned profiles.
+ * observed as the raw 64-bit word. See Note [Host dev_t and guest CDev].
+ * {@link #statInode} is raw word64 on all pinned profiles.
  * Layout selection follows {@code os.name}/{@code os.arch} per call;
  * unknown platforms refuse loudly.
  *
@@ -81,8 +74,7 @@ public final class PosixStatFieldsOps {
   private static final Layout DARWIN = new Layout("darwin64", 0, 4, 8, 8);
 
   // Linux dev_t is unsigned64 (class doc above): width 8, unlike Darwin's
-  // signed-32 dev_t (width 4). The signed-32 statDevice contract still
-  // refuses off Darwin; this width is the pinned layout metadata.
+  // signed-32 dev_t (width 4).
   private static final Layout LINUX_X86_64 = new Layout("linux-x86_64", 0, 8, 8, 8);
 
   private static final Layout LINUX_AARCH64 = new Layout("linux-aarch64", 0, 8, 8, 8);
@@ -161,30 +153,34 @@ public final class PosixStatFieldsOps {
   /**
    * {@code __hscore_st_dev}: the {@code st_dev} field of the struct stat
    * at {@code stat} as a signed 32-bit word, sign-extended to a long.
-   * Darwin64-only (there {@code dev_t} is {@code __int32_t}); refuses
-   * loudly elsewhere because Linux {@code dev_t} is unsigned64 and no
-   * per-profile wrapper width is bound. Reads memory only; errno is
-   * never touched.
+   * Reads memory only and preserves errno.
+   *
+   * <p>Note [Host dev_t and guest CDev]
+   * The pinned __hscore_st_dev import requests an Int32 result even
+   * when a JAR produced on Darwin runs on Linux. Decode the host
+   * structure first, then check representability in the guest ABI.
+   * Truncation could alias two independent file locks. Any unsigned
+   * Linux device number outside the signed guest range must refuse,
+   * including values whose high bit makes a Java long negative.
    */
   public static long statDevice(Addr stat) {
     Layout layout = layout();
-    // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
-    // PosixFdOps}): identity against the pinned Darwin instance instead
-    // of a per-call name scan. Equivalent: DARWIN is the only layout
-    // whose name starts with "darwin", and layout() returns the canonical
-    // instances above.
-    if (layout != DARWIN) {
-      throw new IllegalStateException(
-          "REFUSED: statDevice signed-32 contract is Darwin64-only, have layout "
-              + layout.name
-              + " (Linux dev_t is unsigned64; no wrapper width bound)");
-    }
     NativeSegment seg = segOf(stat, "statDevice");
     long base = stat.token;
     long size = PosixTermOps.statStructSize();
     requireSpan(seg, base, size, "statDevice stat");
     stat.refuseIfLiftedIntersect("statDevice stat", base, size);
-    return seg.getInt(add(base, layout.devOff));
+    long at = add(base, layout.devOff);
+    if (layout == DARWIN) {
+      return seg.getInt(at);
+    }
+    long device = seg.getLong(at);
+    if (Long.compareUnsigned(device, Integer.MAX_VALUE) > 0) {
+      throw new IllegalStateException(
+          "REFUSED: statDevice host dev_t outside signed-32 guest range: "
+              + Long.toUnsignedString(device));
+    }
+    return device;
   }
 
   /**
