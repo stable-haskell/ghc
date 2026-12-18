@@ -278,6 +278,19 @@ public final class JvmDirectSupport {
   }
 
   /**
+   * Abort a speculative word-only computation before its next quantum.
+   * A scheduled single fiber carries a permanent yield flag from birth.
+   * Honor that flag once the single-fiber guard falls. A standalone
+   * fiber always uses an explicit yield request. Neither case changes
+   * fuel or the step count accumulated by the generated worker.
+   */
+  public static boolean pureRecMustBail(Fiber f) {
+    return f.checking || f.deliveringAsync || f.debugStepping
+        || f.pollFlags != 0 || f.raised != null || AllocationCounterOps.isLimitEnabled(f)
+        || (f.yieldToScheduler && (!f.scheduled || !RtsSwitchPoints.isSingleFiberUnbounded()));
+  }
+
+  /**
    * W34I: outlined {@code $pureRec} cold step-budget refill. The worker
    * keeps the four abort-gate polls and the additive {@code f.fuel}
    * refill inline (Wave 31 / Wave 34E pin the inline shape: single-load

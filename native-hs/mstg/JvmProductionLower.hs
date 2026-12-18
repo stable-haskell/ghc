@@ -110,6 +110,7 @@ import MstgAst
   , MstgRhs (..)
   , MstgTyCon (..)
   , miName
+  , maxPureRecDepth
   , boundBindersItem
   , freeVarsExprSet
   )
@@ -3253,7 +3254,13 @@ planResultReps Nothing rhs = case rhs of
       MTick _ e -> inferBody env e
       MChargeBytes _ e -> inferBody env e
       MDirectCall {} -> uninferrable
-      MPureRecCall {} -> uninferrable
+      -- Claimed pureRec reps infer only when every spelling is
+      -- in the linker vocabulary (see 'lowerTail'); empty
+      -- or garbage reps stay uninferrable, never a guess.
+      MPureRecCall _ _ _ []
+        -> uninferrable
+      MPureRecCall _ _ _ reps
+        -> mapM (repValid . repSpelling) reps
       MUnboxedReturn {} -> uninferrable
       MAllocCon {} -> uninferrable
       MAllocSelector {} -> uninferrable
@@ -4404,6 +4411,12 @@ data GenBlock = GenBlock
   , gbLocals :: [(Int, SlotType)]
   , gbUnboxed :: Maybe [COp]
   , gbLeaf :: Maybe [COp]
+  -- | Optional bounded pure-recursive sibling (@b<N>$pureRec@) for
+  -- this block, emitted beside @$direct@ by 'emitBlockMethods' and
+  -- entered only from the @$direct@ prologue trial (see Note
+  -- [Bounded pure-recursive $direct trial]).  'Nothing' on every
+  -- block outside the narrow gate: the exact pre-existing methods.
+  , gbPureRec :: Maybe CMethod
   } deriving (Eq, Show)
 
 -- | One info-table row for @Info.initPackedInfos@.
@@ -4466,7 +4479,12 @@ bodyTooLarge base kinds ops =
 
 -- | Run a body with a fresh slot supply. See Note [Fused word-carry size fallback].
 withBody :: Int -> GenM [COp] -> GenM ([COp], [(Int, SlotType)])
-withBody base (GenM run) = GenM (\st ->
+withBody = withSizedBody id
+
+-- A worker may also return a speculative sibling. Only the current
+-- method counts against its size limit, so project its bytecode here.
+withSizedBody :: (a -> [COp]) -> Int -> GenM a -> GenM (a, [(Int, SlotType)])
+withSizedBody bodyOps base (GenM run) = GenM (\st ->
   let stIn = st { gsSlots = base, gsSlotKinds = []
                 , gsCurrentBlock = Nothing, gsCarryFired = False
                 , gsContElig = False, gsContFired = False }
@@ -4483,7 +4501,7 @@ withBody base (GenM run) = GenM (\st ->
       let kinds = reverse (gsSlotKinds st1)
           widened = (gsCarryFuse stIn && gsCarryFired st1)
             || (gsContLink stIn && gsContFired st1)
-      in if widened && bodyTooLarge base kinds a
+      in if widened && bodyTooLarge base kinds (bodyOps a)
            then case run stIn { gsCarryFuse = False, gsContLink = False } of
              Left why -> Left why
              Right (a2, st2) -> Right
@@ -4797,7 +4815,8 @@ initializeLocal (slot, kind) = case kind of
 emitBlockMethods :: MCtx -> Int -> Bool -> GenBlock -> Either String [CMethod]
 emitBlockMethods ctx topCount sharded gb =
   Right (direct : [fwd | not (sharded && inlineLanes gb)]
-           ++ [sd | not sharded || label < topCount])
+           ++ [sd | not sharded || label < topCount]
+           ++ [pr | Just pr <- [gbPureRec gb]])
   where
     label = gbLabel gb
     nw = gbWords gb
@@ -5241,6 +5260,11 @@ emitBody ctx localWorker cb = do
   -- lane; local workers keep every lane shape.  (THUNK/single-entry
   -- blocks keep the dispatcher entry protocol.)
   let eligible = blockKind == 1 && (localWorker || nr > 0)
+      -- @$pureRec@ eligibility is independent of the backedge
+      -- mark: a top-level word-only worker (@nr == 0@) is exactly
+      -- the measured tak shape, and word-only blocks never earn
+      -- the same-block backedge.  The replay above clears both.
+      prEligible = blockKind == 1
       bent = selfEntryLabel label
       -- Note [Same-block backedge size fallback]
       -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5259,11 +5283,41 @@ emitBody ctx localWorker cb = do
       -- by the assembler's checks exactly as before.
       -- A stack map has at most one frame per bytecode offset.
       -- The size bound therefore also bounds the number of frames.
-      lowerOnce elig = do
-        (ops0, kinds) <- withBodyGen (instanceBase nw nr)
-          (if elig
-             then withCurrentBlock (label, nw, nr, True) (lowerTail ctx env body (cbRes cb))
-             else lowerTail ctx env body (cbRes cb))
+      -- Note [Bounded pure-recursive $direct trial]
+      -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      -- A FUNCTION block passing the narrow 'pureRecGate' (one
+      -- reentrant, capture-free, word-only self-recursive numeric
+      -- worker; see 'genPureRec') additionally lowers a
+      -- @$pureRec@ sibling and prepends a guarded trial to its
+      -- exact eager @$direct@ ops: on the entry guards and a
+      -- @Fiber.tryEnterDirect@ grant the trial invokes the sibling
+      -- with depth @maxPureRecDepth@ over the fiber's shared
+      -- zeroed abort cell ('Fiber.pureAbortCell' -- zeroed once,
+      -- never allocated here), releases the direct grant, and on
+      -- a clear abort flag delivers the raw word exactly as the
+      -- eager @ResW@ arm would (@deliverW@); every decline --
+      -- guard leg set, no grant, or a set abort flag -- falls
+      -- through to the untouched eager ops at the trial label,
+      -- so no live state exists only in the trial's locals across
+      -- the fallthrough (INV-STACK-003) and the eager bytecode is
+      -- bit-identical whenever the gate refuses.  Generation is
+      -- speculative ('genPureRec' restores the state on any
+      -- refusal), so an unsupported shape keeps the exact
+      -- pre-existing block instead of refusing the module.  The
+      -- size fallback below replays once with both marks cleared
+      -- when the widened @$direct@ would exceed a @u2@ limit,
+      -- reproducing the exact bounce -- the trial is detected by
+      -- its real @$pureRec@ invoke, like the cross-direct link.
+      lowerOnce elig prOk = do
+        ((ops0, mpr), kinds) <- withSizedBody fst (instanceBase nw nr) (do
+          mpr0 <- if prOk then genPureRec ctx cb body else pure Nothing
+          trial <- case mpr0 of
+            Just _ -> pureRecTrialOps ctx cb
+            Nothing -> pure []
+          eager <- if elig
+            then withCurrentBlock (label, nw, nr, True) (lowerTail ctx env body (cbRes cb))
+            else lowerTail ctx env body (cbRes cb)
+          pure (trial ++ eager, mpr0))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
         -- re-zeroes the same slots immediately before the branch
@@ -5298,29 +5352,517 @@ emitBody ctx localWorker cb = do
                   = o == mcOwner ctx && workerName label /= n
                     && "$direct" `isSuffixOf` n
                 isCrossInvoke _ = False
+            hasPureRec = any isPureRecInvoke ops0
+              where
+                isPureRecInvoke (CInvokeVirtual o n _)
+                  = o == mcOwner ctx && n == pureRecName label
+                isPureRecInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
                     else ops0
-        pure (ops, kinds, elig && (hasBackedge || hasCrossDirect))
-  (ops, kinds) <- GenM (\st0 -> case runGenM (lowerOnce eligible) st0 of
+        pure (ops, kinds
+          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec, mpr)
+  (ops, kinds, mpr) <- GenM (\st0 ->
+    case runGenM (lowerOnce eligible prEligible) st0 of
     Left why -> Left why
-    Right ((opsA, kindsA, backedged), st1)
+    Right ((opsA, kindsA, backedged, mprA), st1)
       | backedged && bodyTooLarge (instanceBase nw nr) kindsA opsA ->
-          case runGenM (lowerOnce False) st0 of
+          case runGenM (lowerOnce False False) st0 of
             Left why -> Left why
-            Right ((opsB, kindsB, _), st2) -> Right ((opsB, kindsB), st2)
-      | otherwise -> Right ((opsA, kindsA), st1))
+            Right ((opsB, kindsB, _, mprB), st2)
+              -> Right ((opsB, kindsB, mprB), st2)
+      | otherwise -> Right ((opsA, kindsA, mprA), st1))
   leaf <- genLeafFor ctx cb env body
   recordBlock GenBlock
     { gbLabel = label, gbWords = nw, gbRefs = nr
     , gbName = gbNameOf ctx cb, gbRes = cbRes cb, gbKind = blockKind
     , gbOps = ops, gbLocals = kinds, gbUnboxed = Nothing
-    , gbLeaf = leaf
+    , gbLeaf = leaf, gbPureRec = mpr
     }
 
 -- | Block display name.
 gbNameOf :: MCtx -> CodeBind -> String
 gbNameOf ctx cb = mcMod ctx ++ "." ++ Closure.escapeBase (miName (cbIdent cb))
+
+-- Note [Bounded pure-recursive siblings ($pureRec)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One true pure total numeric self-recursive worker -- the
+-- measured tak shape: a reentrant, capture-free closure over
+-- int\/word formals returning one word, whose body is only
+-- numeric literals, whitelisted straight-line primops (see
+-- 'prPrimops'), primitive cases over them, and saturated calls
+-- to itself alone (@MApp@ or a depth-valid @MPureRecCall@; the
+-- claimed reps are never trusted, the bind's own lanes are
+-- re-derived from the 'CodeBind') -- additionally lowers a
+-- @$pureRec@ sibling (see 'pureRecDesc') beside its @$direct@.
+-- Every other shape refuses the gate and keeps the exact eager
+-- block: no allocation or update, no effects, no reference
+-- scrutinee, no foreign or higher-order call, no let-bound
+-- thunk can enter, because the walker admits no @MLet@,
+-- constructor, selector or foreign node at all.  Generation
+-- re-validates every node again and is speculative: any refusal
+-- discards the sibling and its trial, never the module.
+--
+-- Inside the sibling, a self-tail call loops back to the loop
+-- head in parameter slots (constant Java stack); a nested
+-- self-call invokes the sibling directly with @depth - 1@ --
+-- @depth@ is the parameter budget seeded at
+-- @maxPureRecDepth@ by the @$direct@ trial, so Java nesting is
+-- bounded by construction (INV-STACK-001\/004) -- and propagates
+-- the shared abort flag: on a set flag every activation unwinds
+-- to the abort block, which sets @cell[0]@ and returns a dummy,
+-- and the trial reruns the exact eager path.  Each activation
+-- (loop-head arrival) charges one step into the shared cell
+-- (@cell[1]@, capped at @1 << 26@ on every path -- there is no
+-- fast-path elision), polls every transient gate (checking,
+-- delivering async, allocation limit, debug stepping, pending
+-- @pollFlags@, scheduler yield, raised exception) once per finite 4096-step
+-- quantum, and decrements @f.fuel@ by one: fuel exhaustion
+-- aborts to the eager path and no step is ever minted by
+-- speculation (no refill).  Any gate set, the step cap or fuel
+-- exhaustion aborts to the eager path, so scheduler safe
+-- points, strict fuel and allocation limits are observed
+-- exactly as on the bounded-tail path.  The abort block arms
+-- the fiber's existing @jvmDirectCooldown@ (64); while it is
+-- armed the @$direct@ trial declines (decrementing it once per
+-- entry) instead of re-speculating, so a depth\/step abort
+-- costs one bounded trial plus a linear eager traversal,
+-- never quadratic re-speculation.  The sibling allocates
+-- nothing and touches no fiber bank, so an abort discards only
+-- Java-local speculation (INV-STACK-002\/003).
+
+-- | Int\/word rep spellings admitted on the @$pureRec@ lanes:
+-- the word lane minus the FP bit patterns and @addr@ (a raw
+-- @long@ return is exact for int\/word; FP\/addr workers keep
+-- the eager path).
+prIntWordReps :: [String]
+prIntWordReps =
+  [ "int", "int8", "int16", "int32", "int64"
+  , "word", "word8", "word16", "word32", "word64" ]
+
+prIntWordRep :: String -> Bool
+prIntWordRep rep = rep `elem` prIntWordReps
+
+prSingleIntRep :: [String] -> Bool
+prSingleIntRep [rep] = prIntWordRep rep
+prSingleIntRep _ = False
+
+prBinderIntRep :: MstgBinder -> Bool
+prBinderIntRep binder = prSingleIntRep (map repSpelling (binderReps binder))
+
+-- | Straight-line numeric primops admitted in a @$pureRec@ body:
+-- the total signed\/word arithmetic, bit and shift rows of
+-- 'primopOps' plus the signed comparison rows of
+-- 'comparisonRelation'.  Division\/remainder (partial), FP,
+-- address, stateful and every other primop refuse the gate.
+prPrimops :: [String]
+prPrimops =
+  [ "+#", "-#", "*#", "negateInt#"
+  , "and#", "or#", "xor#", "not#", "andI#", "orI#", "xorI#", "notI#"
+  , "plusWord#", "subWord#", "timesWord#", "andWord#", "orWord#"
+  , "xorWord#", "notWord#"
+  , "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#"
+  , "uncheckedShiftRA#", "uncheckedShiftRA64#", "uncheckedShiftL64#"
+  , "uncheckedShiftRL64#", "uncheckedShiftL#", "uncheckedShiftRL#"
+  , "int2Word#", "word2Int#"
+  , "==#", "/=#", "<#", "<=#", ">#", ">=#"
+  , "eqInt#", "neInt#", "ltInt#", "leInt#", "gtInt#", "geInt#"
+  , "eqInt64#", "neInt64#", "ltInt64#", "leInt64#", "gtInt64#", "geInt64#"
+  ]
+
+-- | Numeric literal value on the word lane, or 'Nothing' outside
+-- the number\/char rows (the 'lowerWArg' spellings, exactly).
+prLitValue :: MstgLit -> Maybe Integer
+prLitValue (NumberLit typ raw) = case wordLitValue typ raw of
+  Right n -> Just n
+  Left _ -> Nothing
+prLitValue (CharLit raw) = case charLitWord raw of
+  Right n -> Just n
+  Left _ -> Nothing
+prLitValue _ = Nothing
+
+prArgShape :: Set.Set LocKey -> MstgArg -> Bool
+prArgShape bound (MVarArg v) = Set.member (locKey v) bound
+prArgShape _ (MLitArg lit) = prLitValue lit /= Nothing
+
+-- | Alternatives of an admitted primitive case: literal arms
+-- (numeric\/char values only) plus at most one default, every
+-- binder a single int\/word rep.  Anything else refuses.
+prAltsShape :: [MstgAlt] -> Maybe ([(Integer, [MstgBinder], MstgExpr)],
+                                   Maybe ([MstgBinder], MstgExpr))
+prAltsShape alts
+  | null alts = Nothing
+  | otherwise = go [] Nothing alts
+  where
+    go lits mdef [] = Just (reverse lits, mdef)
+    go lits mdef (MstgAlt (MLitAlt lit) bs bd : rest)
+      | Just n <- prLitValue lit, all prBinderIntRep bs
+      = go ((n, bs, bd) : lits) mdef rest
+    go lits Nothing (MstgAlt MDefaultAlt bs bd : rest)
+      | all prBinderIntRep bs = go lits (Just (bs, bd)) rest
+    go _ _ _ = Nothing
+
+-- | Scrutinee shapes admitted in a @$pureRec@ case: a bound
+-- variable, a numeric literal, a whitelisted primop, or a
+-- saturated self-call (the nested tak calls).  @Just n@ counts
+-- the self-calls inside.
+prValueShape :: LocKey -> Int -> Set.Set LocKey -> MstgExpr -> Maybe Int
+prValueShape selfKey arity bound expr = case expr of
+  MTick _ inner -> prValueShape selfKey arity bound inner
+  MChargeBytes _ inner -> prValueShape selfKey arity bound inner
+  MVar v -> if Set.member (locKey v) bound then Just 0 else Nothing
+  MLit lit -> if prLitValue lit /= Nothing then Just 0 else Nothing
+  MOp (MPrimOp name) args reps _
+    | name `elem` prPrimops
+    , prSingleIntRep (map repSpelling reps)
+    , all (prArgShape bound) args -> Just 0
+  MApp f args
+    | locKey f == selfKey && length args == arity
+    , all (prArgShape bound) args -> Just 1
+  MPureRecCall f args depth _
+    | locKey f == selfKey && length args == arity
+    , depth >= 1 && depth <= maxPureRecDepth
+    , all (prArgShape bound) args -> Just 1
+  _ -> Nothing
+
+-- | Structural @$pureRec@ gate walker (see the note above):
+-- @Just n@ counts non-tail self-calls when the body has only the
+-- admitted shapes over the bound keys; 'Nothing' refuses.
+prShape :: LocKey -> Int -> Set.Set LocKey -> MstgExpr -> Maybe Int
+prShape selfKey arity bound expr = case expr of
+  MTick _ inner -> prShape selfKey arity bound inner
+  MChargeBytes _ inner -> prShape selfKey arity bound inner
+  MVar v -> if Set.member (locKey v) bound then Just 0 else Nothing
+  MLit lit -> if prLitValue lit /= Nothing then Just 0 else Nothing
+  MOp (MPrimOp name) args reps _
+    | name `elem` prPrimops
+    , prSingleIntRep (map repSpelling reps)
+    , all (prArgShape bound) args -> Just 0
+  MCase scrut binder (MPrimAlt trep) alts
+    | prIntWordRep (repSpelling trep) && prBinderIntRep binder -> do
+        n0 <- prValueShape selfKey arity bound scrut
+        (lits, mdef) <- prAltsShape alts
+        let boundB = Set.insert (locKey (binderIdent binder)) bound
+            armShape (bs, bd) = prShape selfKey arity
+              (boundB `Set.union`
+                Set.fromList (map (locKey . binderIdent) bs)) bd
+        ns <- mapM (\(_, bs, bd) -> armShape (bs, bd)) lits
+        nd <- case mdef of
+          Nothing -> pure 0
+          Just dflt -> armShape dflt
+        pure (n0 + sum ns + nd)
+  MApp f args
+    | locKey f == selfKey && length args == arity
+    , all (prArgShape bound) args -> Just 0
+  MPureRecCall f args depth _
+    | locKey f == selfKey && length args == arity
+    , depth >= 1 && depth <= maxPureRecDepth
+    , all (prArgShape bound) args -> Just 0
+  _ -> Nothing
+
+-- | The narrow @$pureRec@ gate over a planned bind (see Note
+-- [Bounded pure-recursive siblings ($pureRec)]): a reentrant,
+-- capture-free closure, not dead-ended, over exactly its word
+-- lanes of int\/word formals returning one int\/word result,
+-- whose body passes 'prShape' with at least one nested self-call.
+-- Tail-only loops need no speculative recursion or abort state.
+pureRecGate :: CodeBind -> MstgExpr -> Bool
+pureRecGate cb body = case cbRhs cb of
+  MClosure upd _ccs free args _rhsBody _treps deadEnd ->
+    let bound0 = Set.fromList (map (locKey . binderIdent) args)
+        resOk Nothing = True
+        resOk (Just reps) = prSingleIntRep reps
+    in upd == "reentrant" && null free && deadEnd /= Just True
+       && cbRefs cb == 0 && cbRes cb == ResW
+       && cbWords cb == length args && cbArity cb == length args
+       && length (cbArgReps cb) == length args
+       && all prIntWordRep (cbArgReps cb)
+       && resOk (cbResReps cb)
+       && maybe False (>= 1)
+            (prShape (locKey (cbIdent cb)) (length args) bound0 body)
+  _ -> False
+
+-- | @$pureRec@ generation configuration: the sibling identity,
+-- the depth\/abort parameter slots, the shared fuel temporary
+-- and the loop-head\/abort labels of one sibling method.
+data PrCfg = PrCfg
+  { prOwnerC :: String
+  , prNameC :: String
+  , prDescC :: String
+  , prSelfK :: LocKey
+  , prArityC :: Int
+  , prDepthC :: Int
+  , prAbortC :: Int
+  , prFuelTmpC :: Int
+  , prAbortLabC :: String
+  , prLoopLabC :: String
+  } deriving (Eq, Show)
+
+-- | One word argument in a @$pureRec@ body: a parameter-slot
+-- variable or a numeric\/char literal, exactly the 'lowerWArg'
+-- rows over this method's environment (no recomputable thunk
+-- location can arise: the gate admits no let).
+prArgOps :: PrCfg -> LEnv -> MstgArg -> GenM [COp]
+prArgOps _cfg env arg = case arg of
+  MVarArg v -> do
+    loc <- lookupLoc env v
+    case loc of
+      LWParam slot -> pure [CLoadLong slot]
+      _ -> refuseGen "pureRec word argument is not a parameter"
+  MLitArg lit -> case prLitValue lit of
+    Just n -> pure [CPushLong n]
+    Nothing -> refuseGen "pureRec non-numeric word argument"
+
+-- | A nested (value-position) saturated self-call: depth check,
+-- invoke with @depth - 1@ over the shared abort cell, abort
+-- propagation, result left on the stack.  The depth\/abort
+-- parameters ride slots fixed by 'pureRecDepthSlot'\/'pureRecAbortSlot'.
+prNestedOps :: MCtx -> PrCfg -> LEnv -> [MstgArg] -> GenM [COp]
+prNestedOps _ctx cfg env args
+  | length args /= prArityC cfg =
+      refuseGen "pureRec nested call arity mismatch"
+  | otherwise = do
+      argOps <- mapM (prArgOps cfg env) args
+      rtemp <- freshSlot SLong
+      pure ([ CLoadInt (prDepthC cfg), CIfLe (prAbortLabC cfg)
+            , CLoadRef 0, CLoadRef 1 ]
+          ++ concat argOps
+          ++ [ CLoadInt (prDepthC cfg), CI2L, CPushLong 1, CLSub, CL2I
+             , CLoadRef (prAbortC cfg)
+             , CInvokeVirtual (prOwnerC cfg) (prNameC cfg) (prDescC cfg)
+             , CStoreLong rtemp
+             , CLoadRef (prAbortC cfg), CPushInt 0, CALoadI
+             , CIfNe (prAbortLabC cfg), CLoadLong rtemp ])
+
+-- | A self-tail call in a @$pureRec@ body: snapshot the actuals
+-- into temporaries, commit them to the parameter slots, and
+-- loop back to the head (constant Java stack, no depth charge;
+-- the head tick charges fuel exactly once per iteration).
+prLoopBackOps :: PrCfg -> LEnv -> [MstgArg] -> GenM [COp]
+prLoopBackOps cfg env args
+  | length args /= prArityC cfg =
+      refuseGen "pureRec tail call arity mismatch"
+  | otherwise = do
+      temps <- mapM (\_ -> freshSlot SLong) args
+      argOps <- mapM (prArgOps cfg env) args
+      let snap = concat [ops ++ [CStoreLong t] | (ops, t) <- zip argOps temps]
+          commit = concat [ [CLoadLong t, CStoreLong (wParamSlot i)]
+                          | (i, t) <- zip [0 ..] temps ]
+      pure (snap ++ commit ++ [CGoTo (prLoopLabC cfg)])
+
+-- | A value-position @$pureRec@ expression: leaves one @long@
+-- on the stack, with an empty stack and no branch target
+-- crossed (nested calls check-and-store before returning).
+prValueOps :: MCtx -> PrCfg -> LEnv -> MstgExpr -> GenM [COp]
+prValueOps ctx cfg env expr = case expr of
+  MTick _ inner -> prValueOps ctx cfg env inner
+  MChargeBytes _ inner -> prValueOps ctx cfg env inner
+  MVar v -> prArgOps cfg env (MVarArg v)
+  MLit lit -> prArgOps cfg env (MLitArg lit)
+  MOp (MPrimOp name) args reps _
+    | name `elem` prPrimops
+    , prSingleIntRep (map repSpelling reps)
+    -> lowerClosurePrimop ctx env (MPrimOp name) args
+  MApp f args
+    | locKey f == prSelfK cfg -> prNestedOps ctx cfg env args
+  MPureRecCall f args depth _
+    | locKey f == prSelfK cfg
+    , depth >= 1 && depth <= maxPureRecDepth
+    -> prNestedOps ctx cfg env args
+  _ -> refuseGen "pureRec value shape"
+
+-- | Tail-position @$pureRec@ lowering: every path returns the
+-- word (@CLReturn@), loops back, or jumps to the abort block.
+-- Case arms dispatch on the scrutinee temporary with forward
+-- branches at an empty stack; a missing default aborts to the
+-- eager path (which reproduces the exact no-alternative fault).
+prTailOps :: MCtx -> PrCfg -> LEnv -> MstgExpr -> GenM [COp]
+prTailOps ctx cfg env expr = case expr of
+  MTick _ inner -> prTailOps ctx cfg env inner
+  MChargeBytes _ inner -> prTailOps ctx cfg env inner
+  MCase scrut binder (MPrimAlt trep) alts
+    | prIntWordRep (repSpelling trep) && prBinderIntRep binder -> do
+        scrutOps <- prValueOps ctx cfg env scrut
+        slot <- freshSlot SLong
+        (lits, mdef) <- liftEither (case prAltsShape alts of
+          Just x -> Right x
+          Nothing -> Left "production-rts: pureRec case alternatives")
+        let envB = extendEnvBinders [(binder, LWParam slot)] env
+            armEnv bs = extendEnvBinders [(b, LWParam slot) | b <- bs] envB
+            litArm (n, bs, bd) = do
+              lNext <- freshLabel "prn"
+              bodyOps <- prTailOps ctx cfg (armEnv bs) bd
+              pure ([CLoadLong slot, CPushLong n, CLCmp, CIfNe lNext]
+                    ++ bodyOps ++ [CLabel lNext])
+        armOps <- mapM litArm lits
+        defOps <- case mdef of
+          Just (bs, bd) -> prTailOps ctx cfg (armEnv bs) bd
+          Nothing -> pure [CGoTo (prAbortLabC cfg)]
+        pure (scrutOps ++ [CStoreLong slot] ++ concat armOps ++ defOps)
+  MApp f args
+    | locKey f == prSelfK cfg -> prLoopBackOps cfg env args
+  MPureRecCall f args depth _
+    | locKey f == prSelfK cfg
+    , depth >= 1 && depth <= maxPureRecDepth
+    -> prLoopBackOps cfg env args
+  MVar _ -> valueTail
+  MLit _ -> valueTail
+  MOp (MPrimOp name) _ reps _
+    | name `elem` prPrimops
+    , prSingleIntRep (map repSpelling reps) -> valueTail
+  _ -> refuseGen "pureRec tail shape"
+  where
+    valueTail = do
+      ops <- prValueOps ctx cfg env expr
+      pure (ops ++ [CLReturn])
+
+-- | The per-activation accounting at the @$pureRec@ loop head
+-- (see the note above): charge @cell[1]@ by one (capped at
+-- @1 << 26@), poll every transient gate once per 4096 charged
+-- steps, and decrement @f.fuel@ by one -- exhaustion aborts.
+-- No refill ever mints steps.  Every decline branches to the
+-- abort block at an empty stack; the charged total rides the
+-- long fuel temporary between the compares.
+prTickOps :: PrCfg -> GenM [COp]
+prTickOps cfg = do
+  lCont <- freshLabel "prc"
+  lFuel <- freshLabel "prf"
+  let ftmp = prFuelTmpC cfg
+      cell = prAbortC cfg
+      abortLab = prAbortLabC cfg
+      charge =
+        [ CLoadRef cell, CPushInt 1
+        , CLoadRef cell, CPushInt 1, CALoadI, CI2L
+        , CPushLong 1, CLAdd, CDup2, CStoreLong ftmp, CL2I
+        , CAStoreI ]
+      capLeg =
+        [ CLoadLong ftmp, CPushLong 67108864, CLCmp, CIfGt abortLab ]
+      pollSkip =
+        [ CLoadLong ftmp, CPushLong 4095, CLAnd
+        , CPushLong 0, CLCmp, CIfNe lFuel ]
+      pollLegs = pureRecPoll abortLab
+      fuelLeg =
+        [ CLabel lFuel
+        , CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CPushLong 1, CLSub, CDup2, CStoreLong ftmp
+        , CPutField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CLoadLong ftmp, CPushLong 0, CLCmp, CIfLe abortLab
+        , CLabel lCont ]
+  pure (charge ++ capLeg ++ pollSkip ++ pollLegs ++ fuelLeg)
+
+-- | Speculatively generate the @$pureRec@ sibling for one block:
+-- the gate first, then the body in its own slot supply; any
+-- refusal anywhere restores the input state and yields
+-- 'Nothing', so the eager block stands exactly.
+genPureRec :: MCtx -> CodeBind -> MstgExpr -> GenM (Maybe CMethod)
+genPureRec ctx cb body
+  | not (pureRecGate cb body) = pure Nothing
+  | otherwise = GenM (\st0 -> case runGenM gen st0 of
+      Left _ -> Right (Nothing, st0)
+      Right (mcm, st1) -> Right (mcm, st1))
+  where
+    gen = do
+      abortLab <- freshLabel "pra"
+      let nw = cbWords cb
+          loopLab = selfEntryLabel (cbLabel cb)
+          cfg0 = PrCfg
+            { prOwnerC = mcOwner ctx
+            , prNameC = pureRecName (cbLabel cb)
+            , prDescC = pureRecDesc nw
+            , prSelfK = locKey (cbIdent cb)
+            , prArityC = nw
+            , prDepthC = pureRecDepthSlot nw
+            , prAbortC = pureRecAbortSlot nw
+            , prFuelTmpC = -1
+            , prAbortLabC = abortLab
+            , prLoopLabC = loopLab
+            }
+          env0 = paramEnv ctx cb
+      (rawOps, kinds) <- withBodyGen (pureRecBase nw) (do
+        ftmp <- freshSlot SLong
+        let cfg = cfg0 { prFuelTmpC = ftmp }
+        tick <- prTickOps cfg
+        bodyOps <- prTailOps ctx cfg env0 body
+        pure (tick ++ bodyOps))
+      -- Mirror the @$direct@ backedge discipline: zero every
+      -- local in the prologue and again before each loop-back,
+      -- so every frame (the loop head's full frame first) sees
+      -- initialized locals on every predecessor path.
+      let zeroAll = concatMap initializeLocal kinds
+          withLoopInit [] = []
+          withLoopInit (op : rest)
+            | op == CGoTo loopLab = zeroAll ++ op : withLoopInit rest
+            | otherwise = op : withLoopInit rest
+          -- Arm the fiber's existing anti-retry cooldown (64)
+          -- before returning the dummy: the @$direct@ trial
+          -- declines while it is armed, so one bounded abort
+          -- is followed by a linear eager traversal (see the
+          -- note above).  No new per-fiber state.
+          abortOps = [ CLabel abortLab
+                     , CLoadRef 1, CPushInt 64
+                     , CPutField "ghcjvm/rts/Fiber" "jvmDirectCooldown" "I"
+                     , CLoadRef (prAbortC cfg0), CPushInt 0, CPushInt 1
+                     , CAStoreI, CPushLong 0, CLReturn ]
+          ops = zeroAll ++ [CLabel loopLab] ++ withLoopInit rawOps
+                ++ abortOps
+      -- Speculative contract: an oversized sibling must decline
+      -- here, never fail the module at assembly ('assembleMethod'
+      -- u2 checks). 'bodyTooLarge' overestimates by one extra
+      -- 'zeroAll' prologue, the safe direction (eager stands).
+      if bodyTooLarge (pureRecBase nw) kinds ops
+        then pure Nothing
+        else pure (Just CMethod
+          { cmName = prNameC cfg0
+          , cmDesc = prDescC cfg0
+          , cmAccess = 0x0011
+          , cmParamSlots = pureRecBase nw
+          , cmLocals = kinds
+          , cmOps = ops
+          })
+
+-- The entry check and each quantum boundary observe the same gates.
+pureRecPoll :: String -> [COp]
+pureRecPoll decline =
+  [ CLoadRef 1
+  , CInvokeStatic "ghcjvm/rts/JvmDirectSupport" "pureRecMustBail" "(Lghcjvm/rts/Fiber;)Z"
+  , CIfNe decline ]
+
+-- | The @$direct@ entry trial for a generated @$pureRec@
+-- sibling (see Note [Bounded pure-recursive $direct trial]):
+-- entry gates, one @tryEnterDirect@ grant, the invoke over the
+-- fiber's shared cell, the grant release, then delivery exactly
+-- as the eager @ResW@ arm delivers -- or fallthrough to the
+-- eager ops at the final label with the stack empty.
+pureRecTrialOps :: MCtx -> CodeBind -> GenM [COp]
+pureRecTrialOps ctx cb = do
+  lEager <- freshLabel "preager"
+  resSlot <- freshSlot SLong
+  abortSlot <- freshSlot SRef
+  let nw = cbWords cb
+      -- shouldEnter owns the direct-call switch and cooldown. The
+      -- shared poll checks the transient gates before the direct grant.
+      legs = [ CLoadRef 1
+             , CInvokeStatic "ghcjvm/rts/JvmDirectSupport" "shouldEnter" "(Lghcjvm/rts/Fiber;)Z"
+             , CIfEq lEager
+             , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+             , CPushLong 63, CLCmp, CIfLe lEager ]
+        ++ pureRecPoll lEager
+        ++ [ CLoadRef 1
+           , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterDirect" "()Z"
+           , CIfEq lEager ]
+      wordLoads = concatMap (\i -> [CLoadLong (wParamSlot i)]) [0 .. nw - 1]
+      invoke = [CLoadRef 0, CLoadRef 1] ++ wordLoads
+        ++ [ CPushInt maxPureRecDepth
+           , CLoadRef 1
+           , CInvokeVirtual "ghcjvm/rts/Fiber" "pureAbortCell" "()[I"
+           , CStoreRef abortSlot, CLoadRef abortSlot
+           , CInvokeVirtual (mcOwner ctx) (pureRecName (cbLabel cb))
+               (pureRecDesc nw)
+           , CStoreLong resSlot
+           , CLoadRef 1
+           , CInvokeVirtual "ghcjvm/rts/Fiber" "leaveDirect" "()V"
+           , CLoadRef abortSlot, CPushInt 0, CALoadI, CIfNe lEager ]
+  pure (legs ++ invoke ++ deliverW [CLoadLong resSlot] ++ [CLabel lEager])
 
 -- | Syntactic free variables (by key), with bound keys removed.
 --
@@ -7430,6 +7972,12 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
   vals <- litVals
   case scrut of
     MApp {} -> viaReturn vals
+    -- A pureRec-minted saturated call in scrutinee position rides
+    -- the same return point as 'MApp': 'lowerTail' depth/rep-validates
+    -- it and delegates to the exact saturated transfer. Without this
+    -- arm the eager @$direct@ (and hence the @$pureRec@ abort rerun)
+    -- refuses the nested-call shape the sibling exists for.
+    MPureRecCall {} -> viaReturn vals
     MCase {} -> viaReturn vals
     MLet {} -> viaReturn vals
     MLetNoEscape {} -> viaReturn vals
@@ -7723,7 +8271,7 @@ fillRet :: MCtx -> Int -> String -> LEnv -> (LEnv -> GenM [COp]) -> GenM ()
 fillRet ctx label name env gen = do
   let fullName = mcMod ctx ++ "." ++ name
   (ops, kinds) <- withBodyGen 2 (gen env)
-  recordBlock (GenBlock label 0 0 fullName ResR 2 ops kinds Nothing Nothing)
+  recordBlock (GenBlock label 0 0 fullName ResR 2 ops kinds Nothing Nothing Nothing)
 
 -- | Standard non-tail prelude: allocate the continuation, reserve,
 -- push saves and the continuation. Returns the prelude ops; the
@@ -7874,6 +8422,21 @@ lowerTail ctx env expr res = case expr of
     | res == ResW -> deliverW <$> lowerClosurePrimop ctx env op args
     | otherwise -> refuseGen ("primop in reference position " ++ show op ++ " " ++ show (map repSpelling reps))
   MApp callee args -> lowerAppTail ctx env callee args res
+  -- Eager fallback for pureRec-minted calls (the abort rerun of
+  -- Note [Bounded pure-recursive siblings ($pureRec)] and every
+  -- non-admitted shape): depth-valid calls delegate to the exact
+  -- saturated transfer, which re-validates arity, lanes, void
+  -- formals and result shape; the claimed reps are never trusted
+  -- beyond vocabulary.  Out-of-bound depth or a bogus rep
+  -- spelling refuses fail-closed before any transfer.
+  MPureRecCall callee args depth reps -> do
+    _ <- liftEither (if depth >= 1 && depth <= maxPureRecDepth
+      then Right ()
+      else Left ("production-rts: pureRec depth " ++ show depth
+        ++ " outside [1," ++ show maxPureRecDepth
+        ++ "] (bounded pureRec bailout)"))
+    _ <- liftEither (mapM (repValid . repSpelling) reps)
+    lowerAppTail ctx env callee args res
   MCase scrut binder ty alts -> lowerCaseTail ctx env scrut binder ty alts res
   MLet isRec binds body -> lowerLetTail ctx env isRec False binds body res
   MLetNoEscape rec binds body -> lowerLetTail ctx env rec True binds body res
@@ -10659,7 +11222,7 @@ recValueThunk ctx envR dest binder rhs found = do
     { gbLabel = lab, gbWords = nw, gbRefs = nr
     , gbName = localName ctx (binderIdent binder), gbRes = ResR
     , gbKind = 6, gbOps = bodyOps, gbLocals = bodyLocals
-    , gbUnboxed = Nothing, gbLeaf = Nothing }
+    , gbUnboxed = Nothing, gbLeaf = Nothing, gbPureRec = Nothing }
   wordLoads <- mapM (thunkWordLoad ctx envR) (map snd wordCaps)
   refLoads <- mapM (thunkRefLoad ctx) (map snd refCaps)
   let infoLoad = [ CLoadRef 0
@@ -10937,7 +11500,7 @@ lowerThunk ctx env binder rhs found = do
         { gbLabel = lab, gbWords = nw, gbRefs = nr
         , gbName = localName ctx (binderIdent binder), gbRes = ResR
         , gbKind = 6, gbOps = bodyOps, gbLocals = bodyLocals
-        , gbUnboxed = Nothing, gbLeaf = Nothing }
+        , gbUnboxed = Nothing, gbLeaf = Nothing, gbPureRec = Nothing }
       wordLoads <- mapM (thunkWordLoad ctx env) (map snd wordCaps)
       refLoads <- mapM (thunkRefLoad ctx) (map snd refCaps)
       s <- freshSlot SRef
@@ -25884,6 +26447,29 @@ directDesc nw nr =
   "(Lghcjvm/rts/Fiber;" ++ concat (replicate nw "J")
     ++ concat (replicate nr "Ljava/lang/Object;") ++ ")I"
 
+-- | Instance @$pureRec@ worker name and descriptor for a label
+-- (see Note [Bounded pure-recursive $direct trial]): the sibling
+-- carries the @$direct@ word lanes, then an @int@ depth budget and
+-- the shared @int[]@ abort\/step cell, and returns one raw word.
+pureRecName :: Int -> String
+pureRecName label = "b" ++ show label ++ "$pureRec"
+
+pureRecDesc :: Int -> String
+pureRecDesc nw =
+  "(Lghcjvm/rts/Fiber;" ++ concat (replicate nw "J") ++ "I[I)J"
+
+-- | Java slot of the @$pureRec@ depth parameter (instance layout:
+-- this@0, fiber@1, words from 2, then depth, then the abort cell).
+pureRecDepthSlot :: Int -> Int
+pureRecDepthSlot nw = 2 + 2 * nw
+
+pureRecAbortSlot :: Int -> Int
+pureRecAbortSlot nw = 3 + 2 * nw
+
+-- | First free slot after @$pureRec@ parameters.
+pureRecBase :: Int -> Int
+pureRecBase nw = 4 + 2 * nw
+
 -- | Generate a body with a fresh slot supply, returning ops and slots.
 withBodyGen :: Int -> GenM [COp] -> GenM ([COp], [(Int, SlotType)])
 withBodyGen base gen = withBody base gen
@@ -25935,7 +26521,7 @@ data COp
   | CNewByteArray | CAStoreByte
   | CNewLongArray
   | CNewRefArray String
-  | CALoadW | CAStoreW | CALoadR | CAStoreR | CALoadI
+  | CALoadW | CAStoreW | CALoadR | CAStoreR | CALoadI | CAStoreI
   | CInvokeStatic String String String
   | CInvokeVirtual String String String
   | CInvokeSpecial String String String
@@ -25945,7 +26531,7 @@ data COp
   | CDAdd | CDSub | CDMul | CDDiv | CDCmpL | CDCmpG
   | CL2I | CI2L
   | CL2F | CL2D | CF2L | CD2L | CF2D | CD2F
-  | CIReturn | CAReturn | CReturn
+  | CIReturn | CAReturn | CReturn | CLReturn
   | CLdcCondy String String String
   | CFault Int String
   deriving (Eq, Show)
@@ -26050,6 +26636,7 @@ stackDelta op = case op of
   CAStoreW -> Right (-4)
   CALoadR -> Right (-1)
   CALoadI -> Right (-1)
+  CAStoreI -> Right (-3)
   CAStoreR -> Right (-3)
   CInvokeStatic _ _ desc -> do
     args <- argWords desc
@@ -26093,6 +26680,7 @@ stackDelta op = case op of
   CIReturn -> Right (-1)
   CAReturn -> Right (-1)
   CReturn -> Right 0
+  CLReturn -> Right (-2)
   CLdcCondy _ _ _ -> Right 1
   CFault _ _ -> Right 0
   where
@@ -26165,6 +26753,7 @@ opSize off op = case op of
   CAStoreW -> 1
   CALoadR -> 1
   CALoadI -> 1
+  CAStoreI -> 1
   CAStoreR -> 1
   CInvokeStatic _ _ _ -> 3
   CInvokeVirtual _ _ _ -> 3
@@ -26205,6 +26794,7 @@ opSize off op = case op of
   CIReturn -> 1
   CAReturn -> 1
   CReturn -> 1
+  CLReturn -> 1
   CLdcCondy _ _ _ -> 3
   CFault s _ -> Closure.localSlotSize s + 7
 
@@ -26407,20 +26997,35 @@ workerFrame pool owner cm = do
   let suffix = drop (length "(Lghcjvm/rts/Fiber;") (cmDesc cm)
       nw = length (takeWhile (== 'J') suffix)
       nr = cmParamSlots cm - instanceBase nw 0
-  if nr < 0 || cmDesc cm /= directDesc nw nr || cmAccess cm .&. 8 /= 0
+      isDirect = nr >= 0 && cmDesc cm == directDesc nw nr
+      -- Note [pureRec worker frames]: the @$pureRec@ sibling carries
+      -- the @$direct@ word lanes, then an @int@ depth and an @int[]@
+      -- abort cell (see 'pureRecDesc'); its frame declares exactly
+      -- those parameter types (the array class, not @Object@) ahead
+      -- of the same sorted locals.  Every other descriptor keeps
+      -- the exact @$direct@ validation above.
+      isPureRec = cmDesc cm == pureRecDesc nw
+        && cmParamSlots cm == pureRecBase nw
+  if (not isDirect && not isPureRec) || cmAccess cm .&. 8 /= 0
     then Left ("production-rts: invalid worker frame " ++ cmName cm)
     else pure ()
   (thisIdx, pool1) <- internClass owner pool
   (fiberIdx, pool2) <- internClass "ghcjvm/rts/Fiber" pool1
   (objIdx, pool3) <- internClass "java/lang/Object" pool2
+  (arrIdx, pool4) <- if isPureRec
+    then internClass "[I" pool3
+    else Right (0, pool3)
   let object i = 7 : putU2 i
       local (_, SInt) = [1]
       local (_, SLong) = [4]
       local (_, SRef) = object objIdx
+      refTypes
+        | isPureRec = [[1], object arrIdx]
+        | otherwise = replicate nr (object objIdx)
       types = [object thisIdx, object fiberIdx] ++ replicate nw [4]
-        ++ replicate nr (object objIdx) ++ map local (sortOn fst (cmLocals cm))
+        ++ refTypes ++ map local (sortOn fst (cmLocals cm))
   Closure.checkU2Limit "production-rts: frame locals" (length types)
-  pure (types, pool3)
+  pure (types, pool4)
 
 -- | Encoder walk state. Frames are collected as @(offset, delta,
 -- append?)@ specs and encoded after the pool is complete (frame bytes
@@ -26513,6 +27118,9 @@ checkReturn off op st = case op of
   CReturn ->
     if walkDepth st == 0 then Right st
     else Left ("production-rts: bad stack at return " ++ show off)
+  CLReturn ->
+    if walkDepth st == 0 then Right st
+    else Left ("production-rts: bad stack at lreturn " ++ show off)
   CFault _ _ ->
     if walkDepth st == 0 then Right st
     else Left ("production-rts: bad stack at fault " ++ show off)
@@ -26681,6 +27289,7 @@ encodeOpAt off op labelAt pool = case op of
   CAStoreW -> Right ([0x50], pool, [])
   CALoadR -> Right ([0x32], pool, [])
   CALoadI -> Right ([0x2E], pool, [])
+  CAStoreI -> Right ([0x4F], pool, [])
   CAStoreR -> Right ([0x53], pool, [])
   CInvokeStatic owner name desc -> do
     (idx, pool1) <- methodRef pool owner name desc
@@ -26727,6 +27336,7 @@ encodeOpAt off op labelAt pool = case op of
   CIReturn -> Right ([0xAC], pool, [])
   CAReturn -> Right ([0xB0], pool, [])
   CReturn -> Right ([0xB1], pool, [])
+  CLReturn -> Right ([0xAD], pool, [])
   CLdcCondy unit modName symbol -> do
     (dynIdx, pool1) <- internCondy pool unit modName symbol
     (bytes, pool2) <- shortLdcPool 0x12 dynIdx pool1
