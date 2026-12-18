@@ -53,7 +53,7 @@ import qualified GHC as G
 import GHC.Data.OsPath (unsafeEncodeUtf)
 import GHC.Driver.Config.Finder (initFinderOpts)
 import GHC.Driver.Env
-  ( hsc_FC, hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger
+  ( hsc_FC, hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger, hsc_tmpfs
   , hscSetActiveUnitId, hscSetFlags, mainModIs, setModuleGraph )
 import GHC.Data.Graph.Directed (SCC (..))
 import GHC.Driver.Downsweep (downsweepThunk, summariseFile)
@@ -70,7 +70,8 @@ import GHC.Driver.Session.Units (initMulti)
 import GHC.ResponseFile (escapeArgs)
 import qualified Data.List.NonEmpty as NE
 import GHC.Driver.Session
-  ( DynFlags (..)
+  ( DumpFlag (Opt_D_dump_cmm_from_stg)
+  , DynFlags (..)
   , GeneralFlag (..)
   , GhcMode (..)
   , allNonDeprecatedFlags
@@ -136,7 +137,9 @@ import GHC.Tc.Errors.Types (ArgOrResult (..), IllegalForeignTypeReason (..), TcR
 import GHC.Tc.Gen.Foreign (normaliseFfiType, tcForeignExports', tcForeignImports')
 import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
 import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
-import GHC.Utils.Outputable (ppr, text, (<+>))
+import qualified GHC.Data.Stream as Stream
+import qualified GHC.StgToCmm as StgToCmm
+import GHC.Utils.Outputable (pdoc, ppr, text, (<+>))
 import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Utils.Misc (nubSort)
 import GHC.Utils.Panic (GhcException (..), assertPpr, throwGhcExceptionIO)
@@ -146,7 +149,9 @@ import GHC.Driver.Config.Logger (initLogFlags)
 import GHC.Driver.Errors (printOrThrowDiagnostics)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (MessageClass (MCDiagnostic, MCDump), Severity (SevError), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
-import GHC.Utils.Logger (defaultLogActionWithHandles, pushLogHook, setLogFlags)
+import GHC.Utils.Logger
+  ( DumpFormat (FormatCMM), defaultLogActionWithHandles, logHasDumpFlag
+  , pushLogHook, putDumpFileMaybe, setLogFlags )
 import System.IO (IOMode (WriteMode), hFlush, hPutStr, stderr, withFile)
 import System.IO.Error (isDoesNotExistError)
 import GHC.Types.SourceError (throwErrors)
@@ -752,7 +757,11 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     -- and file selection, changing only the handle for in-stream dumps
     -- in sessions that request Final STG. Progress and diagnostics keep
     -- their normal channels. The hook lives only in this runGhc session.
+    -- See Note [Native Cmm diagnostics on JVM no-link builds].
+    -- The explicit native dump selector is confined to file-output
+    -- compilation. Keep the default stdout there for dump consumers.
     if "-ddump-stg-final" `elem` dynFlags
+       || ("-ddump-cmm-from-stg" `elem` dynFlags && "-fasm" `notElem` dynFlags)
       then pushLogHookM $ \previous opts cls -> case cls of
         MCDump -> defaultLogActionWithHandles stderr stderr opts cls
         _ -> previous opts cls
@@ -2196,7 +2205,7 @@ installCaptureHook :: String -> [String] -> IORef [ForeignRow] -> IORef [(String
 installCaptureHook optArg opts foreignRows pending failures =
   modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just (hook e)}})
   where
-    hook hookEnv cfg _ipm tycons _ccs binds = do
+    hook hookEnv cfg ipm tycons ccs binds = do
       let this = stgToCmmThisModule cfg
           plainName = moduleNameString (moduleName this)
           -- See Note [MHU frozen unit groups in capture]: with
@@ -2230,7 +2239,25 @@ installCaptureHook optArg opts foreignRows pending failures =
               case enforceLintBoundary "capture" True (renameShadowedLocals bound) of
                 Left errs -> record failures (name, map lintText errs)
                 Right checked -> record pending (name, checked)
+      -- See Note [Cmm dumps during JVM capture].
+      let logger = hsc_logger hookEnv
+      when (logHasDumpFlag logger Opt_D_dump_cmm_from_stg) $ do
+        let groups = StgToCmm.codeGen logger (hsc_tmpfs hookEnv) cfg ipm tycons ccs binds
+            dumpGroup group = unless (null group) $
+              putDumpFileMaybe logger Opt_D_dump_cmm_from_stg
+                "Cmm produced by codegen" FormatCMM (pdoc (stgToCmmPlatform cfg) group)
+        _ <- Stream.consume groups Stream.liftEff (liftIO . dumpGroup)
+        pure ()
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
+
+-- Note [Cmm dumps during JVM capture]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC.Driver.Main.doCodeGen normally prints each group emitted by the
+-- STG hook. Our hook emits no groups since the JVM backend consumes STG
+-- directly. For an explicit dump, run GHC's code generator on the same
+-- inputs and print its groups as they arrive. Consume the stream with
+-- the enclosing deterministic unique supply. Do not feed these diagnostic
+-- groups to the native pipeline or change the LF infos used for capture.
 
 -- | Include boot sources even though they contribute no archive member.
 graphSourcePaths :: ModuleGraph -> [FilePath]

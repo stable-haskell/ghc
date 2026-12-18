@@ -29,6 +29,37 @@ class W299Base(unittest.TestCase):
     def unit(self, name, text):
         (self.root / name).write_text(text)
 
+class CmmDumpArgs(W299Base):
+    def translate(self, args):
+        parsed = ad.compile_arguments(args, production_lane=True)
+        return self.prod(ad._production_strip_inert(ad.restore_no_link_make(args, parsed)))
+
+    def test_regression_multimod_compile_filter(self):
+        args = ["--make", "Foo", "-fasm", "-O2", "-c", "-ddump-cmm-from-stg"]
+        actual = self.translate(args)
+        self.assertEqual(actual[-5:], ["Foo.hs", *args[2:]])
+        self.assertIn("--target=jvm", actual)
+        self.assertNotIn("--entry", actual)
+
+    def test_positive_reversed_flags(self):
+        flags = ["-ddump-cmm-from-stg", "-c", "-fasm"]
+        actual = self.translate([*flags, "Foo.hs"])
+        self.assertEqual(actual[-4:], [*flags, "Foo.hs"])
+
+    def test_negative_native_assembly_outside_dump(self):
+        for flags in (["-c"], ["-ddump-cmm-from-stg"],
+                      ["-c", "-fno-code", "-ddump-cmm-from-stg"],
+                      ["-c", "-ddump-cmm-from-stgx"]):
+            args = ["--make", "Foo.hs", "-fasm", *flags]
+            with self.subTest(flags=flags):
+                with self.assertRaises(ad.AdapterError):
+                    ad.compile_arguments(args, production_lane=True)
+                with self.assertRaises(ValueError):
+                    self.prod(args)
+        with self.assertRaises(ad.AdapterError):
+            ad.compile_arguments(["-c", "-fasm", "-ddump-cmm-from-stg", "Foo.hs"])
+
+
 class W299Backpack(W299Base):
     def test_regression_compile_shape_elaborates_once(self):
         # Concrete contract (astra69): compile shapes elaborate for

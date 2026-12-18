@@ -2769,7 +2769,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-ddump-deriv", "-ddump-dmdanal", "-ddump-ds"
                           , "-ddump-exitify", "-ddump-parsed-ast", "-ddump-prep"
                           , "-ddump-rn", "-ddump-rn-ast", "-ddump-rule-firings"
-                          , "-ddump-rule-rewrites", "-ddump-rules", "-ddump-spec"
+                          , "-ddump-rule-rewrites", "-ddump-cmm-from-stg", "-ddump-rules", "-ddump-spec"
                           , "-ddump-splices", "-ddump-tc", "-ddump-tc-ast"
                           , "-ddump-to-file", "-ddump-stg-final", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"
                           , "-dno-typeable-binds"
@@ -5089,6 +5089,16 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
     finish cfg inputs rest = case pkgBad cfg of
       Just e -> Left e
       Nothing
+        -- Note [Native Cmm diagnostics on JVM no-link builds]
+        -- The pinned backend can dump Cmm before JVM code generation.
+        -- Permit its native selector only for this diagnostic on an
+        -- explicit JVM compile, where stdout cannot carry an artifact.
+        | "-fasm" `elem` ccFrontendFlags (mkCfg cfg)
+          && (typecheckOnly || not (mkCompileOnly cfg) || mkEntrySet cfg
+              || mkTargetsRev cfg /= ["jvm"] || ccOut (mkCfg cfg) == Just "-"
+              || not (null (mkUnitsRev cfg))
+              || "-ddump-cmm-from-stg" `notElem` ccFrontendFlags (mkCfg cfg)) ->
+            Left "-fasm requires JVM -c -ddump-cmm-from-stg"
         -- See Note [Goal 0037 -no-hs-main compile-only lane]: the
         -- final mode must be compile-only library compilation
         -- over Haskell roots only; link/entry, bare (no -c) and
@@ -5186,7 +5196,7 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       -- token only, --make door only; the typecheck-only parser
       -- keeps refusing it as an unknown flag.  Final-mode gating
       -- happens at 'finish' above.
-      | not typecheckOnly && arg == "-no-hs-main" =
+      | not typecheckOnly && arg `elem` ["-no-hs-main", "-fasm"] =
           go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [arg]}}) inputs rest
       -- See Note [Goal 0037 testsuite implicit executable output]:
       -- exact token only, --make door only (never the typecheck-only

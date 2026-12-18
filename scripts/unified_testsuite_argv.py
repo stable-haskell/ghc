@@ -298,7 +298,7 @@ _FRONTEND_F = frozenset({
     "-ddump-deriv", "-ddump-dmdanal", "-ddump-ds",
     "-ddump-exitify", "-ddump-parsed-ast", "-ddump-prep",
     "-ddump-rn", "-ddump-rn-ast", "-ddump-rule-firings",
-    "-ddump-rule-rewrites", "-ddump-rules", "-ddump-spec",
+    "-ddump-rule-rewrites", "-ddump-cmm-from-stg", "-ddump-rules", "-ddump-spec",
     "-ddump-splices", "-ddump-tc", "-ddump-tc-ast",
     "-ddump-to-file", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques",
     "-dno-typeable-binds",
@@ -1948,6 +1948,7 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     deferred_trust_error = None
     output = None
     compile_only = False
+    asm_seen = cmm_dump_seen = False
     no_code = False
     code_mode = None  # last of "-fobject-code" / byte-code selectors
     byte_token = None
@@ -2437,6 +2438,11 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             if index >= len(argv):
                 raise _fail(token, f"{token} needs an operand value")
             preserved.extend([token, _check_pair_operand(argv[index], token)])
+        elif token in ("-fasm", "-ddump-cmm-from-stg"):
+            # See Note [Native Cmm diagnostics on JVM no-link builds].
+            asm_seen |= token == "-fasm"
+            cmm_dump_seen |= token == "-ddump-cmm-from-stg"
+            preserved.append(token)
         elif token in ("-ddump-hi", "-ddump-mstg", "-ddump-stg-final"):
             preserved.append(token)
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token) \
@@ -2598,6 +2604,8 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     if "-fwrite-interface" in preserved and not no_code:
         raise _fail("-fwrite-interface",
                     "-fwrite-interface needs the -fno-code lane")
+    if asm_seen and (not compile_only or not cmm_dump_seen or no_code or output == "-"):
+        raise _fail("-fasm", "requires -c -ddump-cmm-from-stg on the JVM lane")
     if no_code and "-fobject-code" in preserved:
         raise _fail("-fobject-code", "-fno-code lane refuses "
                     "-fobject-code (typecheck-only lane)")

@@ -3580,6 +3580,7 @@ def compile_arguments(argv: list[str],
     backpack_stem = None
     backpack_outputdir_seen = False
     fno_code_seen = False
+    asm_seen = cmm_dump_seen = False
     object_code_seen = False
     c_dialect_seen = False
     no_hs_main_seen = False
@@ -3717,6 +3718,11 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact type-printing toggle
         elif arg in _DIAGNOSTIC_TOGGLES:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
+        elif production_lane and arg in ("-fasm", "-ddump-cmm-from-stg"):
+            # See Note [Native Cmm diagnostics on JVM no-link builds].
+            asm_seen |= arg == "-fasm"
+            cmm_dump_seen |= arg == "-ddump-cmm-from-stg"
+            forwarded.append(arg)
         elif arg == _OBJECT_CODE_FLAG:
             # See Note [Adapter -fobject-code production mode]:
             # exact compiled-mode selector rides verbatim, in order;
@@ -4971,6 +4977,9 @@ def compile_arguments(argv: list[str],
         forwarded.insert(0, '--make')
     if deferred_trust_error is not None:
         raise AdapterError(deferred_trust_error)
+    if asm_seen and (not compile_only or not cmm_dump_seen
+                     or fno_code_seen or backpack_seen or output == "-"):
+        raise AdapterError("-fasm requires -c -ddump-cmm-from-stg on the JVM lane")
     if object_code_seen and fno_code_seen:
         # See Note [Adapter -fobject-code production mode]: the
         # typecheck-only lane refuses the compiled-mode selector in
