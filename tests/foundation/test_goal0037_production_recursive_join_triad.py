@@ -328,7 +328,22 @@ class ProductionRecursiveJoinTriadTest(InstalledCompilerFixture):
             cjar, cland,
             "hs/ghc-internal/GHC/Internal/Bignum/Backend/Native.class",
             "hs.ghc-internal.GHC.Internal.Bignum.Backend.Native")
-        self.assertTrue(join_cycles(native, canonical=True))
+        cycles = join_cycles(native, canonical=True)
+        self.assertTrue(cycles)
+        # Follow the actual loop targets. Under the old lowering a
+        # continuation separates the borrow calculation and the write.
+        targets = {target for _, target in cycles}
+        fused = set()
+        for seg in settled.SettledLoopTriadTest._segments(native):
+            match = re.search(r"\bb(\d+)\$direct\(", seg[0])
+            if match and int(match.group(1)) in targets:
+                text = _seg_text(seg)
+                if ("Fiber.pushContinuation:" not in text and
+                        all(op in text for op in ("ByteArrayOps.indexWord",
+                                                  "Long.compareUnsigned",
+                                                  "ByteArrayOps.writeWord"))):
+                    fused.add(int(match.group(1)))
+        self.assertEqual(fused, targets, "carry still returns through a continuation")
         self.assertEqual(knot_methods(native, "ByteArrayOps.indexWord", "ByteArrayOps.sizeof"), 0)
 
     def test_negative_escaped_partial_worker_declines(self):

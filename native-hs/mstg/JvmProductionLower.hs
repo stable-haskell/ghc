@@ -4343,6 +4343,14 @@ data GenSt = GenSt
   -- when eligible for a same-block backedge (see Note [Same-block
   -- tail backedges]).  Cleared by 'withBody' everywhere else.
   , gsCurrentBlock :: Maybe (Int, Int, Int)
+  -- | Fused word-carry multi-case lowering enabled for the body
+  -- attempt in flight (see Note [Fused word-carry size fallback] at
+  -- 'withBody').  True except inside a size-fallback retry.
+  , gsCarryFuse :: Bool
+  -- | A carry fusion fired inline in the innermost body attempt in
+  -- flight.  Reset and restored by 'withBody', so fusions inside a
+  -- nested block (its own method) never count for the enclosing one.
+  , gsCarryFired :: Bool
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4389,15 +4397,47 @@ freshSlot kind = GenM (\st ->
   in Right (slot, st { gsSlots = slot + slotSize kind
                      , gsSlotKinds = (slot, kind) : gsSlotKinds st }))
 
--- | Run a body generator with a fresh slot supply starting at the
--- given base, capturing used slots and restoring the outer supply.
-withBody :: Int -> GenM a -> GenM (a, [(Int, SlotType)])
+-- Note [Fused word-carry size fallback]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A synchronous carry and its arm can each fit in separate methods
+-- even if the merged body exceeds code_length or max_locals. Check
+-- the widened layout with the same prologue as the assembler. A
+-- backedge can add more initialisers later, so emitBody checks again
+-- after inserting them.
+--
+-- Every body (including a return continuation) starts with its own
+-- slot supply and fusion marker. If this body fused a carry and no
+-- longer fits, replay from its immutable input state. That discards
+-- the first attempt's blocks, labels and slots together. Disable
+-- fusion throughout the replay, including nested bodies, to avoid
+-- exponential retries. Restore the enclosing body's marker on exit.
+-- Ordinary lowering failures propagate. The assembler still rejects
+-- an oversized unfused body.
+bodyTooLarge :: Int -> [(Int, SlotType)] -> [COp] -> Bool
+bodyTooLarge base kinds ops =
+  base + sum (map (slotSize . snd) kinds) > 65535
+  || endOffset (layoutOps (widenBranches
+       (concatMap initializeLocal kinds ++ ops))) > 65535
+
+-- | Run a body with a fresh slot supply. See Note [Fused word-carry size fallback].
+withBody :: Int -> GenM [COp] -> GenM ([COp], [(Int, SlotType)])
 withBody base (GenM run) = GenM (\st ->
-  case run (st { gsSlots = base, gsSlotKinds = [], gsCurrentBlock = Nothing }) of
+  let stIn = st { gsSlots = base, gsSlotKinds = []
+                , gsCurrentBlock = Nothing, gsCarryFired = False }
+      finish stF = stF { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
+                       , gsCurrentBlock = gsCurrentBlock st
+                       , gsCarryFired = gsCarryFired st
+                       , gsCarryFuse = gsCarryFuse st }
+  in case run stIn of
     Left why -> Left why
-    Right (a, st1) -> Right ((a, reverse (gsSlotKinds st1)),
-      st1 { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
-          , gsCurrentBlock = gsCurrentBlock st }))
+    Right (a, st1) ->
+      let kinds = reverse (gsSlotKinds st1)
+      in if gsCarryFuse stIn && gsCarryFired st1 && bodyTooLarge base kinds a
+           then case run stIn { gsCarryFuse = False } of
+             Left why -> Left why
+             Right (a2, st2) -> Right
+               ((a2, reverse (gsSlotKinds st2)), finish st2)
+           else Right ((a, kinds), finish st1))
 
 -- | Loop-head label for a same-block backedge (see Note
 -- [Same-block tail backedges]): @"bent" ++ show lab@.
@@ -4603,7 +4643,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- Seeds are stored newest-first (reversed once here); 'allocLabel'
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
-      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False Nothing
+      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False Nothing True False
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
@@ -5150,10 +5190,6 @@ emitBody ctx localWorker cb = do
       -- by the assembler's checks exactly as before.
       -- A stack map has at most one frame per bytecode offset.
       -- The size bound therefore also bounds the number of frames.
-      directTooLarge kinds ops =
-        let placed = layoutOps (widenBranches (concatMap initializeLocal kinds ++ ops))
-        in endOffset placed > 65535
-           || instanceBase nw nr + sum (map (slotSize . snd) kinds) > 65535
       lowerOnce elig = do
         (ops0, kinds) <- withBodyGen (instanceBase nw nr)
           (if elig
@@ -5179,7 +5215,7 @@ emitBody ctx localWorker cb = do
   (ops, kinds) <- GenM (\st0 -> case runGenM (lowerOnce eligible) st0 of
     Left why -> Left why
     Right ((opsA, kindsA, backedged), st1)
-      | backedged && directTooLarge kindsA opsA ->
+      | backedged && bodyTooLarge (instanceBase nw nr) kindsA opsA ->
           case runGenM (lowerOnce False) st0 of
             Left why -> Left why
             Right ((opsB, kindsB, _), st2) -> Right ((opsB, kindsB), st2)
@@ -6317,26 +6353,63 @@ lowerFpDecode ctx env op args reps = case op of
 -- 'statePrimop'); any other list, or an arity other than two,
 -- refuses fail-closed. A reference-lane or unbound operand
 -- refuses in 'lowerWArg'.
+-- | The two-result word-carry family: primop name and exact
+-- declared result reps (void-filtered spellings), shared by
+-- 'lowerCarryCore' admission and the fused multi-case lane
+-- (Note [Fused word-carry scrutinee in a multi case]).
+carryFamReps :: [(String, [String])]
+carryFamReps =
+  [ ("plusWord2#", ["word", "word"])
+  , ("addWordC#", ["word", "int"])
+  , ("subWordC#", ["word", "int"])
+  , ("timesWord2#", ["word", "word"]) ]
+
 lowerCarryOps :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
               -> Maybe (GenM [COp])
-lowerCarryOps ctx env op args reps = case op of
-  MPrimOp name
-    | name `elem` famNames -> Just (lowerFam name)
-  _ -> Nothing
+lowerCarryOps ctx env op args reps =
+  lowerCarryCore ctx env op args reps (storeAt 0) (storeAt 1)
   where
-    famNames = ["plusWord2#", "addWordC#", "subWordC#", "timesWord2#"]
-    physical = filter (not . isVoidRep) (map repSpelling reps)
-    expectedReps name
-      | name == "addWordC#" || name == "subWordC#" = ["word", "int"]
-      | otherwise = ["word", "word"]
-    storeW :: Int -> [COp] -> [COp]
-    storeW ix vals =
+    storeAt ix vals =
       [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J", CPushInt ix ]
         ++ vals ++ [CAStoreW]
-    lowerFam name = do
-      _ <- liftEither (if physical == expectedReps name then Right ()
+
+-- | The fused multi-case twin of 'lowerCarryOps' (see Note [Fused
+-- word-carry scrutinee in a multi case] at 'lowerMultiSingleTail'):
+-- the identical scalar emission, but both results are stored into
+-- the caller's two fresh long slots (first, then second result)
+-- instead of @Fiber.w[0]@ \/ @Fiber.w[1]@, leaving the operand
+-- stack empty and touching no fiber register. The caller owns
+-- slot allocation, so the arm binders can be bound to those exact
+-- slots before the body is lowered. 'Nothing' is exactly
+-- 'lowerCarryOps' non-recognition (outside the family); a
+-- recognised but malformed call refuses inside the shared core,
+-- as before.
+lowerCarryToSlots :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                  -> [Int] -> Maybe (GenM [COp])
+lowerCarryToSlots ctx env op args reps slots = case slots of
+  [slot0, slot1] -> lowerCarryCore ctx env op args reps
+    (\vals -> vals ++ [CStoreLong slot0])
+    (\vals -> vals ++ [CStoreLong slot1])
+  _ -> Nothing
+
+-- | Shared scalar core of 'lowerCarryOps' \/ 'lowerCarryToSlots':
+-- the two sinks store the first and second computed results
+-- (pinned primop order, carry\/borrow flags widened). Both sinks
+-- leave the operand stack empty; admission (exact declared reps,
+-- arity two) is identical for either destination.
+lowerCarryCore :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+               -> ([COp] -> [COp]) -> ([COp] -> [COp])
+               -> Maybe (GenM [COp])
+lowerCarryCore ctx env op args reps store0 store1 = case op of
+  MPrimOp name
+    | Just expected <- lookup name carryFamReps -> Just (lowerFam name expected)
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    lowerFam name expected = do
+      _ <- liftEither (if physical == expected then Right ()
         else Left ("production-rts: " ++ name ++ " declares result reps "
-          ++ show reps ++ ", want " ++ show (expectedReps name)
+          ++ show reps ++ ", want " ++ show expected
           ++ " (" ++ closureCoverage ++ ")"))
       case args of
         [a1, a2] -> do
@@ -6358,12 +6431,12 @@ lowerCarryOps ctx env op args reps = case op of
                      , CStoreLong hiSlot
                      , CLoadLong xSlot, CLoadLong ySlot, CLMul
                      , CStoreLong loSlot ]
-                  ++ storeW 0 [CLoadLong hiSlot]
-                  ++ storeW 1 [CLoadLong loSlot]
+                  ++ store0 [CLoadLong hiSlot]
+                  ++ store1 [CLoadLong loSlot]
                 , st))
             _ -> do
               -- Only plusWord2# \/ addWordC# \/ subWordC# remain
-              -- (famNames guard).
+              -- ('carryFamReps' guard).
               rSlot <- freshSlot SLong
               fSlot <- freshSlot SLong
               let isSub = name == "subWordC#"
@@ -6385,8 +6458,8 @@ lowerCarryOps ctx env op args reps = case op of
                   ++ [CLoadLong xSlot, CLoadLong ySlot, arith
                     , CStoreLong rSlot]
                   ++ flagOps ++ [CStoreLong fSlot]
-                  ++ storeW 0 firstOps
-                  ++ storeW 1 secondOps
+                  ++ store0 firstOps
+                  ++ store1 secondOps
                 , st))
         _ -> refuseGen (name ++ " arity: want 2, saw "
           ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
@@ -6829,9 +6902,84 @@ lowerMultiArithmetic ctx env op args reps = case op of
 -- The case binder names the whole tuple and binds to 'LVoid', so
 -- any use of it refuses like the erased state token; void binders
 -- likewise bind to 'LVoid'. Anything else refuses fail-closed.
+-- Note [Fused word-carry scrutinee in a multi case]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned @GHC.Internal.Bignum.Backend.Native@ digit loop
+-- presents, inside one worker,
+--
+-- > case subWordC# ipv1 ds3 of
+-- >   binder reps [word,int], result reps [word,int], (multi 2):
+-- >   (# l h #) with binders [word], [int] -> body
+--
+-- Through the generic primop lane this case installs a return
+-- continuation (@nestedTuple@): the carry primop stores both
+-- results into @Fiber.w[0]@ \/ @w[1]@ and @RETURNs@ 2, then the
+-- continuation block grabs the two registers into fresh locals and
+-- lowers the body -- a full dispatcher bounce per digit (the
+-- measured @b182@ -> @b183@ pair in the production JFR capture).
+-- The carry family (@plusWord2#@, @addWordC#@, @subWordC#@,
+-- @timesWord2#@, Note [Two-result word carry primops]) is purely
+-- synchronous: its emission is @ladd@ \/ @lsub@ \/ @lmul@,
+-- @Long.compareUnsigned@ and @Math.unsignedMultiplyHigh@ only --
+-- no suspension, yield, charge, fuel check, enter or user/foreign
+-- call -- so the continuation return between the primop and its
+-- single tuple arm is a lowering artefact, not a semantic boundary
+-- (the same basis as Note [Fused plusAddr# byte access] and the
+-- single-lane @opSingle@ \/ @opState@ lanes below, which already
+-- lower their scrutinee straight into the arm in this function).
+-- No safe point exists between the primop result and the arm body
+-- in the source semantics, so inlining the arm removes no async
+-- delivery, tick, charge or debugger transition that the unfused
+-- path performs at that seam; a ticked or charged scrutinee is a
+-- different expression shape ('MTick' \/ 'MChargeBytes') and never
+-- reaches this lane.
+--
+-- Admission is the exact proved shape and nothing else (every
+-- deviation declines to the unfused @nestedTuple@ lowering
+-- bit-for-bit, diagnostics included): bare 'MPrimOp' in the carry
+-- family with no result-tycon annotation; exactly two operands,
+-- each a numeric literal accepted by 'wordLitValue' or a variable
+-- bound to an 'LWParam' slot (never @LWExpr@ \/ @LWField@, whose
+-- loads can recompute or nest a primop, and never a reference lane
+-- or an unbound name); declared result reps (void-filtered, via
+-- @checkDeclResReps@) exactly the family spec; physical lanes
+-- exactly @[WL,WL]@ in order; case-binder reps exactly the family
+-- spec; arm binders exactly the two family reps in order, none of
+-- case\/arm binders exported, arm-binder keys distinct, the case
+-- key absent from the arm keys, and no case\/arm binder key
+-- shadowing either operand key. The single-data-alternative,
+-- arity and @planBinderReps@ checks above apply to this lane
+-- exactly as to every other multi lane; the tuple-table check
+-- applies only to inline constructor scrutinees (@checkConField@),
+-- not to this primop scrutinee, and is not duplicated here.
+--
+-- Emission reuses the one scalar core ('lowerCarryCore') shared
+-- with 'lowerCarryOps' -- same operand lowering into fresh locals
+-- first, same arithmetic, same result order -- with only the sink
+-- changed: both results go directly into two fresh long locals
+-- (never a live @LWParam@ operand slot, never @Fiber.w@), the
+-- operand stack is left empty, and the arm body is lowered inline
+-- in the current environment with the arm binders on those slots
+-- (the 'armEnvFrom' environment of every other lane, so a body
+-- that itself suspends saves the fresh slots exactly as it would
+-- save any @LWParam@). No continuation is installed, no register
+-- is grabbed afterwards, and simultaneous results need no parallel
+-- move: the two slots are distinct fresh allocations and both
+-- operands are copied into core-owned locals before any result
+-- store.
+--
+-- Size: fusion merges the enclosing block and the continuation
+-- block into ONE method, so the merged method can cross a @u2@
+-- limit (@code_length@\/@max_locals@, 65535) that either unfused
+-- method fits -- size does not only shrink.  Note [Fused
+-- word-carry size fallback] at 'withBody' gives the fused
+-- lowering a transactional fallback at the enclosing block-body
+-- scope: an over-limit fused method re-lowers that whole body
+-- once, unfused, from the entry snapshot.
 lowerMultiSingleTail :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> Integer
                      -> [MstgAlt] -> ResShape -> GenM [COp]
 lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
+  fuseEnabled <- GenM (\st -> Right (gsCarryFuse st, st))
   (con, binders, body) <- liftEither (onlyDataAlt alts)
   _ <- liftEither (if arity == toInteger (length binders)
     then Right ()
@@ -7013,6 +7161,58 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
         let physBounds = [(binderIdent b, LWParam slot, r) | (b, r, _) <- physPairs]
         bodyOps <- lowerTail ctx (armEnvFrom physBounds env) body res
         pure (vals ++ [CStoreLong slot] ++ bodyOps)
+      -- Note [Fused word-carry scrutinee in a multi case]: the
+      -- proved synchronous carry shape only; every deviation is
+      -- False here and keeps the exact unfused lowering below.
+      carryFuseOk op args decl ann = case (op, ann) of
+        (MPrimOp name, Nothing)
+          | fuseEnabled
+          , Just expected <- lookup name carryFamReps
+          , length args == 2
+          , all operandOk args
+          , filter (not . isVoidRep) (map repSpelling decl) == expected
+          , physReps == expected
+          , lanes == [WL, WL]
+          , map repSpelling (binderReps caseBinder) == expected
+          , map (map repSpelling . binderReps) binders
+              == map (: []) expected
+          , binderExported caseBinder == Nothing
+          , all (\bd -> binderExported bd == Nothing) binders
+          , case (map (locKey . binderIdent) binders) of
+              [k1, k2] -> k1 /= k2
+              _ -> False
+          , locKey (binderIdent caseBinder)
+              `notElem` map (locKey . binderIdent) binders
+          , all (`notElem`
+              (locKey (binderIdent caseBinder)
+                : map (locKey . binderIdent) binders))
+              [locKey v | MVarArg v <- args]
+          -> True
+        _ -> False
+        where
+          operandOk (MVarArg v) =
+            case lookup (locKey v) (leLocs env) of
+              Just (LWParam _) -> True
+              _ -> False
+          operandOk (MLitArg (NumberLit typ raw)) =
+            case wordLitValue typ raw of
+              Right _ -> True
+              Left _ -> False
+          operandOk _ = False
+      opCarryFuse op args decl = do
+        _ <- liftEither (checkDeclResReps (map repSpelling decl) "primop")
+        slot0 <- freshSlot SLong
+        slot1 <- freshSlot SLong
+        case lowerCarryToSlots ctx env op args decl [slot0, slot1] of
+          Nothing -> nestedTuple scrut
+          Just valsGen -> do
+            GenM (\st -> Right ((), st { gsCarryFired = True }))
+            vals <- valsGen
+            let physBounds =
+                  [(binderIdent b, LWParam slot, r)
+                   | ((b, r, _), slot) <- zip physPairs [slot0, slot1]]
+            bodyOps <- lowerTail ctx (armEnvFrom physBounds env) body res
+            pure (vals ++ bodyOps)
   case scrut of
     MCon scont args -> inlineTuple scont args
     MUnboxedReturn scont args -> inlineTuple scont args
@@ -7022,7 +7222,8 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
     MLet {} -> nestedTuple scrut
     MLetNoEscape {} -> nestedTuple scrut
     MTick {} -> nestedTuple scrut
-    MOp op args decl _
+    MOp op args decl ann
+      | carryFuseOk op args decl ann -> opCarryFuse op args decl
       | Just _ <- primTransfer ctx env op args decl -> do
           _ <- liftEither (checkDeclResReps (map repSpelling decl) "primop")
           nestedTuple scrut
