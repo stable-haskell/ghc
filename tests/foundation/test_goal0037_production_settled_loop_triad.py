@@ -142,6 +142,22 @@ main = do
 """
 
 
+class BranchAddressTest(unittest.TestCase):
+    def test_regression_ifnull_lands_at_guard(self):
+        self.assertEqual(SettledLoopTriadTest._target("59: ifnull        94"),
+                         SettledLoopTriadTest._addr("94: aload_1"))
+
+    def test_positive_goto_lands_after_tag(self):
+        self.assertEqual(SettledLoopTriadTest._target("91: goto          157"),
+                         SettledLoopTriadTest._addr("157: lload         4"))
+
+    def test_negative_misdirected_or_missing_target(self):
+        target = SettledLoopTriadTest._target
+        self.assertNotEqual(target("91: goto 154"),
+                            SettledLoopTriadTest._addr("157: lload 4"))
+        self.assertIsNone(target("91: goto"))
+
+
 class SettledLoopTriadTest(InstalledCompilerFixture):
     def build(self, name, src):
         land = self.workdir(name)
@@ -177,7 +193,7 @@ class SettledLoopTriadTest(InstalledCompilerFixture):
     @staticmethod
     def _target(line):
         m = re.search(r"\b(\d+)\s*$", line.strip())
-        return m.group(1) if m else None
+        return int(m.group(1)) if m else None
 
     @staticmethod
     def _slot(line, op):
@@ -244,8 +260,10 @@ class SettledLoopTriadTest(InstalledCompilerFixture):
                 and re.search(r"\bif_icmpne\b", seq[7])
                 and target(seq[7]) == fb):
             return False, False
-        fbidx = next((k for k in range(len(seg))
-                      if seg[k].startswith(fb + ":")), None)
+        if fb is None:
+            return False, False
+        fbidx = next((k for k, op in enumerate(seg)
+                      if SettledLoopTriadTest._addr(op) == fb), None)
         if fbidx is None:
             return False, False
         fb_ok = False
