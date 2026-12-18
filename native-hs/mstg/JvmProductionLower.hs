@@ -9611,9 +9611,11 @@ localCaptures ctx env cb = case cbRhs cb of
 -- variable ('lowerVarTail'), a reference or higher-order
 -- argument ('lowerRArg'\/'hoLaneOfArg'), a thunk lane load,
 -- and under- or over-saturated applications. Every
--- non-eligible bind -- plain lets, recursive groups,
--- non-@jumped-to@ closures, @ResForward@ results, dead ends,
--- void-only captures -- keeps the exact @localPap@ lowering.
+-- non-eligible bind -- plain lets, non-eligible recursive
+-- groups (Note [Recursive saturated join workers] admits the
+-- singleton saturated shape only), non-@jumped-to@ closures,
+-- @ResForward@ results, dead ends, void-only captures --
+-- keeps the exact @localPap@ lowering.
 isJoinCap :: ThunkCap -> Bool
 isJoinCap (_, LJoin {}) = True
 isJoinCap _ = False
@@ -9879,11 +9881,250 @@ strictCapturedForwarders ctx env =
         Just delivered -> delivered
         Nothing -> Set.empty
 
+-- Note [Recursive saturated join workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The measured @go1@ fork (@GHC.Internal.Bignum.Backend.Native@,
+-- block 59\/182: the recursive @Pap@ is built by
+-- @Pap.unsafeSharingEnv@, sealed, and immediately saturated in the
+-- same entry, on every entry) allocates, seals and knot-fills a
+-- recursive @Pap@ whose only consumers are exact saturated tail
+-- applications. A singleton recursive group whose worker is
+-- @jumped-to@, has a concrete result shape equal to the enclosing
+-- tail shape, is not a dead end, captures at least one physical
+-- lane besides itself, and is referenced -- in the outer body and
+-- in its own body, alt bodies included -- only as the callee of an
+-- exact saturated tail application (logical arity, void actuals
+-- included; 'tailSelfApps') trades that eager knot for the shared
+-- join worker of Note [Saturated join workers]: 'workerWithCaptures'
+-- over the transitive captures excluding self
+-- ('expandJoinCaps'), the @LJoin@ records those captures plus the
+-- planned formal reps, and the self location is injected into the
+-- worker environment (@cbJoinLocs@, ahead of the formals) so a
+-- recursive tail application reloads the captures by key
+-- ('joinTailTransfer') and transfers like any saturated jump.
+-- Name confusion cannot arise: identities are exact 'LocKey's
+-- (a same-named binder with a different ordinal never shadows),
+-- a formal or transitive capture carrying the self key refuses
+-- promotion, and so does any binder anywhere in either body
+-- (case, alt, let, loop or nested-closure formal) carrying a
+-- transitive capture key, since 'joinTailTransfer' reloads
+-- captures by key at the call site and would pass the shadowed
+-- value ('recursiveJoinBinders'). The enclosing let's no-escape
+-- flag is deliberately not a conjunct: the scan refuses every
+-- escape channel for self in both bodies (value, argument,
+-- scrutinee, suspended RHS and stale nested free metadata), so
+-- the proof is sound in ordinary lets too. Every other shape --
+-- any bare, escaping, argument, scrutinee, let-RHS or otherwise
+-- suspended self use, any under- or over-saturation, a
+-- non-singleton group, a result-shape mismatch -- keeps the
+-- exact recursive @localPap@ path: the promotion is attempted
+-- from a saved state ('tryRecursiveJoin') and any refusal
+-- discards it wholesale, so the fallback emits byte-identical
+-- ops to the pre-promotion lowering.
+
+-- | One scan proves the whole promotion discipline for a body:
+-- 'tailSelfApps' returns @Just (n, binders)@ where @n@ counts the
+-- exact saturated self-applications in tail position (ticks, let
+-- bodies and case alt bodies are tail-transparent; every other
+-- position is suspended) and @binders@ collects every binder key
+-- introduced anywhere in the body (case, alt, let, loop and nested
+-- closure formals). Any other self mention -- a bare, escaping,
+-- argument, scrutinee, suspended-RHS or stale-free-metadata use
+-- (a nested 'MClosure' whose free list claims self), or any binder
+-- carrying the self key itself -- is 'Nothing'. The caller then
+-- refuses promotion when a collected binder collides with a
+-- (transitive) capture key: 'joinTailTransfer' reloads captures by
+-- key at the call site, so a shadowing binder over a tail
+-- application would pass the shadowed value instead of the
+-- capture. No shadowed-set threading is needed: a self-keyed
+-- binder anywhere declines conservatively, and exact keys mean a
+-- same-named binder with a different ordinal never collides.
+tailSelfApps :: LocKey -> Int -> MstgExpr -> Maybe (Int, Set.Set LocKey)
+tailSelfApps self arity expr = go True expr
+  where
+    binderKeyOf b = locKey (binderIdent b)
+    argSelf (MVarArg ident) = locKey ident == self
+    argSelf (MLitArg _lit) = False
+    leafArgs args
+      | any argSelf args = Nothing
+      | otherwise = Just (0 :: Int, Set.empty)
+    leafArg arg
+      | argSelf arg = Nothing
+      | otherwise = Just (0 :: Int, Set.empty)
+    merge (n1, s1) (n2, s2) = (n1 + n2, Set.union s1 s2)
+    altGo tailPos (MstgAlt _con binders body)
+      | any (\b -> binderKeyOf b == self) binders = Nothing
+      | otherwise = do
+          (n, s) <- go tailPos body
+          pure (n, foldr Set.insert s (map binderKeyOf binders))
+    go tailPos node = case node of
+      MTick _tag sub -> go tailPos sub
+      MChargeBytes _n sub -> go False sub >>= noSelf
+      MLet _rec binds body -> letGo tailPos binds body
+      MLetNoEscape _rec binds body -> letGo tailPos binds body
+      MCase scrut cbinder _aty alts
+        | binderKeyOf cbinder == self -> Nothing
+        | otherwise -> do
+            (_ns, scrutBinders) <- go False scrut
+            altResults <- mapM (altGo tailPos) alts
+            let (n, altBinders) = foldl merge (0, Set.empty) altResults
+            pure (n, Set.insert (binderKeyOf cbinder)
+                    (Set.union scrutBinders altBinders))
+      MApp callee args
+        | tailPos && locKey callee == self && length args == arity
+        , not (any argSelf args) -> Just (1, Set.empty)
+        | locKey callee == self || any argSelf args -> Nothing
+        | otherwise -> Just (0, Set.empty)
+      MVar ident
+        | locKey ident == self -> Nothing
+        | otherwise -> Just (0, Set.empty)
+      MLit _lit -> Just (0, Set.empty)
+      MCon _con args -> leafArgs args
+      MOp _op args _reps mj
+        | maybe False (\i -> locKey i == self) mj -> Nothing
+        | otherwise -> leafArgs args
+      MDirectCall callee args _reps
+        | locKey callee == self -> Nothing
+        | otherwise -> leafArgs args
+      MPureRecCall callee args _n _reps
+        | locKey callee == self -> Nothing
+        | otherwise -> leafArgs args
+      MUnboxedReturn _con args -> leafArgs args
+      MAllocCon _pm _con args -> leafArgs args
+      MAllocSelector _n _conSort arg -> leafArg arg
+      MRegionVirtualCon _con args -> leafArgs args
+      MManagedSlice a b c -> leafArgs [a, b, c]
+      MMakeHaskellWeak a b mc ->
+        leafArgs (a : b : maybe [] (: []) mc)
+      MSpeculativeEval _n e1 e2 -> do
+        r1 <- go False e1
+        r2 <- go False e2
+        noSelf (merge r1 r2)
+      MTmcLoop loopBinder arg body c1 c2 c3 ->
+        if binderKeyOf loopBinder == self || argSelf arg
+          || locKey c1 == self || locKey c2 == self || locKey c3 == self
+          then Nothing
+          else do
+            (_nb, s) <- go False body
+            pure (0, Set.insert (binderKeyOf loopBinder) s)
+      MSimdCountedLoop _n loopBinder arg body ->
+        if binderKeyOf loopBinder == self || argSelf arg
+          then Nothing
+          else do
+            (_nb, s) <- go False body
+            pure (0, Set.insert (binderKeyOf loopBinder) s)
+    noSelf (n, s)
+      | n == 0 = Just (0, s)
+      | otherwise = Nothing
+    letGo tailPos binds body
+      | any (\b -> binderKeyOf b == self) [b | MstgBind b _rhs <- binds] =
+          Nothing
+      | otherwise = do
+          rhsBinders <- mapM rhsGo [rhs | MstgBind _b rhs <- binds]
+          (n, bodyBinders) <- go tailPos body
+          let letBinders = foldr Set.insert Set.empty
+                [binderKeyOf b | MstgBind b _rhs <- binds]
+          pure (n, foldr Set.union
+                  (Set.union letBinders bodyBinders) rhsBinders)
+    rhsGo rhs = case rhs of
+      MClosure _ccs _upd free args fbody _treps _de ->
+        if self `elem` map locKey free
+          || any (\a -> binderKeyOf a == self) args
+          then Nothing
+          else do
+            (_nb, s) <- go False fbody
+            pure (foldr Set.insert s (map binderKeyOf args))
+      MThunk fbody -> snd <$> go False fbody
+      MSingleEntry fbody -> snd <$> go False fbody
+      MConRhs _tag _con cargs _mreps -> snd <$> leafArgs cargs
+      MSelector _n _conSort arg -> snd <$> leafArg arg
+
+-- | Pure promotion gate for Note [Recursive saturated join
+-- workers]: the measured singleton shape, proved over both the
+-- worker body (formals shadow) and the outer body. Returns every
+-- binder key introduced in either body plus the worker formals;
+-- the caller declines promotion when one collides with a
+-- transitive capture key ('joinTailTransfer' reloads captures by
+-- key at each call site, worker and outer alike).
+recursiveJoinBinders :: MstgBinder -> MstgRhs -> CodeBind
+                     -> ResShape -> MstgExpr -> Maybe (Set.Set LocKey)
+recursiveJoinBinders binder rhs cb res body = case rhs of
+  MClosure upd _ccs _free args fbody _treps deadEnd
+    | upd == "jumped-to" && not (null args) && deadEnd /= Just True
+    , cbRes cb /= ResForward && cbRes cb == res
+    , not (Set.member selfKey argKeys)
+    , Just (nw, workerBinders) <-
+        tailSelfApps selfKey (cbArity cb) fbody
+    , nw >= 1
+    , Just (no, outerBinders) <-
+        tailSelfApps selfKey (cbArity cb) body
+    , no >= 1 ->
+        Just (Set.union argKeys (Set.union workerBinders outerBinders))
+  _ -> Nothing
+  where
+    selfKey = locKey (binderIdent binder)
+    argKeys = Set.fromList [locKey (binderIdent a) | a <- argsOf rhs]
+    argsOf (MClosure _u _c _f as _b _t _d) = as
+    argsOf _ = []
+
+
+-- | Attempt the recursive saturated join promotion from a saved
+-- state: on any refusal (or pure ineligibility) return 'Nothing'
+-- with the state untouched, so the caller emits the exact
+-- recursive @localPap@ fallback.
+tryRecursiveJoin :: MCtx -> LEnv -> LEnv -> MstgBinder -> MstgRhs
+                 -> CodeBind -> MstgExpr -> ResShape
+                 -> GenM (Maybe [COp])
+tryRecursiveJoin ctx env envR binder rhs cb body res =
+  case recursiveJoinBinders binder rhs cb res body of
+    Nothing -> nothingGen
+    Just binderKeys -> GenM (\st0 -> case runGenM (promoted binderKeys) st0 of
+      Right (mops, st1) -> Right (mops, st1)
+      Left _why -> Right (Nothing, st0))
+  where
+    nothingGen = GenM (\st -> Right (Nothing, st))
+    selfKey = locKey (binderIdent binder)
+    promoted binderKeys = do
+      capturesR <- localCaptures ctx envR cb
+      let caps0 = filter ((/= selfKey) . fst) capturesR
+      if not (any ((/= LVoid) . snd) caps0)
+        then nothingGen
+        else do
+          (caps, joinLocs) <- expandJoinCaps ctx env caps0
+          let bad
+                | selfKey `elem` map fst caps = True
+                | selfKey `elem` map fst joinLocs = True
+                -- A binder anywhere in either body carrying a
+                -- (transitive) capture key would shadow the
+                -- by-key reload at a tail call site.
+                | any (\k -> Set.member k binderKeys)
+                    (map fst caps ++ map fst joinLocs) = True
+                | otherwise = False
+          if bad
+            then nothingGen
+            else do
+              worker0 <- workerWithCaptures env cb caps
+              lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0)
+                (cbArity cb) (localName ctx (binderIdent binder))
+              let stored = zip (map fst caps) (cbArgReps worker0)
+                  selfLoc = LJoin (cbRes cb) lab stored (cbArgReps cb)
+                  worker = worker0
+                    { cbLabel = lab
+                    , cbJoinLocs = (selfKey, selfLoc) : joinLocs
+                        ++ cbJoinLocs worker0 }
+              genTopBody ctx True worker
+              ops <- lowerTail ctx
+                (extendEnv [(binderIdent binder, selfLoc)] env) body res
+              pure (Just ops)
+
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False noEsc binds body res = do
   (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
   bodyOps <- lowerTail ctx env' body res
   GenM (\st -> Right (prefix ++ bodyOps, st))
+-- The recursive branch ignores @_noEsc@ deliberately: see
+-- Note [Recursive saturated join workers] (the scan proves every
+-- self use is a saturated tail transfer in ordinary lets too).
 lowerLetTail ctx env True _noEsc binds body res = do
   plans <- liftEither (mapM classify binds)
   slots <- mapM (const (freshSlot SRef)) plans
@@ -9903,10 +10144,22 @@ lowerLetTail ctx env True _noEsc binds body res = do
           localPap ctx envR True slot cb captures
         RecursiveConstructor con args -> recConKnot ctx envR slot con args
         RecursiveThunk rhs found -> recValueThunk ctx envR slot binder rhs found
-  pieces <- mapM compileOne (zip plans slots)
-  bodyOps <- lowerTail ctx envR body res
-  pure (concatMap fst pieces ++ concatMap snd pieces
-        ++ [CInvokeStatic "ghcjvm/rts/Pap" "seal" "()V"] ++ bodyOps)
+      fallback = do
+        pieces <- mapM compileOne (zip plans slots)
+        bodyOps0 <- lowerTail ctx envR body res
+        pure (concatMap fst pieces ++ concatMap snd pieces
+              ++ [CInvokeStatic "ghcjvm/rts/Pap" "seal" "()V"] ++ bodyOps0)
+  -- See Note [Recursive saturated join workers]: a proved
+  -- singleton saturated shape emits no Pap, no seal and no knot
+  -- fill; every other recursive group runs the fallback above
+  -- verbatim.
+  case (binds, plans) of
+    ([MstgBind binder rhs], [(_planBinder, RecursiveWorker cb)]) -> do
+      mops <- tryRecursiveJoin ctx env envR binder rhs cb body res
+      case mops of
+        Just ops -> pure ops
+        Nothing -> fallback
+    _ -> fallback
   where
     -- Every group name is already in scope in every RHS. Discard
     -- matching outer proofs before planning any member, just as envR0
