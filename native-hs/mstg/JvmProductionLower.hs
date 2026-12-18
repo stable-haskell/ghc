@@ -3344,11 +3344,13 @@ planProgramWith emitForwarders archive modules = do
                 Right _ -> True
                 Left _ -> False
       -- coercionToken# has no code entry. Its exact declaration, arity
-      -- and zero-width use are checked by erasedCoercionTail. proxy#
+      -- and zero-width use are checked by erasedTokenTail. proxy#
       -- is likewise erased (see Note [Erased proxy# in value
-      -- position]) and gets no import row.
+      -- position]) and gets no import row; realWorld# is likewise
+      -- erased in State# result position (see Note [Erased
+      -- realWorld# in State# result position]).
       imports <- mapM (importRowWith idx siblings)
-        (filter (\i -> foreignId i && not (slotted i) && i /= coercionToken && i /= proxyHash) (nubOnKey id (freeIdents (mpBinds plan) ++
+        (filter (\i -> foreignId i && not (slotted i) && i /= coercionToken && i /= proxyHash && i /= realWorldToken) (nubOnKey id (freeIdents (mpBinds plan) ++
           [v | cb <- mpBinds plan
                , v <- staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) (cbRhs cb)
                -- A bare function value still needs an import Info to
@@ -8361,31 +8363,35 @@ externalVoidGlobal ctx v
 -- pipeline's nullary-top rewrite, @MApp coercionToken@# @[]@) in a
 -- @ResTuple []@ result position -- never a void-formal actual, so
 -- 'voidFormalArg' is not consulted and the variable previously
--- refused as unbound. No other zero-width global occurs in value
--- position in the corpus (@realWorld@# and @void@# included), so
--- the family admitted here is exactly @coercionToken@# with the
--- same exact-identity-plus-zero-width-external evidence
--- 'voidFormalArg' demands; every other global keeps its fail-closed
--- refusal. Delivery is the empty-result return the tuple and
--- state-primop paths already emit (@CPushInt 2@, @CIReturn@ --
+-- refused as unbound. 'externalVoidGlobal' checks the same exact
+-- identity and zero-width declaration as 'voidFormalArg'. The only
+-- other token it admits is described in
+-- Note [Erased realWorld# in State# result position].
+-- Delivery is the empty-result
+-- return the tuple and state-primop paths already emit
+-- (@CPushInt 2@, @CIReturn@ --
 -- @Abi.RETURN@ over an empty operand stack): the token carries no
 -- register in any lane. A non-empty application, or any non-empty
 -- result shape (@ResW@\\/@ResR@\\/@ResForward@ included), is a
 -- malformed in-family shape and refuses fail-closed.
-erasedCoercionValue :: MCtx -> MstgIdent -> Bool
-erasedCoercionValue ctx ident =
-  ident == coercionToken && externalVoidGlobal ctx ident
 
--- | Tail delivery of the erased @coercionToken@# value (see Note
--- [Erased coercionToken# in value position]).
-erasedCoercionTail :: MCtx -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
-erasedCoercionTail _ _ args res
-  | not (null args) = refuseGen ("erased coercionToken# applied to "
-      ++ show (length args) ++ " argument(s): want a zero-argument "
-      ++ "application")
+-- Note [Erased realWorld# in State# result position]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- In T7643, @foo _ = unsafeCoerce# realWorld#@ returns a State#.
+-- Unarisation leaves foo1 returning the bare realWorld# token with
+-- no result registers. There is no primop here to consume a state
+-- argument. The token itself has no payload, so this case uses the
+-- same empty return as coercionToken#. Sequencing still takes place
+-- at the effectful operations. Require an unshadowed wired-in name
+-- with a single nullary, zero-width external declaration at both
+-- MVar and MApp sites. Neither token can supply a register value.
+erasedTokenTail :: MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
+erasedTokenTail ident args res
+  | not (null args) = refuseGen ("erased " ++ miName ident ++ " applied to "
+      ++ show (length args) ++ " argument(s): want a zero-argument application")
   | res == ResTuple [] = GenM (\st -> Right ([CPushInt 2, CIReturn], st))
-  | otherwise = refuseGen ("erased coercionToken# in non-void result "
-      ++ "position " ++ show res)
+  | otherwise = refuseGen ("erased " ++ miName ident
+      ++ " in non-void result position " ++ show res)
 
 -- Note [Erased proxy# in value position]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -10607,9 +10613,9 @@ lowerVarTail ctx env ident res
   -- See Note [Erased coercionToken# in value position]: a lexically
   -- shadowed binder keeps its lexical meaning; only the unbound
   -- exact global with zero-width external evidence erases here.
-  | erasedCoercionValue ctx ident
+  | externalVoidGlobal ctx ident
     , lookup (locKey ident) (leLocs env) == Nothing =
-      erasedCoercionTail ctx ident [] res
+      erasedTokenTail ident [] res
   -- See Note [Erased proxy# in value position]: same unshadowed
   -- exact-global discipline as the coercionToken# guard above.
   | erasedProxyValue ctx ident
@@ -21654,8 +21660,8 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
   -- @MApp f []@ spelling of the same erased value (the pipeline's
   -- nullary-top rewrite) delivers identically; any arguments or a
   -- non-empty result shape refuse there, never as an unknown callee.
-  Nothing | erasedCoercionValue ctx callee ->
-    erasedCoercionTail ctx callee args res
+  Nothing | externalVoidGlobal ctx callee ->
+    erasedTokenTail callee args res
   -- See Note [Erased proxy# in value position]: the nullary
   -- @MApp proxyHash []@ spelling delivers identically; any
   -- arguments or a non-empty result shape refuse there.

@@ -18,8 +18,10 @@
 --   the same evidence, mirroring 'voidFormalArg'.
 -- * Negative: undeclared, duplicate or non-empty external reps, a
 --   wrong-unit twin, the token at a reference\\/word result, the
---   token applied to an argument, and @realWorld@# in value
---   position all refuse fail-closed.
+--   token applied to an argument, and an unevidenced @realWorld@#
+--   in value position all refuse fail-closed (evidenced
+--   @realWorld@# is admitted only in State# result position; see
+--   'JvmProductionRwtailCheck').
 -- Standalone: ghc --make -inative-hs/mstg -inative-hs/driver
 -- -inative-hs/jstg JvmProductionPrimcoerceCheck.hs
 module Main (main) where
@@ -113,10 +115,13 @@ main = do
     (mkModule voidExts (funVar coercionGlobal ["int"]))
   expectLeft "token applied to an argument" "zero-argument"
     (mkModule voidExts (funApp coercionGlobal [MVarArg xI] []))
-  -- Negative: no silent generalisation to other zero-width globals
-  -- in value position (unproven by the pinned corpus).
-  expectLeft "realWorld# in value position" "unbound variable realWorld#"
+  -- Negative: @realWorld@# needs its own zero-width evidence in
+  -- value position (the evidenced State# shape is covered by
+  -- 'JvmProductionRwtailCheck'); unevidenced it refuses.
+  expectRight "evidenced realWorld# in value position"
     (mkModule [ext realWorldGlobal []] (funVar realWorldGlobal []))
+  expectLeft "unevidenced realWorld# in value position" "unbound variable realWorld#"
+    (mkModule [] (funVar realWorldGlobal []))
   putStrLn "JvmProductionPrimcoerceCheck: ok"
   where
     expectRight name mm = case runMod mm of
