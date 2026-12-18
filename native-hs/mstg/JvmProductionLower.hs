@@ -10962,13 +10962,19 @@ strictCapturedForwarders ctx env =
 -- (non-void, expanded) capture lanes: at each admitted nested
 -- join the scan additionally refuses when expanding a target
 -- @LJoin@ into that join would widen its descriptor (see
--- 'nestedJoin' below).
+-- 'nestedJoin' below).  Targets carry, beside their arity, the
+-- expanded descriptor keys their @LJoin@ will store (the
+-- promoted worker's 'capKeys'; an admitted nested join's
+-- transitively expanded real frees), so a join expanding a
+-- co-target join -- not only the promoted worker -- is charged
+-- for every lane that expansion adds.
 tailSelfApps :: Set.Set LocKey -> LocKey -> Int -> MstgExpr
              -> Maybe (Int, Set.Set LocKey)
 tailSelfApps capKeys self arity =
-  scanTailJumps capKeys (Map.singleton self arity) True
+  scanTailJumps capKeys (Map.singleton self (arity, capKeys)) True
 
-scanTailJumps :: Set.Set LocKey -> Map.Map LocKey Int -> Bool -> MstgExpr
+scanTailJumps :: Set.Set LocKey -> Map.Map LocKey (Int, Set.Set LocKey)
+              -> Bool -> MstgExpr
               -> Maybe (Int, Set.Set LocKey)
 scanTailJumps capKeys targets = go
   where
@@ -11005,7 +11011,7 @@ scanTailJumps capKeys targets = go
             pure (n, Set.insert (binderKeyOf cbinder)
                     (Set.union scrutBinders altBinders))
       MApp callee args
-        | tailPos, Just arity <- Map.lookup (locKey callee) targets
+        | tailPos, Just (arity, _) <- Map.lookup (locKey callee) targets
         , length args == arity
         , not (any argSelf args) -> Just (1, Set.empty)
         | active (locKey callee) || any argSelf args -> Nothing
@@ -11064,30 +11070,49 @@ scanTailJumps capKeys targets = go
           (jumps, rhsKeys) <- go True rhs
           if jumps < 1 || not expansionBounded then Nothing else do
             (calls, bodyKeys) <- scanTailJumps capKeys
-              (Map.insert key (length args) targets) True body
+              (Map.insert key (length args, expandedThisJoin) targets) True body
             let keys = foldr Set.insert rhsKeys (map binderKeyOf args)
             pure (calls, Set.insert key (Set.union keys bodyKeys))
       where
         key = binderKeyOf b
-        -- Cost control at this nested join: expanding a promoted
-        -- target @LJoin@ into the nested join replaces the lane
-        -- that target occupied there with the promoted worker's
-        -- physical capture lanes (@capKeys@: the non-void
-        -- 'expandJoinCaps' output the caller computed).  Admit
-        -- only when that expansion adds no net lanes: physical
-        -- captures not already really free in the nested RHS
+        -- Cost control at this nested join: expanding a target
+        -- @LJoin@ into the nested join replaces the lane that
+        -- target occupied there with that target's stored
+        -- descriptor lanes ('expandJoinCaps' resolves every
+        -- @LJoin@ lane in the nested captures through its
+        -- stored keys, transitively).  Admit only when that
+        -- expansion adds no net lanes: keys any expanded target
+        -- would add beyond the nested RHS's real frees
         -- (@freeVars@ minus the join's formals -- the same
-        -- collector 'localCaptures' builds the physical capture
-        -- vector from, never the declared free metadata) must be
+        -- collector 'localCaptures' builds the capture vector
+        -- from, never the declared free metadata) must be
         -- covered by the target lanes the real frees actually
-        -- occupy.  A join widened by the expansion declines the
-        -- scan, hence the whole promotion, to the exact recursive
-        -- @localPap@ fallback.  Checked here, at the site the
-        -- scan already visits, so no separate whole-body walk
-        -- is made.
+        -- occupy.  Charging only the promoted worker's physical
+        -- captures (@capKeys@, the seeded target's stored keys)
+        -- would miss a co-target: an outer admitted join @A@
+        -- really reached from here stores its own non-capture
+        -- frees (e.g. a worker formal @A@ uses but this RHS
+        -- does not), so @|capKeys \ realFree| <= |targets ∩
+        -- realFree| can hold while expanding @A@ still widens
+        -- this descriptor (the @j1@\/@j2@ shape in
+        -- 'JvmProductionRecursiveJoinCheck').  Each target
+        -- therefore carries its transitively expanded stored
+        -- keys, and 'expandedThisJoin' is this join's own such
+        -- set for any deeper co-target expansion.  A join
+        -- widened by the expansion declines the scan, hence the
+        -- whole promotion, to the exact recursive @localPap@
+        -- fallback.  Checked here, at the site the scan already
+        -- visits, so no separate whole-body walk is made.
         expansionBounded =
-          Set.size (Set.difference capKeys realFree)
-            <= Set.size (Set.intersection (Map.keysSet targets) realFree)
+          Set.size (Set.difference offeredKeys realFree)
+            <= Set.size hitTargets
+        hitTargets = Set.intersection (Map.keysSet targets) realFree
+        offeredKeys = Set.unions
+          [stored | t <- Set.toList hitTargets
+                  , Just (_, stored) <- [Map.lookup t targets]]
+        expandedThisJoin =
+          Set.union (Set.difference realFree (Map.keysSet targets))
+            offeredKeys
         realFree = Set.difference (Set.fromList (freeVars rhs))
                      (Set.fromList [locKey (binderIdent a) | a <- args])
     letGo tailPos binds body

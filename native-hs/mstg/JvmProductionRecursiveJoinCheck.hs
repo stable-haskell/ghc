@@ -53,7 +53,13 @@
 -- suspended) likewise refuses promotion, unless it is a nested
 -- jumped-to self-join whose body saturated-tail-applies the worker
 -- (R\/+ below, the @quotRemWord2#@ @loop@ shape; a reentrant twin
--- and a self-as-argument twin keep the Pap).
+-- and a self-as-argument twin keep the Pap).  Co-target expansion:
+-- an outer admitted join $j1 really using worker formal @ds@ and
+-- capture @w@ stores {@ds@,@w@,@f@} transitively, so a $j2 in
+-- $j1's let body really freeing only {$j1, worker} widens 2 -> 3
+-- lanes when $j1 expands, although the worker-only bound admits
+-- it (@{w,f}@ over two target lanes); the transitive bound keeps
+-- the Pap there (-) and stands when $j2 also really frees @ds@ (+).
 -- Standalone: ghc --make -inative-hs/mstg -inative-hs/driver
 -- -inative-hs/jstg JvmProductionRecursiveJoinCheck.hs
 module Main (main) where
@@ -337,6 +343,51 @@ goBodyNestedJoinRealW free =
             (MPrimAlt (MstgRep "int"))
             [MstgAlt MDefaultAlt [] (MApp goId satArgsW)])]
         (MApp j1Id [MVarArg dsId])) ]
+-- Co-target expansion (regression): worker captures @w@ and @f@
+-- (base alt), so @capKeys = {w,f}@.  $j1 really uses worker
+-- formal @ds@ and capture @w@ (case scrutinees) before its
+-- saturated tail self-application, so $j1 itself is admissible
+-- (only @f@ is added over the self lane) and its transitively
+-- expanded stored keys are {@ds@,@w@,@f@,@tok@}.  $j2 sits in
+-- $j1's let body (so $j1 is an active target at $j2) and, in the
+-- wide twin, really frees only {$j1, go, tok}: the worker-only
+-- bound admits ({w,f} over the two target lanes) yet expanding
+-- $j1 widens $j2's descriptor from two physical lanes to
+-- {ds,w,f}.  Really freeing @ds@ in $j2 as well covers the added
+-- lane and the promotion stands (+ twin).
+goBodyNestedJoinCoTarget :: Bool -> MstgExpr
+goBodyNestedJoinCoTarget useE =
+  MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) []
+      (wrapR (plusW dwId wId) fId 315)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBindFree [goId] j1Id jvId "jumped-to" coJ1Rhs]
+        (MLetNoEscape False
+          [nestedJoinBindFree [goId, j1Id] j2Id jv2Id "jumped-to"
+            (if useE then coJ2Pos else coJ2Core)]
+          (MApp j2Id [MVarArg dsId]))) ]
+  where
+    coJ1Rhs = MCase (MVar dsId) (binder (loc "je" 310) ["int"])
+      (MPrimAlt (MstgRep "int"))
+      [MstgAlt MDefaultAlt []
+        (MCase (MVar wId) (binder (loc "jw" 311) ["int"])
+          (MPrimAlt (MstgRep "int"))
+          [MstgAlt MDefaultAlt []
+            (MApp goId [MVarArg jvId
+                      , MLitArg (NumberLit "word" "5")
+                      , MVarArg tokId])])]
+    coJ2Core = MCase (MVar jv2Id) (binder (loc "jb" 313) ["int"])
+      (MPrimAlt (MstgRep "int"))
+      [ MstgAlt (MLitAlt (NumberLit "int" "0")) []
+          (MApp j1Id [MVarArg jv2Id])
+      , MstgAlt MDefaultAlt []
+          (MApp goId [MVarArg jv2Id
+                    , MLitArg (NumberLit "word" "5")
+                    , MVarArg tokId]) ]
+    coJ2Pos = MCase (MVar dsId) (binder (loc "je2" 314) ["int"])
+      (MPrimAlt (MstgRep "int"))
+      [MstgAlt MDefaultAlt [] coJ2Core]
 -- (-) nested join passes the worker as an argument.
 goBodyNestedArg :: MstgExpr
 goBodyNestedArg = MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
@@ -473,6 +524,12 @@ checks =
   , ("+nested-expansion-replaces-self-lane-no-pap",
       papFree (runRecN paramsR ["int"]
         [goBindBody (goBodyNestedJoinRealW [goId, wId])] satOuter []))
+  , ("-nested-cotarget-expansion-widens-keeps-pap",
+      keepsPap (runRecN paramsR ["int"]
+        [goBindBody (goBodyNestedJoinCoTarget False)] satOuter []))
+  , ("+nested-cotarget-expansion-covered-no-pap",
+      papFree (runRecN paramsR ["int"]
+        [goBindBody (goBodyNestedJoinCoTarget True)] satOuter []))
   ]
 main :: IO ()
 main = do
