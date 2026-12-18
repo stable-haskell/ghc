@@ -122,8 +122,8 @@ PRODUCTION_DRIVER = 'exe-ghc'
 
 # Private per-test BMSTG cache opt-in (see Note [Checked BMSTG cache]
 # in GHC.Driver.MstgCapture): set ONLY by this adapter, ONLY on the
-# supported production auto-link / no-link lanes with no custom
-# output dirs. Ambient values are stripped in compiler_environment
+# supported production auto-link / no-link / bare -c one-shot lanes
+# with no custom output dirs. Ambient values are stripped in compiler_environment
 # and neutralized by the capture when malformed, so a stray or
 # forged env can never enable the cache in production use. The
 # epoch binds the validated compiler SHA-256, the loaded boot
@@ -432,21 +432,19 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
-def _bare_c_boot_sibling_lane(argv: list[str]) -> bool:
-    """True for the bare ``-c`` boot-sibling one-shot shape only.
+def _bare_c_single_source(argv: list[str]) -> str | None:
+    """The sole ``.hs``/``.lhs`` root of a bare ``-c`` shape, else None.
 
     Mirrors ``production_argv``'s omission of synthesized ``--make``
-    (Roles12/T9204 steps 2-3): a real bare ``-c`` (no ``--make``, no
-    ``-fno-code``, no ``--entry``) on exactly one ``.hs``/``.lhs``
-    source with a published ``.hi-boot`` beside it.  The private
-    verified cache must stay eligible on that lane or the capture
-    could not read step 2's verified ``.hi`` at step 3; every other
-    bare shape (no sibling, custom output handled by the caller,
-    multi-root) stays cache-ineligible exactly as before.
+    on the bare one-shot lanes: a real bare ``-c`` (no ``--make``,
+    no ``-fno-code``, no ``--entry``, no ``-unit``) on exactly one
+    ``.hs``/``.lhs`` source.  Custom output dirs are refused by
+    the caller (``bmstg_cache_env``), exactly as on the other
+    cache lanes.
     """
     if '--make' in argv or '-c' not in argv or '-fno-code' in argv \
             or '--entry' in argv or '-unit' in argv:
-        return False
+        return None
     # Claim -i operands exactly like production_argv: a bare ``-i``
     # consumes the next token as an import path (even when it ends
     # in .hs/.lhs), and glued/``=`` spellings carry the path in the
@@ -460,7 +458,7 @@ def _bare_c_boot_sibling_lane(argv: list[str]) -> bool:
         token = argv[index]
         if token == '-i':
             if index + 1 >= len(argv):
-                return False
+                return None
             index += 2
             continue
         if token.startswith('-i') and len(token) > 2:
@@ -470,12 +468,51 @@ def _bare_c_boot_sibling_lane(argv: list[str]) -> bool:
             sources.append(token)
         index += 1
     if len(sources) != 1:
+        return None
+    return sources[0]
+
+
+def _bare_c_boot_sibling_lane(argv: list[str]) -> bool:
+    """True for the bare ``-c`` boot-sibling one-shot shape only.
+
+    The boot-sibling special case of :func:`_bare_c_single_source`:
+    the sole root additionally has a published ``.hi-boot`` beside
+    it, so the capture's verified-sibling lane can read step 2's
+    verified ``.hi`` at step 3 (Roles12/T9204).  Kept as its own
+    predicate for callers that lack the full production prefix.
+    """
+    source = _bare_c_single_source(argv)
+    if source is None:
         return False
     try:
         return any(p.is_file() and p.name.endswith('.hi-boot')
-                   for p in Path(sources[0]).parent.glob('*.hi-boot'))
+                   for p in Path(source).parent.glob('*.hi-boot'))
     except OSError:
         return False
+
+
+def _bare_c_production_lane(argv: list[str]) -> bool:
+    """Allow a translated one-shot prerequisite to populate the private cache.
+
+    The final --make must reuse its verified interface. Recompiling the
+    prerequisite can lose per-module options such as -trust. Only extend
+    eligibility to the full production invocation and its single root.
+    Partial argv retains the existing boot-sibling rule.
+    """
+    if (len(argv) < 6 or argv[:3] != ['--target=jvm', '--rts-abi=production',
+                                     '--boot-jar']):
+        return False
+    boot = argv[3]
+    if not boot or boot.startswith('-') or any(c in boot for c in '\0\r\n\t'):
+        return False
+    tail = argv[4:]
+    identity = ('-unit', '-working-dir', '-main-is', '-this-unit-id',
+                '-this-package-name', '-reexported-module', '--boot-jar')
+    if tail.count('-c') != 1 or any(
+            token.partition('=')[0] in identity or token.endswith('.hs-boot')
+            for token in tail):
+        return False
+    return _bare_c_single_source(tail) is not None
 
 
 def bmstg_cache_env(compiler_sha256: str, index_sha256: str, rts_classes: Path,
@@ -484,8 +521,9 @@ def bmstg_cache_env(compiler_sha256: str, index_sha256: str, rts_classes: Path,
 
     Supported means the translated production argv is the auto-link
     lane (``--testsuite-auto-link``), the no-link lane (``--make``
-    with ``-c``), or the bare boot-sibling one-shot lane (see
-    ``_bare_c_boot_sibling_lane``), with no custom output directory
+    with ``-c``), or a supported bare ``-c`` one-shot lane (see
+    ``_bare_c_production_lane`` and ``_bare_c_boot_sibling_lane``),
+    with no custom output directory
     (``-odir`` /
     ``-hidir`` / ``-outputdir`` / ``--out-dir`` / ``-o``).  The epoch
     is one SHA-256 over the validated compiler and boot-index
@@ -508,6 +546,7 @@ def bmstg_cache_env(compiler_sha256: str, index_sha256: str, rts_classes: Path,
                     and not token.startswith('-opt')))
     supported = ('--testsuite-auto-link' in argv
                  or ('--make' in argv and '-c' in argv)
+                 or _bare_c_production_lane(argv)
                  or _bare_c_boot_sibling_lane(argv))
     if not supported or any(custom_dir(t) for t in argv):
         return {}
