@@ -134,6 +134,34 @@ class AutoMakeGraph(InstalledCompilerFixture):
         self.check_jar(r, work / "App")
         self.assertEqual(list(work.glob("*.jar")), [])
 
+    def test_regression_sole_home_unit_main_links_in_working_dir(self):
+        work = self.workdir("sole-main")
+        unit = work / "p1"
+        unit.mkdir()
+        (unit / "Main.hs").write_bytes(
+            b'module Main where\nmain = putStrLn "sole home"\n')
+        result = self.launch(work, self.argv(
+            ["Main.hs"], "-working-dir", "p1", "-this-unit-id", "p1-0",
+            "-this-package-name", "p1", "-fhide-source-paths"))
+        self.check_jar(result, unit / "Main", b"sole home\n")
+        self.assertIn(b"[2 of 2] Linking p1/Main", result.stdout + result.stderr)
+        self.assertFalse((work / "Main").exists())
+
+    def test_positive_sole_home_unit_main_links_discovered_dependency(self):
+        work = self.pair("sole-import")
+        result = self.launch(work, self.argv(
+            ["App.hs"], "-this-unit-id", "demo-1", "-this-package-name", "demo"))
+        self.check_jar(result, work / "App")
+        self.assertIn(b"[3 of 3] Linking App", result.stdout + result.stderr)
+
+    def test_negative_sole_home_unit_cannot_reexport_on_link(self):
+        work = self.pair("sole-reexport")
+        result = self.launch(work, self.argv(
+            ["App.hs"], "-this-unit-id", "demo-1", "-reexported-module", "Lib"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"-reexported-module", result.stderr)
+        self.assertFalse((work / "App").exists())
+
     def test_positive_no_main_publishes_per_root(self):
         work = self.workdir("auto-nomain")
         (work / "Lib.hs").write_bytes(LIB)

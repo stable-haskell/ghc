@@ -41,7 +41,6 @@ from tests.foundation.test_goal0037_production_installedcold78_triad import (
 )
 
 PURE_RE = re.compile(r"\bb\d+\$pureRec\(")
-FALLBACK_TOKENS = ("Fiber", "fuel", "depth")
 # Exact javap -s descriptor of the three-word sibling:
 # (Fiber, long, long, long, int depth, int[] abort cell) -> long.
 PURE_DESC = "(Lghcjvm/rts/Fiber;JJJI[I)J"
@@ -202,10 +201,16 @@ class PureRecNestedTriad(InstalledCompilerFixture):
         self.assertTrue(
             any(PURE_DESC in "\n".join(seg) for seg in segs),
             f"no bN$pureRec sibling with descriptor {PURE_DESC}")
-        self.assertTrue(
-            any(tok in "\n".join(seg)
-                for seg in segs for tok in FALLBACK_TOKENS),
-            "pureRec sibling lacks depth/fuel fallback gate")
+        for seg in segs:
+            worker = "\n".join(seg)
+            if PURE_DESC not in worker:
+                continue
+            self.assertIn("JvmDirectSupport.pureRecMustBail:", worker)
+            self.assertRegex(worker, r"putfield[^\n]*Fiber\.fuel:J")
+            self.assertRegex(worker, r"putfield[^\n]*Fiber\.jvmDirectCooldown:I")
+            self.assertRegex(worker, r"iload\s+8\s+\d+: ifle\s+\d+")
+            self.assertRegex(worker, r"invokevirtual[^\n]*\$pureRec:")
+            self.assertNotRegex(worker, r"\b(?:new|anewarray|newarray)\b")
         return segs
 
     def _check(self, name, triples):
