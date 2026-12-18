@@ -5243,12 +5243,16 @@ def _production_flag_positions(forwarded):
     return positions
 
 
-def _production_link_shape(forwarded) -> bool:
+def _production_link_shape(forwarded, *, _mhu_sole_auto_link=False) -> bool:
     """Link test mirroring ``production_argv``'s ``link`` exactly.
 
     Joined ``-o<name>`` triggers (``-o=`` refuses at the door and
     never triggers); joined ``-odir<dir>`` excludes the ``--make``
-    auto-link lane exactly like its pair/``=`` spellings.
+    auto-link lane exactly like its pair/``=`` spellings.  The
+    private ``_mhu_sole_auto_link`` knob (sole-unit MHU elaboration
+    only) additionally admits ``-this-unit-id`` /
+    ``-this-package-name`` as auto-link identities, mirroring
+    ``production_argv``; every other exclusion is unchanged.
     """
     flags = _production_flag_positions(forwarded)
 
@@ -5256,8 +5260,10 @@ def _production_link_shape(forwarded) -> bool:
         return any(t == flag or t.startswith(flag + "=") for t in flags)
 
     auto_excluded = (
-        "-no-hs-main" in flags or _has("-this-unit-id")
-        or _has("-this-package-name") or _has("-reexported-module")
+        "-no-hs-main" in flags
+        or (not _mhu_sole_auto_link
+            and (_has("-this-unit-id") or _has("-this-package-name")))
+        or _has("-reexported-module")
         or _has("-hidden-module")
         or any(t in ("-odir", "--odir", "--out-dir")
                or t.startswith(("-odir=", "--odir=", "--out-dir="))
@@ -5268,7 +5274,7 @@ def _production_link_shape(forwarded) -> bool:
         and (trigger or ("--make" in flags and not auto_excluded))
 
 
-def _production_strip_inert(forwarded):
+def _production_strip_inert(forwarded, *, _mhu_sole_auto_link=False):
     """Drop JVM-inert tokens the production door refuses (W299 note).
 
     Backpack forwarded argv is returned untouched (its door owns
@@ -5283,8 +5289,12 @@ def _production_strip_inert(forwarded):
     # ``--make`` auto-link lane (no retained compile-only
     # exclusions) -- never beside explicit ``-c``/``-fno-code``.
     # Plain shapes without a trigger are the door's synthesized
-    # compile-only lane, so they strip like explicit ``-c``.
-    link = _production_link_shape(forwarded)
+    # compile-only lane, so they strip like explicit ``-c``.  The
+    # sole-unit MHU knob admits the same auto-link shape here so
+    # ``-with-rtsopts`` rides onto that link lane instead of
+    # stripping (mirroring ``production_argv`` exactly).
+    link = _production_link_shape(
+        forwarded, _mhu_sole_auto_link=_mhu_sole_auto_link)
     out, index = [], 0
     while index < len(forwarded):
         tok = forwarded[index]
@@ -5513,6 +5523,43 @@ def _find_unit_cycle(ids, deps):
     return None
 
 
+def _mhu_sole_auto_link_candidate(argv_u) -> bool:
+    """True iff one flattened sole-unit argv may take auto-link.
+
+    Pair-claimed flag positions only, so an operand spelled like a
+    selector never counts.  Requires an explicit ``--make`` lane
+    with a home-unit identity flag (``-this-unit-id`` and/or
+    ``-this-package-name``, pair or ``=`` spelling) and none of the
+    retained exclusions: no ``-c``/``-no-link``/``-fno-code``/
+    ``-no-hs-main``/``-reexported-module``/``-hidden-module``, no
+    ``-o`` (pair or joined), no ``-odir``/``--odir``/``--out-dir``,
+    no ``-main-is`` and no ``--entry``.  This mirrors pinned
+    ``doMake`` over one unit: link mode unless compile-only was
+    asked for, with the output named by the graph when it links.
+    """
+    flags = _production_flag_positions(argv_u)
+
+    def _has(flag):
+        return any(t == flag or t.startswith(flag + "=") for t in flags)
+
+    if "--make" not in flags:
+        return False
+    if not (_has("-this-unit-id") or _has("-this-package-name")):
+        return False
+    if any(t == "-c" or t == "-fno-code" or t == "-no-hs-main"
+           or t == "-no-link" or t.startswith("-no-link=")
+           for t in flags):
+        return False
+    if _has("-reexported-module") or _has("-hidden-module") \
+            or _has("-main-is") or _has("--entry") \
+            or _has("-odir") or _has("--odir") or _has("--out-dir"):
+        return False
+    if any(t == "-o" or _is_joined_output_token(t)
+           or (t.startswith("-odir") and len(t) > 5) for t in flags):
+        return False
+    return True
+
+
 def _mhu_elaborate(forwarded, boot_jar):
     """Elaborate an MHU ``-unit`` lane for the production door.
 
@@ -5653,12 +5700,30 @@ def _mhu_elaborate(forwarded, boot_jar):
                             for toks, had_reset in zip(units, resets)])]
         except ValueError as error:
             raise AdapterError(str(error)) from error
+    # Note [MHU sole-unit auto-link entry selection]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # A sole frozen unit in --make link mode (no -c/-no-link/…)
+    # carrying only home-unit identity exclusions
+    # (``-this-unit-id``/``-this-package-name``) elaborates onto
+    # the graph-selected auto-link lane instead of the synthesized
+    # compile-only lane: pinned ``doMake`` over one unit links a
+    # ``Main`` graph (output from the main source path, e.g. a
+    # ``-working-dir p1 Main.hs`` unit linking ``p1/Main``) and
+    # compiles entry-less graphs per-root without linking.  The
+    # multi-unit identity refusal above and every other retained
+    # exclusion keep their lanes; the knob is set only here, for
+    # exactly one unit, after duplicate/cycle elaboration.
+    sole_auto_link = (len(argv_units) == 1
+                      and _mhu_sole_auto_link_candidate(argv_units[0]))
     translated = []
     for argv_u, had_reset in zip(argv_units, resets):
         try:
             translated.append(production_argv(
-                _production_strip_inert(argv_u), boot_jar,
-                _mhug_cwd_first=had_reset))
+                _production_strip_inert(
+                    argv_u, _mhu_sole_auto_link=sole_auto_link),
+                boot_jar,
+                _mhug_cwd_first=had_reset,
+                _mhu_sole_auto_link=sole_auto_link))
         except ValueError as error:
             raise AdapterError(str(error)) from error
     return translated

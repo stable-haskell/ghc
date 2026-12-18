@@ -3911,10 +3911,15 @@ runProductionNoLink abi mcfg cfg targets hsInputs mBoot _tsTiming mStaging =
 -- filenames, no graph is loaded twice, and an explicit entry
 -- (@-main-is@) never falls back to no-main. Explicit
 -- @-c@\/@-no-link@, @-fno-code@, @-o@, @-main-is@, @-no-hs-main@,
--- @-this-unit-id@, @-odir@\/@--out-dir@ and non-Haskell roots
+-- @-odir@\/@--out-dir@ and non-Haskell roots
 -- refuse this trigger at the parser finish gate and keep their
 -- existing behaviour; user verbosity (including @-v0@) is
--- preserved by parsing it after the make default.
+-- preserved by parsing it after the make default.  Sole-unit
+-- MHU elaboration may add @-this-unit-id@ \/ @-this-package-name@
+-- identities to this lane: the parser gate above admits the
+-- validated unit id, the make-door identity gate below admits
+-- the package name on this lane only, and packaging re-checks
+-- the selected unit against the captured root before linking.
 
 #if __GLASGOW_HASKELL__ >= 914
 -- | Canonicalize a path that must exist, refusing fail-closed.
@@ -4035,6 +4040,23 @@ hasHomeUnitIdentityFlag :: [String] -> Bool
 hasHomeUnitIdentityFlag flags =
   any (\f -> f `elem` ["-this-package-name", "-reexported-module"]
           || "-this-package-name=" `isPrefixOf` f
+          || "-reexported-module=" `isPrefixOf` f) flags
+
+-- | Does this frontend lane carry a @-this-package-name@ token
+-- (pair or @=@ form)?  The sole-unit MHU auto-link admission in
+-- the testsuite adapter admits this identity alone on the
+-- graph-selected auto-link lane, while @-reexported-module@
+-- below refuses on every link lane.
+hasThisPackageNameFlag :: [String] -> Bool
+hasThisPackageNameFlag flags =
+  any (\f -> f == "-this-package-name"
+          || "-this-package-name=" `isPrefixOf` f) flags
+
+-- | Does this frontend lane carry a @-reexported-module@ token
+-- (pair or @=@ form)?  See 'hasThisPackageNameFlag'.
+hasReexportedModuleFlag :: [String] -> Bool
+hasReexportedModuleFlag flags =
+  any (\f -> f == "-reexported-module"
           || "-reexported-module=" `isPrefixOf` f) flags
 
 -- | Does this frontend lane carry a @-hidden-module@ token
@@ -5130,8 +5152,13 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         -- -no-link or -fno-code), --entry main, no -main-is (an
         -- explicit entry always links on its own lane), no
         -- -no-hs-main/-o/--out-dir/-odir/--stem, no
-        -- library/boot-archive or this-unit identity, no
-        -- implicit-output trigger, Haskell sources only.
+        -- library/boot-archive, no implicit-output trigger,
+        -- Haskell sources only.  A validated -this-unit-id is
+        -- admitted here (sole-unit MHU elaboration only, at the
+        -- adapter): packaging re-checks selected == captured ==
+        -- declaring == entry-record == manifest unit before any
+        -- root is substituted, exactly as on explicit-output
+        -- links; the implicit-output gate above keeps refusing it.
         | ccTestsuiteAutoLink (mkCfg cfg)
           && (ccTestsuiteImplicitOutput (mkCfg cfg) || mkCompileOnly cfg
               || ccDynamicToo (mkCfg cfg) || not (mkEntrySet cfg)
@@ -5145,9 +5172,8 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
               || ccObjDir (mkCfg cfg) /= Nothing
               || ccStem (mkCfg cfg) /= Nothing
               || ccBootArchive (mkCfg cfg)
-              || ccThisUnitId (mkCfg cfg) /= Nothing
               || any (not . isHsInput) (reverse inputs ++ rest)) ->
-            Left "--testsuite-auto-link needs the plain bare --make lane (--make --entry main, no -c/-no-link/-fno-code/-o/--out-dir/-odir/--stem/--boot-archive/-this-unit-id/-main-is/-no-hs-main/--testsuite-implicit-output, over .hs/.lhs sources only)"
+            Left "--testsuite-auto-link needs the plain bare --make lane (--make --entry main, no -c/-no-link/-fno-code/-o/--out-dir/-odir/--stem/--boot-archive/-main-is/-no-hs-main/--testsuite-implicit-output, over .hs/.lhs sources only)"
         | mkCodeMode cfg == MkByteCode ->
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         -- See Note [ignore-package on the regular compile lane]:
@@ -5898,17 +5924,24 @@ makeMainWith resident mroot raw = do
   -- on the compile-only (-c, no entry selection) door and on the
   -- real single-unit production executable link ('bootAppMode': a
   -- non-main --entry already refused above, a checked-C companion
-  -- keeps the lane Haskell-only, and the synthetic implicit/auto
-  -- lanes keep their parse-finish refusals).  The selected unit is
-  -- forwarded to packaging in 'makeGraphMain'; never defaulted on
-  -- any other link door.
+  -- keeps the lane Haskell-only, and the synthetic implicit lane
+  -- keeps its parse-finish refusal; the auto-link lane admits it
+  -- under the same bootAppMode shape, with packaging equality
+  -- checks).  The selected unit is forwarded to packaging in
+  -- 'makeGraphMain'; never defaulted on any other link door.
   when (ccThisUnitId cfg /= Nothing && not ((mkCompileOnly mcfg && not (mkEntrySet mcfg)) || (bootAppMode && null cInputs)))
     (refuseBackend "-this-unit-id needs compile-only mode (--make -c without --entry, or --target=jvm --boot-archive library) or a single-unit production executable link (--make --target=jvm --rts-abi=production --boot-jar, --entry main or no --entry, Haskell sources only); other link/entry doors take no -this-unit-id" >> exitFailure)
   -- See Note [MHU -this-package-name and -reexported-module
   -- identity flags]: admitted only on the compile-only (-c, no
   -- entry selection) make door, like -this-unit-id above; never
-  -- defaulted on link doors.
-  when (hasHomeUnitIdentityFlag (ccFrontendFlags cfg) && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
+  -- defaulted on link doors.  One exception: -this-package-name
+  -- on the auto-link lane (sole-unit MHU elaboration), where the
+  -- graph selects link/no-link and packaging re-checks the
+  -- selected unit; -reexported-module refuses on every link lane.
+  when ((hasReexportedModuleFlag (ccFrontendFlags cfg)
+         || (hasThisPackageNameFlag (ccFrontendFlags cfg)
+             && not (ccTestsuiteAutoLink cfg)))
+        && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
     (refuseBackend "-this-package-name/-reexported-module needs compile-only mode (--make -c without --entry); link/entry doors take no home-unit package identity" >> exitFailure)
   -- See Note [MHU -this-package-name and -reexported-module
   -- identity flags]: -hidden-module rides the same gate.

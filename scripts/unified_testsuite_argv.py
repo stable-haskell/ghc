@@ -56,7 +56,9 @@ captured, declaring-document, entry-record and manifest units.
 Implicit-output link/entry argv (``--entry``/``-main-is`` with no
 ``-o``) still refuses it here instead of defaulting the home unit,
 and the multi-unit adapter lane refuses it on link shapes before
-any per-unit translation runs.
+any per-unit translation runs.  The sole-unit MHU auto-link knob
+below is the one no-``-o`` exception, under the same sole-unit
+equality checks.
 
 ``-this-package-name NAME`` and ``-reexported-module MOD`` (pair
 or ``=`` spelling, adapter w274 grammar mirrored exactly: the
@@ -69,7 +71,10 @@ accumulates).  GhcdMain's make parser records the validated
 operands in ``ccFrontendFlags`` for the pinned session's
 ``parseDynamicFlags``; link/entry argv refuses both here, and
 the plain ``--make`` lane excludes both from auto-link exactly
-like ``-this-unit-id`` (synthesized compile-only instead).
+like ``-this-unit-id`` (synthesized compile-only instead), apart
+from the sole-unit MHU auto-link exception for
+``-this-package-name`` below (``-reexported-module`` still
+refuses on every link lane).
 
 ``-hidden-module MOD`` (pair or ``=`` spelling, the same dotted
 uppercase-led module grammar; the pinned flag is ``HasArg
@@ -259,7 +264,16 @@ no ``Main``; link progress is GHC's own, emitted only after a
 successful publish.  User verbosity is preserved verbatim
 (including ``-v0``; last level wins downstream) and no level is
 synthesized on this lane.  Explicit ``--make -no-link`` uses the
-compile-only graph even for Main. Retained shapes include explicit ``-c``, ``-fno-code``, explicit
+compile-only graph even for Main.  The one admitted identity
+exception is the adapter's sole-unit MHU elaboration (private
+``_mhu_sole_auto_link`` knob, set only there): a single frozen
+unit carrying ``-this-unit-id`` and/or ``-this-package-name``
+and none of the other exclusions takes this same auto-link lane,
+so the one pinned graph links its ``Main`` (implicit output from
+the main source path) or takes the per-root no-link path, and
+packaging admits the synthetic root only when the selected unit
+equals the captured, declaring-document, entry-record and
+manifest units.  Retained shapes include explicit ``-c``, ``-fno-code``, explicit
 ``-o``, ``-main-is`` or explicit ``--entry`` (still link, with the
 implicit-output trigger when no ``-o``/``-odir``/``--out-dir``),
 ``-no-hs-main``, ``-this-unit-id``,
@@ -1869,7 +1883,8 @@ def _production_mhu_argv(outer, boot, units) -> list[str]:
 
 def production_argv(forwarded: list[str], boot_jar: Path, *,
                     _mhug_cwd_first: bool = False,
-                    _mhu_units=None) -> list[str]:
+                    _mhu_units=None,
+                    _mhu_sole_auto_link: bool = False) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
     Link mode (an explicit ``-o``, ``--entry`` or ``-main-is``
@@ -1889,7 +1904,12 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     gives module roots pinned ``guessTargetId`` cwd-first priority
     inside ``_resolve_module_root``; default ``False`` keeps every
     other caller's root order byte-identical, and nothing synthetic
-    is added to the preserved argv.  An explicit ``-o`` is re-emitted verbatim as the
+    is added to the preserved argv.  ``_mhu_sole_auto_link`` is the
+    private sole-unit MHU knob (see the module docstring): set only
+    by the adapter's MHU elaboration for one frozen unit, it admits
+    ``-this-unit-id``/``-this-package-name`` onto the auto-link lane
+    (every other retained exclusion still applies); default
+    ``False`` keeps the plain lane's exclusions byte-identical.  An explicit ``-o`` is re-emitted verbatim as the
     exact upstream executable path.  A non-auto link lane with no
     ``-o`` and no ``-odir``/``--out-dir`` instead gets the private
     ``--testsuite-implicit-output`` trigger (see the module
@@ -2636,8 +2656,9 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     auto_link = seen_make and not no_link and not compile_only and not no_code \
         and output is None and not explicit_main \
         and not seen_main_is and not seen_no_hs_main \
-        and not seen_this_unit_id and not seen_this_package_name \
         and not seen_reexported_module and not seen_hidden_module \
+        and (_mhu_sole_auto_link
+             or not (seen_this_unit_id or seen_this_package_name)) \
         and not odir_seen \
         and not outdir_seen
     link = (output is not None or explicit_main or seen_main_is
@@ -2656,7 +2677,8 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
                     "executable link lane or explicit compile-only "
                     "-c (synthesized -c/no-link lanes take no "
                     "-fobject-code)")
-    if seen_this_unit_id and link and output is None:
+    if seen_this_unit_id and link and output is None \
+            and not (_mhu_sole_auto_link and auto_link):
         # Sole-unit explicit-output links admit the identity (see the
         # module docstring): one invocation here carries at most one
         # validated ``-this-unit-id`` (duplicates refuse in the scan),
@@ -2665,10 +2687,19 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         # document == entry-record == manifest unit.  The implicit-
         # output lane (``--entry``/``-main-is``, no ``-o``) keeps its
         # refusal: its generated trigger admits no home-unit identity.
+        # The sole-unit MHU auto-link knob is the same sole-unit
+        # identity under the graph-selected trigger, admitted only
+        # there (``auto_link`` itself excludes the identity on every
+        # other caller); packaging re-checks the same equalities.
         raise _fail(forwarded, "-this-unit-id needs compile-only -c or "
                     "an explicit -o sole-unit link (implicit-output "
                     "link/entry argv takes no home-unit identity)")
-    if (seen_this_package_name or seen_reexported_module) and link:
+    if seen_reexported_module and link:
+        raise _fail(forwarded, "-this-package-name/-reexported-module "
+                    "need compile-only -c (link/entry argv takes no "
+                    "home-unit package identity)")
+    if seen_this_package_name and link \
+            and not (_mhu_sole_auto_link and auto_link):
         raise _fail(forwarded, "-this-package-name/-reexported-module "
                     "need compile-only -c (link/entry argv takes no "
                     "home-unit package identity)")
