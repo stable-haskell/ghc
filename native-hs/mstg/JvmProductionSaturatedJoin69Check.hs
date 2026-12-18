@@ -349,10 +349,10 @@ checks =
       leftWith "multi-rep binder"
         (run paramsR ["int"] LetNoEscape jBadReps jumpR))
   , ("-plain-let-keeps-pap",
-      both (has "ghcjvm/rts/Pap") (has "ofN")
+      both (has "ghcjvm/rts/Pap") (has "ofW1R2")
         (run paramsR ["int"] LetPlain (jBind "jumped-to") jumpR))
   , ("-reentrant-keeps-pap",
-      both (has "ghcjvm/rts/Pap") (has "ofN")
+      both (has "ghcjvm/rts/Pap") (has "ofW1R2")
         (run paramsR ["int"] LetNoEscape (jBind "reentrant") jumpR))
   , ("-recursive-keeps-pap",
       both (has "unsafeSharingEnv") (has "apply1W")
@@ -371,7 +371,7 @@ checks =
       papFree (run paramsR ["int"] LetNoEscape
         (jBindDE "jumped-to" (Just False)) jumpR))
   , ("-deadend-true-keeps-pap",
-      both (has "ghcjvm/rts/Pap") (has "ofN")
+      both (has "ghcjvm/rts/Pap") (has "ofW1R2")
         (run paramsR ["int"] LetNoEscape
           (jBindDE "jumped-to" (Just True)) jumpR))
   , ("+multi-scrutinee-join",

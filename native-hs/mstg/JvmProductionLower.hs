@@ -9934,12 +9934,25 @@ localPap ctx env recursive dest cb caps0 = do
       repBytes = [CPushInt (length physical), CNewByteArray]
         ++ concat [[CDup, CPushInt i, CPushInt 1, CAStoreByte]
                   | (i, (k, _)) <- zip [0..] physical, Set.member k wordKeys]
+      -- Shared construction prefix and reps rule (both arms): the
+      -- canonical shared reps for a prefix of at most eight physical
+      -- lanes (bit i set iff lane i is a reference, matching the
+      -- fresh-array 'repBytes' lane for lane), the fresh byte array
+      -- past eight. Callers whose factory takes no reps argument at
+      -- all (@Pap.of0@) must not emit either form.
+      prefix = [ CPushString (localName ctx (cbIdent cb) ++ "/pap")
+               , CInvokeStatic pap "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+               , CLoadRef 0, CGetField (mcOwner ctx) "infos" "[Lghcjvm/rts/Info;"
+               , CPushInt lab, CALoadR ]
+      mask = sum [2^i | (i, (k, _)) <- zip [0 :: Int ..] physical
+                        , not (Set.member k wordKeys)]
+      canonReps = [CPushInt mask, CPushInt (length physical)
+                  , CInvokeStatic pap "canonicalReps" "(II)[B"]
+      sharedReps
+        | length physical <= 8 = canonReps
+        | otherwise = repBytes
       construct method wordsOps refs repsOps =
-        [ CPushString (localName ctx (cbIdent cb) ++ "/pap")
-        , CInvokeStatic pap "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
-        , CLoadRef 0, CGetField (mcOwner ctx) "infos" "[Lghcjvm/rts/Info;"
-        , CPushInt lab, CALoadR ]
-        ++ wordsOps ++ refs ++ repsOps
+        prefix ++ wordsOps ++ refs ++ repsOps
         ++ [CPushInt (cbArity cb), CInvokeStatic pap method descriptor, CStoreRef dest]
   if recursive then do
     refSlot <- freshSlot SRef
@@ -9964,18 +9977,55 @@ localPap ctx env recursive dest cb caps0 = do
         refOps
           | null rs = [CGetStatic "ghcjvm/rts/Con" "EMPTY_REFS" "[Ljava/lang/Object;"]
           | otherwise = initRefs
-        repOps
-          | length physical <= 8 =
-              [ CPushInt mask, CPushInt (length physical)
-              , CInvokeStatic pap "canonicalReps" "(II)[B" ]
-          | otherwise = repBytes
-        mask = sum [2^i | (i, (k, _)) <- zip [0 :: Int ..] physical
-                          , not (Set.member k wordKeys)]
-    pure (construct "unsafeSharingEnv" wordOps refOps repOps
+    pure (construct "unsafeSharingEnv" wordOps refOps sharedReps
           , concatMap fill (zip [0..] rLoads))
-  else pure ( construct "ofN" (thunkLaneArray True (length ws) wLoads)
-                  (thunkLaneArray False (length rs) rLoads) repBytes
-            , [])
+  else do
+    -- Non-recursive loan (A70 pap-loan): the lane arrays below are
+    -- built fresh in this block, fully filled by 'thunkLaneArray'
+    -- before the call, and never retained or mutated afterwards
+    -- (the only escape is the @CStoreRef dest@ of the result), so
+    -- the cloning @Pap.ofN@ would allocate a second copy of every
+    -- lane for nothing (measured higher-order-pap: 248 MB @long[]@
+    -- clone, 103 MB @byte[]@ reps clone per run). Flat shapes ride
+    -- the zero-lane-allocation @Pap.of*@ factories with the
+    -- shared canonical reps (same validation; the passed info is
+    -- the derived @descriptor (localName ++ "/pap")@ of the
+    -- worker, byte-identical reps from the lane mask); wider
+    -- shapes ride the existing adopting @Pap.unsafeSharingEnv@
+    -- with an explicit @Pap.seal@ release fence between
+    -- construction and the result store, exactly the publishing
+    -- contract the recursive arm uses. Values, field order, and
+    -- fallback validation are unchanged on every shape.
+    let papRet = "Lghcjvm/rts/Pap;"
+        obj = "Ljava/lang/Object;"
+        -- The reps operand is explicit at every call site: every
+        -- flat factory except @Pap.of0@ takes the shared canonical
+        -- reps, and @of0@ (all captures erased, so no physical lane)
+        -- takes none -- emitting one would leave a stray @[B@ on the
+        -- operand stack for a @(Info,Info,I)@ descriptor.
+        flatConstruct method desc ops repsOps =
+          prefix ++ concat ops ++ repsOps
+            ++ [CPushInt (cbArity cb), CInvokeStatic pap method desc
+               , CStoreRef dest]
+        wideConstruct =
+          prefix
+            ++ thunkLaneArray True (length ws) wLoads
+            ++ thunkLaneArray False (length rs) rLoads
+            ++ sharedReps
+            ++ [CPushInt (cbArity cb)
+               , CInvokeStatic pap "unsafeSharingEnv" descriptor
+               , CInvokeStatic pap "seal" "()V", CStoreRef dest]
+    pure $ case (length ws, length rs) of
+      (0, 0) -> (flatConstruct "of0" ("(" ++ info ++ info ++ "I)" ++ papRet) [] [], [])
+      (1, 0) -> (flatConstruct "ofW1" ("(" ++ info ++ info ++ "J[BI)" ++ papRet) wLoads canonReps, [])
+      (2, 0) -> (flatConstruct "ofW2" ("(" ++ info ++ info ++ "JJ[BI)" ++ papRet) wLoads canonReps, [])
+      (0, 1) -> (flatConstruct "ofR1" ("(" ++ info ++ info ++ obj ++ "[BI)" ++ papRet) rLoads canonReps, [])
+      (0, 2) -> (flatConstruct "ofR2" ("(" ++ info ++ info ++ obj ++ obj ++ "[BI)" ++ papRet) rLoads canonReps, [])
+      (1, 1) -> (flatConstruct "ofW1R1" ("(" ++ info ++ info ++ "J" ++ obj ++ "[BI)" ++ papRet) (wLoads ++ rLoads) canonReps, [])
+      (1, 2) -> (flatConstruct "ofW1R2" ("(" ++ info ++ info ++ "J" ++ obj ++ obj ++ "[BI)" ++ papRet) (wLoads ++ rLoads) canonReps, [])
+      (2, 1) -> (flatConstruct "ofW2R1" ("(" ++ info ++ info ++ "JJ" ++ obj ++ "[BI)" ++ papRet) (wLoads ++ rLoads) canonReps, [])
+      (2, 2) -> (flatConstruct "ofW2R2" ("(" ++ info ++ info ++ "JJ" ++ obj ++ obj ++ "[BI)" ++ papRet) (wLoads ++ rLoads) canonReps, [])
+      _ -> (wideConstruct, [])
 
 -- | Display name for a local block.
 localName :: MCtx -> MstgIdent -> String
