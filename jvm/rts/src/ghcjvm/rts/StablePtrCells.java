@@ -33,10 +33,14 @@ import java.util.Map;
  * a load never observes a torn table.
  *
  * <p>Bytes-untouched (frozen F-STAB policy), with one approved exception:
- * neither the bulk installer nor the OffAddr guest writes store any payload
- * bytes. Genuine ByteArray# writes additionally store the carrier's exact
+ * the bulk installer never stores any payload bytes, and OffAddr guest
+ * writes store none over a generic native owner or a C-touched owner.
+ * Genuine ByteArray# writes additionally store the carrier's exact
  * {@code ptr.id} bits (see Note [T4442 StablePtr# bytes on ByteArray#]
- * below). Either way cell bytes are non-authoritative on load — there is
+ * below), as do OffAddr guest writes (indexed and Word8As forms) over a
+ * pure, never-C-touched ByteArray contents owner — the same storage
+ * reached through its contents Addr. Either way cell bytes are
+ * non-authoritative on load — there is
  * NO raw id authority: a registered lifted load never consults them, and
  * bytes naming a live id never resolve without the checked registration.
  * An OffAddr exact-offset lookup miss refuses as unregistered — including
@@ -107,8 +111,18 @@ import java.util.Map;
  * under the existing Pin -&gt; owner order. Registration remains the
  * only load authority: a fake byte copy of a live id (plain scalar
  * store, no registration) still loads inert on ByteArray# and never
- * dereferences. Bulk installs and OffAddr# writes are unchanged
- * (bytes-untouched in the pure profile).
+ * dereferences. Bulk installs are unchanged (bytes-untouched). OffAddr#
+ * writes are likewise unchanged except over such a pure ByteArray
+ * contents owner ({@link NativeSegment#canIndexGuestBytes()} — a
+ * ByteArray bridge view C has never touched): upstream
+ * {@code UnalignedAddrPrimOps} writes a genuine {@code StablePtr#}
+ * through {@code mutableByteArrayContents#} at every byte offset
+ * {@code 0..16} via {@code writeWord8OffAddrAsStablePtr#} and reads the
+ * plain bytes back, so that owner stores the exact {@code ptr.id}
+ * bits through both OffAddr forms (indexed and Word8As, any byte
+ * offset) under the same refusals and checked registration. Generic
+ * native owners and C-touched owners keep the bytes-untouched pure
+ * OffAddr lane; registration stays the only load authority there too.
  *
  * <p>Out of scope (refused/omitted, never faked): free/cast smuggling (no
  * such primops), compact regions, StableName transport, guest-closure
@@ -485,8 +499,10 @@ public final class StablePtrCells {
 
   /**
    * Element lifted store for {@code writeStablePtrOffAddr#}:
-   * single-cell registration at {@code base + index*8} (bytes-untouched
-   * in the pure profile; OffAddr# lanes are unchanged by T4442).
+   * single-cell registration at {@code base + index*8}. Bytes are
+   * untouched in the pure profile except over a pure ByteArray
+   * contents owner, which stores the exact {@code ptr.id} bits like
+   * the T4442 ByteArray carrier lane (see {@link #storeCell}).
    */
   public static void writeStablePtrOffAddr(Addr base, long index, Object value) {
     NativeSegment owner = nativeOwner(base, "writeStablePtrOffAddr#");
@@ -520,6 +536,8 @@ public final class StablePtrCells {
   /**
    * Byte-offset lifted store for {@code writeWord8OffAddrAsStablePtr#}:
    * any byte offset with the full 8-byte cell in span (unaligned-tolerant).
+   * The {@code ptr.id} bytes are stored over a pure ByteArray contents
+   * owner exactly as for the indexed form (see {@link #storeCell}).
    */
   public static void writeWord8OffAddrAsStablePtr(Addr base, long byteOffset, Object value) {
     NativeSegment owner = nativeOwner(base, "writeWord8OffAddrAsStablePtr#");
@@ -626,10 +644,11 @@ public final class StablePtrCells {
    * copy/merge/publish serialize on the owner monitor. Exact same-offset
    * replacement is allowed; partial overlap with another cell refuses.
    * No byte is stored before every refusal and validation above has
-   * passed. Payload bytes are stored only when {@code storeIdBytes}:
+   * passed. Payload bytes are stored
    * always for genuine ByteArray# writes (T4442), and for OffAddr#
-   * writes exactly under the {@code allowUserFfi} raw-word profile —
-   * the pure OffAddr# lane stays bytes-untouched.
+   * writes under the {@code allowUserFfi} raw-word profile or over a
+   * pure ByteArray contents owner (see {@link NativeSegment#canIndexGuestBytes}) —
+   * every other pure OffAddr# owner stays bytes-untouched.
    */
   private static void storeCell(
       NativeSegment owner, long at, Object value, String op, boolean storeIdBytes) {
@@ -661,7 +680,9 @@ public final class StablePtrCells {
       next.put(at, merged);
       NativeSegment.StablePtrCellTable table =
           new NativeSegment.StablePtrCellTable(Map.copyOf(next));
-      if (storeIdBytes) {
+      // Check the ByteArray alias at the write, under the owner lock.
+      // The lifted table remains the sole authority for this cell.
+      if (storeIdBytes || owner.canIndexGuestBytes()) {
         owner.setLong(at, ptr.id);
       }
       owner.setLiftedCells(table);
