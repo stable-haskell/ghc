@@ -6398,6 +6398,14 @@ _PRODUCTION_STREAM_DUMP_FLAGS = frozenset(
     _ORACLE_DUMP_FLAGS + _UNBOUNDED_DUMP_FLAGS
     + _FLAGS8_DUMP_FLAGS + _JSON_DUMP_FLAGS)
 
+# Pure rendering switches beside a dump (``-dsuppress-uniques``,
+# ``-fprint-typechecker-elaboration``, ...): no codegen, no package
+# surface. The bare branch below strips them with the dumps before
+# delegating to the pixel bare-tail predicate, which rejects every
+# other ``-d``/``-f`` spelling itself.
+_PRODUCTION_DISPLAY_FLAGS = frozenset(
+    _OUTPUT_NORMALIZATION_FLAGS + _PRINT_TOGGLES)
+
 
 def _is_production_quiet_c_dump(argv: list[str]) -> bool:
     """True only for the cold production quiet ``-c`` dump shape.
@@ -6405,34 +6413,76 @@ def _is_production_quiet_c_dump(argv: list[str]) -> bool:
     Anchored on the cold sandbox prefix (``<sb> -f <profile>
     <compiler>``) followed by the exact translated production
     prefix ``--make --target=jvm --rts-abi=production --boot-jar
-    <boot>``, exactly one ``-c``, no ``-fno-code``/``--backpack``/
-    ``--testsuite-auto-link`` (those lanes keep their own merged
-    semantics), quiet verbosity, and at least one supported
-    stream dump flag in the tail. File-redirecting dump controls
-    (``-ddump-to-file``, ``-ddump-hie``) are not stream dumps and
-    never qualify.
+    <boot>``, or the bare one-shot prefix without the synthesized
+    ``--make`` (``--target=jvm --rts-abi=production --boot-jar
+    <boot>``) that ``185384c86`` yields for a plain single
+    ``.hs``/``.lhs`` ``-c`` root, exactly one ``-c``, no
+    ``-fno-code``/``--backpack``/``--testsuite-auto-link`` (those
+    lanes keep their own merged semantics), quiet verbosity, and
+    at least one supported stream dump flag in the tail. The bare
+    branch strips supported stream dumps and known display-only
+    switches (``-dsuppress-uniques``,
+    ``-fprint-typechecker-elaboration``, ...), then delegates the
+    remainder to :func:`_bare_c_oneshot_tail` -- the canonical
+    predicate owns the single claimed ``.hs``/``.lhs`` root (so an
+    ``-i`` operand is never a root and junk positionals refuse) and
+    refuses identity/output flags, stray ``--make`` and
+    file-redirect dump controls, so no second handwritten flag
+    list is kept here. A dump/display token in a claimed operand
+    slot is rejected by the same delegation: the probe pass
+    neutralises each such token to the plain spelling ``-Wall``
+    instead of deleting it, so the predicate's own claim/numeric
+    checks still see (and refuse) it in operand position, while a
+    free-standing occurrence validates as plain. The ``--make``
+    branch keeps its old minimum argv length 12.
     """
     if not all(isinstance(arg, str) for arg in argv):
         return False
-    if len(argv) < 12:
+    if len(argv) < 11:
         return False
     if not argv[0] or argv[0].startswith('-') or argv[1] != '-f' \
             or not argv[2] or argv[2].startswith('-') \
             or not argv[3] or argv[3].startswith('-'):
-        return False
-    if argv[4:8] != ['--make', '--target=jvm', '--rts-abi=production',
-                     '--boot-jar']:
-        return False
-    boot = argv[8]
-    if not boot or boot.startswith('-') \
-            or any(c in boot for c in '\0\r\n\t'):
         return False
     if argv.count('-c') != 1 or '-fno-code' in argv \
             or '--backpack' in argv or '--testsuite-auto-link' in argv:
         return False
     if _keep_make_progress(argv):
         return False
-    return any(tok in _PRODUCTION_STREAM_DUMP_FLAGS for tok in argv[9:])
+    if argv[4:8] == ['--make', '--target=jvm', '--rts-abi=production',
+                     '--boot-jar']:
+        if len(argv) < 12:
+            return False
+        boot = argv[8]
+        if not boot or boot.startswith('-') \
+                or any(c in boot for c in '\0\r\n\t'):
+            return False
+        return any(tok in _PRODUCTION_STREAM_DUMP_FLAGS
+                   for tok in argv[9:])
+    if argv[4:7] == ['--target=jvm', '--rts-abi=production',
+                     '--boot-jar']:
+        boot = argv[7]
+        if not boot or boot.startswith('-') \
+                or any(c in boot for c in '\0\r\n\t'):
+            return False
+        stripped: list[str] = []
+        probe: list[str] = []
+        has_dump = False
+        for tok in argv[8:]:
+            if tok in _PRODUCTION_STREAM_DUMP_FLAGS:
+                has_dump = True
+                probe.append('-Wall')
+            elif tok in _PRODUCTION_DISPLAY_FLAGS:
+                probe.append('-Wall')
+            else:
+                stripped.append(tok)
+                probe.append(tok)
+        if not has_dump:
+            return False
+        prefix = list(argv[4:8])
+        return _bare_c_oneshot_tail(prefix + stripped) \
+            and _bare_c_oneshot_tail(prefix + probe)
+    return False
 
 
 # Note [Unified Pixel warm-daemon seam]
