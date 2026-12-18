@@ -861,12 +861,15 @@ lintExpr ctx scope direct path expr = case expr of
 -- 'deadEndFieldTop' stamp, itself only minted at saturated arity)
 -- whose formals match the actuals and whose declared result reps
 -- ('closureTypeReps' on the callee result type) equal the binder
--- reps; import, the singleton external row for the callee with
--- @lf = \"function\"@ and @dead_end = Just True@ (the
--- 'deadEndFieldExt' stamp) at matching arity, with stored result
--- reps agreeing when present (the producer stores whole-type reps
--- for function externals, so 'Nothing' carries no reps evidence
--- either way; disagreement still refuses). The two evidence tables
+-- reps. For an import, require a singleton function external with
+-- a dead-end stamp and the same arity. 'StgToMstg.external' computes
+-- the representation of the whole Id type. For an ordinary function
+-- this is lifted, even if 'importTrigger' strips the arrows and
+-- records an unboxed result on the marker. For example, the call in
+-- NoFib ben-raytrace's Image module has an Int# result. The lifted
+-- function representation carries no evidence about that result.
+-- Preserve explicit result checks for other concrete rows.
+-- The two evidence tables
 -- are mutually exclusive per identity in producer output: a binding
 -- resolves to a top-level binder xor an interface external, never
 -- both, so an identity present in 'ctxTopBinders' and 'ctxExtById'
@@ -938,11 +941,13 @@ isReconstructedEmptyCase ctx scrut binder altType = case scrut of
     intraEvidence (MClosure "reentrant" _ _ formals _ treps (Just True)) args =
       length args == length formals && treps == Just reps
     intraEvidence _ _ = False
-    importEvidence [MstgExternal _ arity "function" _ extReps (Just True)] args =
-      arity == fromIntegral (length args) && extRepsOk extReps
+    importEvidence [MstgExternal _ arity "function" details extReps (Just True)] args =
+      arity == fromIntegral (length args) && extRepsOk details extReps
     importEvidence _ _ = False
-    extRepsOk Nothing = True
-    extRepsOk (Just ers) = ers == reps
+    -- See Note [SHOW-A1 reconstructed empty cases (wave395)].
+    extRepsOk _ Nothing = True
+    extRepsOk "other" (Just [MstgRep "lifted"]) = True
+    extRepsOk _ (Just ers) = ers == reps
 
 -- | One case alternative: binder uniqueness, binder-shape agreement,
 -- constructor agreement, and the right-hand side under the extended

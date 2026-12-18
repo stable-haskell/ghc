@@ -98,6 +98,20 @@ main = do
   row "ec-intra-prim" (lintModule (ecMod [] [gBind "reentrant" x1 (justReps ["int"]) (Just True), fBind (MCase (appG 1) (ecBinder ["int"]) (MPrimAlt (MstgRep "int")) [])]))
   row "ec-intra-poly" (lintModule (ecMod [] [gBind "reentrant" x1 (justReps ["lifted"]) (Just True), fBind (MCase (appG 1) (ecBinder ["lifted"]) MPolyAlt [])]))
   row "ec-intra-multi" (lintModule (ecMod [] [gBind "reentrant" x2 (justReps ["int", "lifted"]) (Just True), fBind (MCase (appG 2) (ecBinder ["int", "lifted"]) (MMultiAlt 2) [])]))
+  -- NoFib real/ben-raytrace Image.hs, $wgenerateImageM at -O1. The
+  -- external describes the lifted function, the binder its Int# result.
+  let imported = MstgIdent (Just "array-0.5.8.0") (Just "Data.Array.Base") "v" "dOUBLE_SCALE1" Nothing Nothing
+      extCase ident arity details dead rs alt =
+        lintModule (ecMod [MstgExternal ident arity "function" details (justReps ["lifted"]) dead]
+          [fBind (MCase (MApp ident [lit0]) (mb (lid "$jvm_empty_case" 3) rs) alt [])])
+      image = extCase imported 1 "other" (Just True)
+      intAlt = MPrimAlt (MstgRep "int")
+  row "ec-import-image" (image ["int"] intAlt)
+  row "ec-import-multi" (extCase (gid "err") 1 "other" (Just True) ["word","int"] (MMultiAlt 2))
+  row "ec-import-return" (extCase imported 1 "other" Nothing ["int"] intAlt)
+  row "ec-import-pap" (extCase imported 2 "other" (Just True) ["int"] intAlt)
+  row "ec-import-con" (extCase imported 1 "con-worker" (Just True) ["int"] intAlt)
+  row "ec-import-alt-drift" (image ["word"] intAlt)
   row "ec-import-noreps" (lintModule (ecMod [extErr 1 "function" Nothing (Just True)] [fBind (MCase (appE 1) (ecBinder ["lifted"]) MPolyAlt [])]))
   row "ec-import-justreps" (lintModule (ecMod [extErr 2 "function" (justReps ["int"]) (Just True)] [fBind (MCase (appE 2) (ecBinder ["int"]) (MPrimAlt (MstgRep "int")) [])]))
   row "ec-returning" (lintModule (ecMod [] [gBind "reentrant" x1 (justReps ["int"]) Nothing, fBind (MCase (appG 1) (ecBinder ["int"]) (MPrimAlt (MstgRep "int")) [])]))
@@ -172,6 +186,14 @@ class W305TriadTest(unittest.TestCase):
     def test_5_regression_show_a1_empty_case(self):
         self.ok("ec-intra-prim"); self.ok("ec-intra-poly"); self.ok("ec-intra-multi")
         self.ok("ec-import-noreps"); self.ok("ec-import-justreps")
+    def test_imported_function_and_result_reps(self):
+        self.ok("ec-import-image")
+        self.ok("ec-import-multi")
+
+    def test_imported_function_requires_dead_end_and_valid_marker(self):
+        for name in ("ec-import-return", "ec-import-pap", "ec-import-con", "ec-import-alt-drift"):
+            self.left(name, "case with no alternatives")
+
     def test_6_negative_empty_case_evidence(self):
         for k in ("ec-returning", "ec-updatable", "ec-arity", "ec-reps-drift",
                   "ec-import-noevidence", "ec-import-thunk", "ec-import-arity",
