@@ -395,7 +395,7 @@ _FRONTEND_F = frozenset({
     "-fliberate-case", "-fno-liberate-case",
     "-fstatic-argument-transformation",
     "-fno-static-argument-transformation",
-    "-fcatch-nonexhaustive-cases", "-fno-catch-nonexhaustive-cases",
+    "-fno-safe-haskell", "-fcatch-nonexhaustive-cases", "-fno-catch-nonexhaustive-cases",
     "-no-haddock",
     "-ddump-full-laziness", "-ddump-float-in", "-ddump-liberate-case",
     "-ddump-static-argument-transformation",

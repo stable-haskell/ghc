@@ -1697,7 +1697,7 @@ _PINNED_FRONTEND_TOGGLES = (
     "-ffloat-in", "-fliberate-case",
     "-fstatic-argument-transformation",
     "-fno-static-argument-transformation",
-    "-fcatch-nonexhaustive-cases", "-fno-catch-nonexhaustive-cases",
+    "-fno-safe-haskell", "-fcatch-nonexhaustive-cases", "-fno-catch-nonexhaustive-cases",
 )
 
 # Note [Adapter reduction-depth value flag]
@@ -5086,7 +5086,7 @@ def compile_arguments(argv: list[str],
 # :class:`GhcCliError` (exit 1), warning severity is recorded in
 # ``cmdline_diag_out`` for :func:`main` to emit before compiling.
 _PRODUCTION_INERT_FLAGS = frozenset({
-    "-g", "-fno-break-points", "-fno-safe-haskell",
+    "-g", "-fno-break-points",
     "-forig-thunk-info", "-fno-orig-thunk-info",
 })
 _PRODUCTION_STRIP_FLAGS = _PRODUCTION_INERT_FLAGS | frozenset({

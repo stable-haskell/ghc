@@ -138,9 +138,29 @@ class W299Flags(W299Base):
                 "-forig-thunk-info", "-finfo-table-map"]
         fwd = ad.compile_arguments(argv, production_lane=True)
         stripped = ad._production_strip_inert(fwd)
-        for tok in ("-optc", "-Wno-implicit", "-g3", "-fno-safe-haskell"):
+        for tok in ("-optc", "-Wno-implicit", "-g3", "-fno-break-points"):
             self.assertNotIn(tok, stripped)
+        self.assertEqual(stripped.count("-fno-safe-haskell"), 1)
+        self.assertEqual(self.prod(stripped).count("-fno-safe-haskell"), 1)
         self.assertIn("-c", self.prod(stripped))
+    def test_regression_safe_ignore_keeps_frontend_switch(self):
+        # SafeIgnore imports a module marked Unsafe from a Safe module.
+        # Only the pinned frontend may decide what to do with the pragmas.
+        fwd = ad.compile_arguments(
+            ["--make", "SafeIgnore.hs", "-v0", "-fno-safe-haskell"],
+            production_lane=True)
+        args = self.prod(ad._production_strip_inert(fwd))
+        self.assertEqual(args.count("-fno-safe-haskell"), 1)
+
+    def test_positive_safe_ignore_keeps_pragma_processing_by_default(self):
+        fwd = ad.compile_arguments(["-c", "Foo.hs"], production_lane=True)
+        self.assertNotIn("-fno-safe-haskell", self.prod(ad._production_strip_inert(fwd)))
+
+    def test_negative_safe_ignore_has_no_value_form(self):
+        with self.assertRaises(ad.AdapterError):
+            ad.compile_arguments(["-c", "Foo.hs", "-fno-safe-haskell=x"],
+                                 production_lane=True)
+
     def test_positive_outputdir_and_rtsopts_strip_rules(self):
         fwd = ad.compile_arguments(["--make", "Foo.hs", "-outputdir", "out"])
         self.assertIn("Foo.hs", self.prod(ad._production_strip_inert(fwd)))
