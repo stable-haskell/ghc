@@ -54,10 +54,17 @@ main = do
     ["pixel-lost-broker", boot, dir] -> dropBroker boot dir
     _other -> runChecks
 
--- | The guest callback under test.  Scenarios are selected by the
--- single token after the validated production prefix, so every
--- request still exercises the daemon's exact-prefix rule.
+-- | Check the complete OneShot tail, including flag order. In particular,
+-- an added --make must not turn an ordinary -c request into a graph load.
 testCallback :: [String] -> IO ()
+testCallback ("--target=jvm" : "--rts-abi=production" : "--boot-jar" : _boot : args) =
+  case args of
+    ["-c", "scenario-ok.hs"] -> scenarioOk
+    ["-c", "scenario-ok.hs", "-dcore-lint", "-fno-dump-with-ways",
+     "-no-user-package-db", "-rtsopts"] -> scenarioOk
+    ["-O2", "-i.", "-Iinc", "-DFOO=1", "-XFlexibleInstances",
+     "-Wall", "-dcore-lint", "-c", "scenario-ok.hs"] -> scenarioOk
+    _other -> exitWith (ExitFailure 9)
 testCallback args = case drop 5 args of
   ["scenario-ok"] -> scenarioOk
   ["scenario-busy"] -> do
@@ -139,6 +146,12 @@ requestJson rid ep cwd args envPairs merged =
 argsFor :: FilePath -> String -> [String]
 argsFor bootAbs scenario =
   ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar", bootAbs, scenario]
+
+-- Bare ``-c`` one-shot shape (no synthesized ``--make``): the
+-- scenario token still lands at index 5, after ``-c``.
+argsForBare :: FilePath -> String -> [String]
+argsForBare bootAbs scenario =
+  ["--target=jvm", "--rts-abi=production", "--boot-jar", bootAbs, "-c", scenario]
 
 expectedOk :: FilePath -> Maybe String -> String
 expectedOk cwd marker =
@@ -428,6 +441,31 @@ runChecks = do
        , 0, B.pack [0, 255], B.pack [10, 13] ))
   bytesExited <- closeAndWait bytesChild
   check "P9 bytes worker EOF shutdown" bytesExited
+  -- Bare -c one-shot shape on a fresh worker (no --make prefix).
+  bareChild <- spawnChild bootAbs
+  bareReady <- checkReady bareChild
+  bareReply <- exchange bareChild
+    (requestJson testId testEpoch dirA
+       (argsForBare bootAbs "scenario-ok.hs") spoofEnv True)
+  check "P10 bare -c one-shot served on resident worker"
+    (bareReady && bareReply == Just (mergedHeader, 0, BC.pack mergedOut, B.empty))
+  bareLintReply <- exchange bareChild
+    (requestJson testId testEpoch dirA
+       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+       , bootAbs, "-c", "scenario-ok.hs", "-dcore-lint"
+       , "-fno-dump-with-ways", "-no-user-package-db", "-rtsopts"] spoofEnv True)
+  check "P12 bare -c observed lint lane served on resident worker"
+    (bareLintReply == Just (mergedHeader, 0, BC.pack mergedOut, B.empty))
+  bareFamilyReply <- exchange bareChild
+    (requestJson testId testEpoch dirA
+       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+       , bootAbs, "-O2", "-i.", "-Iinc", "-DFOO=1"
+       , "-XFlexibleInstances", "-Wall", "-dcore-lint"
+       , "-c", "scenario-ok.hs"] spoofEnv True)
+  check "P13 bare -c observed ordinary families served on resident worker"
+    (bareFamilyReply == Just (mergedHeader, 0, BC.pack mergedOut, B.empty))
+  bareExited <- closeAndWait bareChild
+  check "P11 bare worker EOF shutdown" bareExited
   -- Negative legs: each poisons its fresh worker.
   let validOk = requestJson testId testEpoch dirA
                   (argsFor bootAbs "scenario-ok") envBoot True
@@ -480,6 +518,78 @@ runChecks = do
         , ("N15 callback internal failure poisons"
           , BC.pack (requestJson testId testEpoch dirA
                        (argsFor bootAbs "scenario-boom") envBoot True))
+        , ("N16 bare -c two sources refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "A.hs", "B.hs"] envBoot True))
+        , ("N17 bare -c with -fno-code refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "-fno-code", "Foo.hs"] envBoot True))
+        , ("N18 bare -c with output selector refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-o", "Foo.o"] envBoot True))
+        , ("N19 bare -i claiming -c refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-i", "-c", "Foo.hs"] envBoot True))
+        , ("N20 bare -c arbitrary token refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "frobnicate"] envBoot True))
+        , ("N21 bare -c duplicate --boot-jar refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "--boot-jar", bootAbs] envBoot True))
+        , ("N22 bare -c non-Haskell positional refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "notes.txt"] envBoot True))
+        , ("N23 bare -c unknown flag refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-Zfrobnicate"] envBoot True))
+        , ("N24 bare -c response-as-root refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "@resp.hs"] envBoot True))
+        , ("bare -c response file cannot be a package operand"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-package", "@response"] envBoot True))
+        , ("N25 bare -c unknown -f flag refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-fakeUnknown"] envBoot True))
+        , ("N26 bare -c dump flag refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-ddump-to-file"] envBoot True))
+        , ("N27 bare -c glued package selector refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-ignore-packageX"] envBoot True))
+        , ("N28 bare -c -include selector refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-include"] envBoot True))
+        , ("N29 bare -c plugin selector refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-fplugin=Foo"] envBoot True))
+        , ("N30 bare -c repeated-sign numeric refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-dppr-cols=++80"] envBoot True))
+        , ("N31 bare -c dash-led attached -I payload refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "Foo.hs", "-I-foo"] envBoot True))
+        , ("N32 bare -c ambiguous attached -i path refused"
+          , BC.pack (requestJson testId testEpoch dirA
+                       ["--target=jvm", "--rts-abi=production", "--boot-jar"
+                       , bootAbs, "-c", "-isub", "Foo.hs"] envBoot True))
         ]
   mapM_ (\(label, raw) -> expectPoison check label raw bootAbs) negatives
   lost <- checkBrokerLoss bootAbs dirB

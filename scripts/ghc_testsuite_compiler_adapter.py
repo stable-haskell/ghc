@@ -6441,7 +6441,9 @@ def _is_production_quiet_c_dump(argv: list[str]) -> bool:
 # contract ``managed_pixel_pool`` / ``run_pixel_request``) serves the
 # exact translated sandboxed production shape -- ``[SANDBOX, '-f',
 # <profile>, <exe>, '--make', '--target=jvm', '--rts-abi=production',
-# '--boot-jar', <jar>, ...]`` -- from a private broker listener
+# '--boot-jar', <jar>, ...]``, plus the bare ``-c`` one-shot shape
+# without the synthesized ``--make`` (see ``_bare_c_oneshot_tail``;
+# forwarded verbatim, never converted) -- from a private broker listener
 # instead of a cold ``exe:ghc`` subprocess per test. This adapter is
 # only the injection seam: :func:`_pixel_request_env` re-attaches the
 # endpoint/timing keys from the adapter's own environ onto the
@@ -6489,14 +6491,22 @@ def _without_pixel_env(env: Mapping[str, str]) -> dict[str, str]:
             if not key.upper().startswith(PIXEL_ENV_PREFIX)}
 
 
+def _bare_c_oneshot_tail(tail: list[str]) -> bool:
+    """Use the same admission check before connecting and at the broker."""
+    eligible = getattr(_load_pixel_daemon(), '_bare_c_oneshot_tail', None)
+    return bool(callable(eligible) and eligible(tail))
+
+
 def _is_pixel_production_argv(argv: list[str]) -> bool:
     """True only for the translated sandboxed production shape.
 
     Structural mirror of the dispatch in :func:`main` (sandbox prefix
     ``[SANDBOX, '-f', <profile>, <exe>]`` then the exact production
     prefix ``--make --target=jvm --rts-abi=production --boot-jar
-    <jar>``); the broker revalidates the bound executable, profile,
-    boot jar and toolchain against its epoch before serving.
+    <jar>``, or the bare ``-c`` one-shot prefix without ``--make``
+    -- see :func:`_bare_c_oneshot_tail`); the broker revalidates the
+    bound executable, profile, boot jar and toolchain against its
+    epoch before serving.
     """
     if not all(isinstance(arg, str) for arg in argv):
         return False
@@ -6506,12 +6516,19 @@ def _is_pixel_production_argv(argv: list[str]) -> bool:
             or not argv[2] or argv[2].startswith('-') \
             or not argv[3] or argv[3].startswith('-'):
         return False
-    if argv[4:8] != ['--make', '--target=jvm', '--rts-abi=production',
+    if argv[4:8] == ['--make', '--target=jvm', '--rts-abi=production',
                      '--boot-jar']:
-        return False
-    boot = argv[8]
-    return bool(boot) and not boot.startswith('-') \
-        and not any(c in boot for c in '\0\r\n\t')
+        boot = argv[8]
+        return bool(boot) and not boot.startswith('-') \
+            and not any(c in boot for c in '\0\r\n\t')
+    if len(argv) >= 10 \
+            and argv[4:7] == ['--target=jvm', '--rts-abi=production',
+                              '--boot-jar']:
+        boot = argv[7]
+        return bool(boot) and not boot.startswith('-') \
+            and not any(c in boot for c in '\0\r\n\t') \
+            and _bare_c_oneshot_tail(list(argv[4:]))
+    return False
 
 
 def _load_pixel_daemon():

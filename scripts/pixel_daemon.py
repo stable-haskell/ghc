@@ -1028,12 +1028,19 @@ class _PixelPool:
             if not isinstance(req_args, list) or not req_args \
                     or not all(isinstance(a, str) for a in req_args):
                 raise OSError("pixel daemon: malformed request args")
-            if req_args[:4] != ["--make", "--target=jvm",
+            if req_args[:4] == ["--make", "--target=jvm",
                                 "--rts-abi=production", "--boot-jar"] \
-                    or len(req_args) < 5:
+                    and len(req_args) >= 5:
+                if req_args[4] != self.binding.boot:
+                    raise OSError("pixel daemon: request boot mismatch")
+            elif req_args[:3] == ["--target=jvm",
+                                  "--rts-abi=production", "--boot-jar"] \
+                    and len(req_args) >= 5 \
+                    and _bare_c_oneshot_tail(req_args):
+                if req_args[3] != self.binding.boot:
+                    raise OSError("pixel daemon: request boot mismatch")
+            else:
                 raise OSError("pixel daemon: unbound request args")
-            if req_args[4] != self.binding.boot:
-                raise OSError("pixel daemon: request boot mismatch")
             req_env = payload["env"]
             if not isinstance(req_env, dict) or not all(
                     isinstance(k, str) and isinstance(v, str)
@@ -1246,6 +1253,143 @@ def managed_pixel_pool(args, env):
         pool.stop()
 
 
+_BARE_C_SEP_FLAGS = (
+    "-package", "-package-id", "-package-name", "-package-db",
+    "-ignore-package", "-hide-package",
+    "-trusted-package", "-trust-package-id", "-distrust-package")
+_BARE_C_NUMERIC_FLAGS = (
+    "-dppr-cols", "-dppr-user-length", "-dunique-increment",
+    "-dinitial-unique", "-fmax-worker-args", "-fmax-relevant-binds",
+    "-fcontext-stack", "-fsimpl-tick-factor", "-fmax-pmcheck-models",
+    "-fmax-pmcheck-transitions")
+_BARE_C_CLAIM_FLAGS = _BARE_C_SEP_FLAGS + (
+    "-dinline-check", "-drule-check", "-i", "-I", "-D", "-U")
+# Exact observed no-operand spellings only (cc011 lane + ordinary
+# selectors).  Arbitrary -f/-d spellings never match.
+_BARE_C_PLAIN_EXACT = frozenset((
+    "-cpp", "-threaded", "-debug", "-smp", "-prof", "-rtsopts",
+    "-rtsopts-all", "-no-user-package-db", "-no-global-package-db",
+    "-clear-package-db", "-eventlog", "-O", "-Os", "-v", "-N", "-g",
+    "-Wall", "-Wcompat", "-Werror", "-Werror=compat", "-dcore-lint",
+    "-dstg-lint", "-dcmm-lint", "-dno-debug-output",
+    "-fno-dump-with-ways", "-fno-warn-missed-specialisations",
+    "-fshow-warning-groups", "-fdiagnostics-color=never",
+    "-fno-diagnostics-show-caret", "-fprint-error-index-links=never"))
+
+
+def _bare_c_numeric(payload: str) -> bool:
+    """Digits with at most one leading sign (repeated signs refuse)."""
+    digits = payload[1:] if payload[:1] in ("+", "-") else payload
+    return digits.isascii() and digits.isdigit()
+
+
+def _bare_c_plain(token: str) -> bool:
+    """Exact list, short numerics, strict -X/-D/-U families."""
+    if not token.isascii():
+        return False
+    if token in _BARE_C_PLAIN_EXACT:
+        return True
+    if len(token) == 3 and token[:2] in ("-O", "-v", "-g") \
+            and token[2].isdigit():
+        return True
+    if token.startswith("-N") and token[2:].isdigit():
+        return True
+    if token.startswith("-X") and len(token) > 2 and token[2].isalpha() \
+            and all(c.isalnum() or c in "_-" for c in token[2:]):
+        return True
+    if token.startswith(("-D", "-U")) and len(token) > 2 \
+            and (token[2].isalpha() or token[2] == "_") \
+            and not any(c.isspace() or c in "/\\" for c in token):
+        _head, eq, payload = token.partition("=")
+        return not eq or bool(payload) and payload[0] not in "-+"
+    return False
+
+
+def _bare_c_oneshot_tail(tail) -> bool:
+    """Minimal bare -c tail: prefix, one -c, one .hs/.lhs root,
+    claimed non-dash operands of exact claim flags, sep/numeric
+    =/glued forms (one optional sign), attached -i dot/absolute
+    paths, attached -I non-dash payloads, exact/strict plain
+    spellings.  All else (arbitrary -d/-f, glued/dangling package
+    selectors, modes, outputs, plugins, responses) stays cold.
+    Canonical predicate: adapter delegates; Haskell mirrors."""
+    if not isinstance(tail, (list, tuple)) or len(tail) < 6:
+        return False
+    if list(tail[:3]) != ["--target=jvm", "--rts-abi=production",
+                          "--boot-jar"]:
+        return False
+    boot = tail[3]
+    if not isinstance(boot, str) or not boot or boot.startswith("-") \
+            or any(c in boot for c in "\0\r\n\t"):
+        return False
+    sources = compiles = 0
+    index = 4
+    while index < len(tail):
+        token = tail[index]
+        if not isinstance(token, str) or not token or "\0" in token:
+            return False
+        if token == "-c":
+            compiles += 1
+            index += 1
+            continue
+        if token in _BARE_C_CLAIM_FLAGS:
+            if index + 1 >= len(tail):
+                return False
+            operand = tail[index + 1]
+            if not isinstance(operand, str) or not operand \
+                    or operand.startswith(("-", "@")) or "\0" in operand:
+                return False
+            index += 2
+            continue
+        if token in _BARE_C_NUMERIC_FLAGS:
+            if index + 1 >= len(tail) \
+                    or not isinstance(tail[index + 1], str) \
+                    or not _bare_c_numeric(tail[index + 1]):
+                return False
+            index += 2
+            continue
+        verdict = None
+        for flag, numeric in [(f, False) for f in _BARE_C_SEP_FLAGS] \
+                + [(f, True) for f in _BARE_C_NUMERIC_FLAGS]:
+            if token.startswith(flag + "="):
+                payload = token[len(flag) + 1:]
+                verdict = _bare_c_numeric(payload) if numeric else \
+                    bool(payload) and not payload.startswith("-") \
+                    and "\0" not in payload
+                break
+            if numeric and token.startswith(flag) and token != flag:
+                verdict = _bare_c_numeric(token[len(flag):])
+                break
+        if verdict is not None:
+            if not verdict:
+                return False
+            index += 1
+            continue
+        if token.startswith("-i") and len(token) > 2 \
+                and token[2] in "./" \
+                and not any(c.isspace() for c in token):
+            index += 1
+            continue
+        if token.startswith("-I") and len(token) > 2 \
+                and token[2] not in "-@" \
+                and not any(c.isspace() for c in token):
+            index += 1
+            continue
+        if token.startswith("@"):
+            return False
+        if not token.startswith("-"):
+            if token.endswith((".hs", ".lhs")):
+                sources += 1
+                index += 1
+                continue
+            return False
+        if _bare_c_plain(token):
+            index += 1
+            continue
+        return False
+    return compiles == 1 and sources == 1
+
+
 def _eligible_argv(argv: object):
     """Translated production tail, or ``None`` when ineligible."""
     if not isinstance(argv, (list, tuple)) or len(argv) < 9:
@@ -1260,10 +1404,16 @@ def _eligible_argv(argv: object):
     if not _is_absolute_word(argv[3]) or exe.name != "ghc" \
             or exe.parent.name not in ("bin", "stage1"):
         return None
-    if list(argv[4:8]) != ["--make", "--target=jvm",
+    if list(argv[4:8]) == ["--make", "--target=jvm",
                            "--rts-abi=production", "--boot-jar"]:
-        return None
-    if not _is_absolute_word(argv[8]):
+        if not _is_absolute_word(argv[8]):
+            return None
+    elif len(argv) >= 10 and list(argv[4:7]) == [
+            "--target=jvm", "--rts-abi=production", "--boot-jar"] \
+            and _is_absolute_word(argv[7]) \
+            and _bare_c_oneshot_tail(list(argv[4:])):
+        pass
+    else:
         return None
     if "--daemon" in argv:
         return None

@@ -30,7 +30,8 @@ import Control.Exception (AsyncException, SomeException, bracket, finally,
                           fromException, throwIO, try)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as BC
-import Data.List (isPrefixOf)
+import Data.Char (isAscii, isAlpha, isAlphaNum, isDigit, isSpace)
+import Data.List (isPrefixOf, isSuffixOf)
 import System.Directory (getTemporaryDirectory, doesDirectoryExist,
                          getCurrentDirectory, removeDirectoryRecursive,
                          removeFile, setCurrentDirectory)
@@ -100,7 +101,9 @@ data LineEnd = LineEOF | LineBad
 -- (@GHC_JVM_PRODUCTION_BOOT_JAR@, set by the broker alongside the
 -- epoch): a request argv is accepted only with the exact prefix
 -- @--make --target=jvm --rts-abi=production --boot-jar PATH@ where
--- @PATH@ is that startup path.  Any other shape poisons the worker.
+-- @PATH@ is that startup path, or the bare ``-c`` one-shot prefix
+-- without ``--make`` in the minimal shape of 'validBareCArgv'.
+-- Any other shape poisons the worker.
 servePixel :: String -> ([String] -> IO ()) -> IO ()
 servePixel epoch callback
   | not (isLowerHexLen 64 epoch) = pure ()
@@ -273,12 +276,167 @@ envPairsOf (JObj pairs) = go pairs
 envPairsOf _other = Nothing
 
 -- | The exact production prefix, binding the startup boot-jar path.
+-- The bare ``-c`` one-shot prefix (no synthesized ``--make``) is
+-- admitted only in the minimal single-source shape
+-- ('validBareCArgv'): ``production_argv`` omits ``--make`` there so
+-- GhcdMain keeps stock OneShot semantics, and the callback's
+-- 'ccExplicitMake' stays 'False' exactly as on the cold door.
 validArgv :: FilePath -> [String] -> Bool
 validArgv boot args = case args of
   "--make" : "--target=jvm" : "--rts-abi=production" : "--boot-jar" : jar : _rest
     | jar == boot -> all (\arg -> '\NUL' `notElem` arg) args
     | otherwise -> False
+  "--target=jvm" : "--rts-abi=production" : "--boot-jar" : jar : _rest
+    | jar == boot -> validBareCArgv args
+                     && all (\arg -> '\NUL' `notElem` arg) args
+    | otherwise -> False
   _other -> False
+
+-- | Minimal bare ``-c`` one-shot admission (mirror of the Python
+-- broker predicate ``pixel_daemon._bare_c_oneshot_tail``): finite
+-- scan counting ``-c`` only as a flag token.  Exact claim flags take
+-- a non-dash operand; ``=``/glued numeric forms take a
+-- single-signed digit payload; attached ``-i`` admits only
+-- dot-relative or absolute paths; all else must be an exact or
+-- strict no-operand spelling ('barePlain').
+validBareCArgv :: [String] -> Bool
+validBareCArgv args = case args of
+  "--target=jvm" : "--rts-abi=production" : "--boot-jar" : boot : rest
+    | bootOk boot ->
+        let (sources :: Int, compiles :: Int, ok) = scan rest
+        in ok && sources == 1 && compiles == 1
+    | otherwise -> False
+  _other -> False
+  where
+    bootOk boot = not (null boot) && not ("-" `isPrefixOf` boot)
+                  && all (\ch -> ch /= '\NUL' && ch /= '\r'
+                                  && ch /= '\n' && ch /= '\t') boot
+    bad = (0, 0, False) :: (Int, Int, Bool)
+    bumpS (s, c, ok) = (s + 1, c, ok)
+    bumpC (s, c, ok) = (s, c + 1, ok)
+    scan :: [String] -> (Int, Int, Bool)
+    scan [] = (0, 0, True)
+    scan (token : more)
+      | null token || '\NUL' `elem` token = bad
+      | token == "-c" = bumpC (scan more)
+      | token `elem` bareClaimFlags = claim more
+      | token `elem` bareNumericFlags = claimNumeric more
+      | otherwise = scanStep token more
+    claim [] = bad
+    claim (operand : rest)
+      | null operand || "-" `isPrefixOf` operand || "@" `isPrefixOf` operand
+        || '\NUL' `elem` operand = bad
+      | otherwise = scan rest
+    claimNumeric [] = bad
+    claimNumeric (operand : rest)
+      | bareNumericPayload operand = scan rest
+      | otherwise = bad
+    scanStep token more
+      | joinedOk token = scan more
+      | attachedI token = scan more
+      | attachedUpperI token = scan more
+      | "@" `isPrefixOf` token = bad
+      | not ("-" `isPrefixOf` token)
+        = if isSource token then bumpS (scan more) else bad
+      | barePlain token = scan more
+      | otherwise = bad
+    joinedOk tok =
+      joinedVerdict sepPayload bareSepFlags tok == Just True
+      || joinedVerdict bareNumericPayload bareNumericFlags tok
+           == Just True
+      || gluedVerdict tok == Just True
+    sepPayload payload = not (null payload)
+                         && not ("-" `isPrefixOf` payload)
+                         && '\NUL' `notElem` payload
+    joinedVerdict checkPayload flags token = go flags
+      where
+        go [] = Nothing
+        go (flag : rest)
+          | (flag ++ "=") `isPrefixOf` token
+            = Just (checkPayload (drop (length flag + 1) token))
+          | otherwise = go rest
+    gluedVerdict token = go bareNumericFlags
+      where
+        go [] = Nothing
+        go (flag : rest)
+          | flag `isPrefixOf` token && token /= flag
+            = Just (bareNumericPayload (drop (length flag) token))
+          | otherwise = go rest
+    attachedI tok = case tok of
+      ('-' : 'i' : ch : _rest)
+        -> (ch == '.' || ch == '/') && all (not . isSpace) tok
+      _other -> False
+    attachedUpperI tok = case tok of
+      ('-' : 'I' : ch : _rest)
+        -> ch /= '-' && ch /= '@' && all (not . isSpace) tok
+      _other -> False
+    isSource tok = ".hs" `isSuffixOf` tok || ".lhs" `isSuffixOf` tok
+
+bareSepFlags :: [String]
+bareSepFlags =
+  [ "-package", "-package-id", "-package-name", "-package-db"
+  , "-ignore-package", "-hide-package"
+  , "-trusted-package", "-trust-package-id", "-distrust-package" ]
+bareNumericFlags :: [String]
+bareNumericFlags =
+  [ "-dppr-cols", "-dppr-user-length", "-dunique-increment"
+  , "-dinitial-unique", "-fmax-worker-args", "-fmax-relevant-binds"
+  , "-fcontext-stack", "-fsimpl-tick-factor", "-fmax-pmcheck-models"
+  , "-fmax-pmcheck-transitions" ]
+bareClaimFlags :: [String]
+bareClaimFlags =
+  bareSepFlags ++ ["-dinline-check", "-drule-check", "-i", "-I", "-D", "-U"]
+barePlainExact :: [String]
+barePlainExact =
+  [ "-cpp", "-threaded", "-debug", "-smp", "-prof", "-rtsopts"
+  , "-rtsopts-all", "-no-user-package-db", "-no-global-package-db"
+  , "-clear-package-db", "-eventlog", "-O", "-Os", "-v", "-N", "-g"
+  , "-Wall", "-Wcompat", "-Werror", "-Werror=compat", "-dcore-lint"
+  , "-dstg-lint", "-dcmm-lint", "-dno-debug-output"
+  , "-fno-dump-with-ways", "-fno-warn-missed-specialisations"
+  , "-fshow-warning-groups", "-fdiagnostics-color=never"
+  , "-fno-diagnostics-show-caret", "-fprint-error-index-links=never" ]
+
+bareNumericPayload :: String -> Bool
+bareNumericPayload payload = case payload of
+  ('+' : ds) -> allDigits ds
+  ('-' : ds) -> allDigits ds
+  ds -> allDigits ds
+  where
+    allDigits cs = not (null cs) && all isDigit cs
+
+-- | Exact or strict no-operand spellings (mirror of
+-- ``pixel_daemon._bare_c_plain``).
+barePlain :: String -> Bool
+barePlain token
+  | not (all isAscii token) = False
+  | token `elem` barePlainExact = True
+  | shortDigit token = True
+  | "-N" `isPrefixOf` token && allDigits (drop 2 token) = True
+  | xToken token = True
+  | duToken token = True
+  | otherwise = False
+  where
+    allDigits cs = not (null cs) && all isDigit cs
+    shortDigit ['-', x, ch] =
+      (x == 'O' || x == 'v' || x == 'g') && isDigit ch
+    shortDigit _other = False
+    xToken ('-' : 'X' : ch : rest) =
+      isAlpha ch
+      && all (\c -> isAlphaNum c || c == '_' || c == '-') (ch : rest)
+    xToken _other = False
+    duToken tok = case tok of
+      ('-' : x : ch : rest)
+        | x == 'D' || x == 'U'
+        , isAlpha ch || ch == '_'
+        , all (\c -> not (isSpace c) && c /= '/' && c /= '\\') rest
+        -> eqOk tok
+      _other -> False
+    eqOk tok = case dropWhile (/= '=') tok of
+      '=' : payload -> not (null payload)
+                       && not ("-" `isPrefixOf` payload)
+                       && not ("+" `isPrefixOf` payload)
+      _other -> True
 
 validEnv :: [(String, String)] -> Bool
 validEnv env = all validPair env
