@@ -21,6 +21,9 @@ the capture then one-shot compiles the single ``HsSrcFile`` only
 after every private ``.hi`` it may read verifies via
 ``loadBmstgCache``.  Explicit ``--make``, ``-fno-code``, custom-output,
 multi-root, no-cache and no-sibling shapes keep the old graph lane.
+The no-sibling plain shape later joined the same one-shot lane
+(T14887/T19361/T19627 diagnostic printing; see the a70 plain-roots
+triad), still with no cache env unless a sibling is present.
 """
 from __future__ import annotations
 
@@ -164,7 +167,10 @@ class BareCBootSibling(unittest.TestCase):
                 self.assertEqual(self.tail(args), want)
         (self.dir / "clean").mkdir(exist_ok=True)
         (self.dir / "clean/Lonely.hs").write_text("module Lonely where\n")
-        self.assertEqual(self.tail(["-c", "clean/Lonely.hs"]),
+        # Plain bare -c (no sibling) is one-shot too since the
+        # T14887/T19361/T19627 fix (see the a70 plain-roots triad);
+        # it still earns no private cache env on this lane.
+        self.assertEqual(self.single_shot_tail(["-c", "clean/Lonely.hs"]),
                          ["-c", "clean/Lonely.hs"])
         classes = self.dir / "rts-classes"
         (classes / "ghcjvm/rts").mkdir(parents=True, exist_ok=True)

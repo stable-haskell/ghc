@@ -45,22 +45,34 @@ class Diag218PureTest(unittest.TestCase):
         (self.dir / "Main.hs").write_text("module Main where\nmain :: IO ()\nmain = pure ()\n")
     def translate(self, args):
         return argv_mod.production_argv(list(args), self.boot)
+    def tail(self, args):
+        got = self.translate(args)
+        self.assertEqual(got[:5], ["--make", "--target=jvm",
+                         "--rts-abi=production", "--boot-jar", str(self.boot)])
+        return got[5:]
+    def single_shot_tail(self, args):
+        got = self.translate(args)
+        self.assertEqual(got[:4], ["--target=jvm", "--rts-abi=production",
+                         "--boot-jar", str(self.boot)])
+        self.assertNotIn("--make", got)
+        return got[4:]
     def test_regression_args217_shapes(self):
+        # Bare -c is one-shot: the tail starts after the 4-word prefix.
         for tok in SIMPLE:
             with self.subTest(tok=tok):
-                self.assertEqual(self.translate(["-c", tok, "Main.hs"])[5:],
+                self.assertEqual(self.single_shot_tail(["-c", tok, "Main.hs"]),
                                  ["-c", tok, "Main.hs"])
-        self.assertEqual(self.translate(["-c", "-O", *INLINE, "-ddebug-output", "Main.hs"])[5:],
+        self.assertEqual(self.single_shot_tail(["-c", "-O", *INLINE, "-ddebug-output", "Main.hs"]),
                          ["-c", "-O", *INLINE, "-ddebug-output", "Main.hs"])
-        self.assertEqual(self.translate(["-c", "-O", "-dinline-check", "m", "Main.hs"])[5:],
+        self.assertEqual(self.single_shot_tail(["-c", "-O", "-dinline-check", "m", "Main.hs"]),
                          ["-c", "-O", "-dinline-check", "m", "Main.hs"])
     def test_positive_verbatim_repeated_ordered_all_lanes(self):
         flags = [*SIMPLE, *INLINE, *RULE, "-dno-debug-output", "-ddebug-output"]
-        self.assertEqual(self.translate(["-c", *flags, *flags, "Main.hs"])[5:],
+        self.assertEqual(self.single_shot_tail(["-c", *flags, *flags, "Main.hs"]),
                          ["-c", *flags, *flags, "Main.hs"])
-        self.assertEqual(self.translate([*flags, "Main.hs", "-o", "app.jar"])[5:],
+        self.assertEqual(self.tail([*flags, "Main.hs", "-o", "app.jar"]),
                          ["--entry", "main", *flags, "Main.hs", "-o", "app.jar"])
-        self.assertEqual(self.translate(["-fno-code", *flags, "Main.hs"])[5:],
+        self.assertEqual(self.tail(["-fno-code", *flags, "Main.hs"]),
                          ["-c", "-fno-code", *flags, "Main.hs"])
         args = ["--backpack", "seeds.bkp", "-outputdir", "seeds.out",
                 "-fno-code", *flags]

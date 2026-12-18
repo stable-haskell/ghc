@@ -51,6 +51,11 @@ class ProductionArgv303Test(unittest.TestCase):
         self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         return got[5:]
 
+    def single_shot_tail(self, args):
+        got = self.translate(args)
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        return got[4:]
+
     def test_regression_plain_make_takes_auto_link(self):
         # Post-adapter multimod shape: --make, no -c, no -o, no -v.
         flags = ["-O0", "-dcore-lint", "-fdiagnostics-color=never",
@@ -115,7 +120,9 @@ class ProductionArgv303Test(unittest.TestCase):
         self.assertEqual(quiet, ["--entry", "main", "-v1", "-v0",
                                  "Check07.hs", AUTO])
         self.assertEqual(quiet.count("-v1"), 1)
-        self.assertEqual(self.tail(["-c", "Main.hs"]), ["-c", "Main.hs"])
+        # Bare -c is the plain one-shot lane; quiet user levels ride.
+        self.assertEqual(self.single_shot_tail(["-c", "Main.hs"]),
+                         ["-c", "Main.hs"])
         for args in (["--make", "-v01", "Main.hs"],
                      ["--make", "-v=1", "Main.hs"],
                      ["--make", "--make", "Main.hs"],

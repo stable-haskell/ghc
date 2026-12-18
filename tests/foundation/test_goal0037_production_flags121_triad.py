@@ -36,6 +36,11 @@ class ProductionFlags121Test(unittest.TestCase):
         (self.dir / "Main.hs").write_text("module Main where\nmain :: IO ()\nmain = pure ()\n")
     def translate(self, args):
         return argv_mod.production_argv(list(args), self.boot)
+    def single_shot_tail(self, args):
+        got = self.translate(args)
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        self.assertNotIn("--make", got)
+        return got[4:]
     def test_regression_corpus_shapes(self):
         shapes = [
             ["-c", "-fdiagnostics-show-caret", "Main.hs"],
@@ -49,9 +54,10 @@ class ProductionFlags121Test(unittest.TestCase):
              "-dno-typeable-binds", "-dsuppress-unfoldings", "Main.hs"]]
         for args in shapes:
             with self.subTest(args=args):
-                self.assertEqual(self.translate(args)[5:], args)
+                self.assertEqual(self.single_shot_tail(args), args)
         got = self.translate(["-fno-code", "-fdefer-type-errors",
                               "-fno-max-valid-hole-fits", "Main.hs"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["-c", "-fno-code", "-fdefer-type-errors",
                                    "-fno-max-valid-hole-fits", "Main.hs"])
     def test_positive_verbatim_repeated_ordered_link(self):
@@ -59,12 +65,13 @@ class ProductionFlags121Test(unittest.TestCase):
         self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["-c", *FLAGS, *FLAGS, "Main.hs"])
         got = self.translate(["-fprint-explicit-kinds", "Main.hs", "-o", "app.jar"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["--entry", "main", "-fprint-explicit-kinds",
                                    "Main.hs", "-o", "app.jar"])
         for args in (["-fno-show-error-context", "-c", "Main.hs"],
                      ["-c", "Main.hs", "-dsuppress-unfoldings"]):
             with self.subTest(args=args):
-                self.assertEqual(self.translate(args)[5:], args)
+                self.assertEqual(self.single_shot_tail(args), args)
     def test_negative_spellings_refuse(self):
         for bad in BAD:
             with self.subTest(bad=bad), self.assertRaises(ValueError):

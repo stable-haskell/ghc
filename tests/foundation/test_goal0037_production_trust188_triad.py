@@ -44,9 +44,16 @@ class TrustLaneUnit(unittest.TestCase):
         self.boot = Path(tmp.name) / "boot.jar"
         self.boot.write_bytes(b"jar")
 
+    def shot_tail(self, args):
+        got = production_argv(list(args), self.boot)
+        self.assertEqual(got[:4], ["--target=jvm", "--rts-abi=production",
+                                   "--boot-jar", str(self.boot)])
+        self.assertNotIn("--make", got)
+        return got[4:]
+
     def test_regression_safeflags20_reaches_production_door(self):
         args = ["-c", "SafeFlags20.hs", "-trust", "base"]
-        self.assertEqual(production_argv(args, self.boot)[5:], args)
+        self.assertEqual(self.shot_tail(args), args)
         self.assertEqual(adapter.compile_arguments(args), ["-O0", *args])
 
     def test_regression_sourceless_trust_reports_missing_source(self):
@@ -65,16 +72,16 @@ class TrustLaneUnit(unittest.TestCase):
 
     def test_positive_check10_order_preserved_everywhere(self):
         args = ["-c", "Check10.hs", *CHECK10_FLAGS]
-        self.assertEqual(production_argv(args, self.boot)[5:], args)
+        self.assertEqual(self.shot_tail(args), args)
         self.assertEqual(adapter.compile_arguments(args), ["-O0", *args])
         joined = ["-c", "Check10.hs", "-distrust=base", "-trust=base"]
-        self.assertEqual(production_argv(joined, self.boot)[5:], joined)
+        self.assertEqual(self.shot_tail(joined), joined)
         self.assertEqual(adapter.compile_arguments(joined), ["-O0", *joined])
 
     def test_positive_repeated_trust_sequence_never_reordered(self):
         args = ["-c", "M.hs", "-distrust", "base", "-trust", "base",
                 "-distrust", "ghc-internal", "-trust=bytestring"]
-        self.assertEqual(production_argv(args, self.boot)[5:], args)
+        self.assertEqual(self.shot_tail(args), args)
         self.assertEqual(adapter.compile_arguments(args), ["-O0", *args])
 
     def test_positive_haskell_doors_carry_trust_lane(self):

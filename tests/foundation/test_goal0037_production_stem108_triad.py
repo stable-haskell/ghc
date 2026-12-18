@@ -38,19 +38,23 @@ class ProductionStem108Test(unittest.TestCase):
         self.write("rn017.hs"); self.write("src/rn052.lhs")
         self.write("src/mod132.hs")
         got = self.translate(["-c", "rn017"])
-        self.assertEqual(got[5:], ["-c", "rn017.hs"])
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        self.assertEqual(got[4:], ["-c", "rn017.hs"])
         got = self.translate(["-i", "src", "-c", "rn052", "mod132"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["-i", "src", "-c", "src/rn052.lhs",
                                    "src/mod132.hs"])
         # A following -i still resolves an earlier stem root.
         got = self.translate(["-c", "mod132", "-isrc"])
-        self.assertEqual(got[5:], ["-c", "src/mod132.hs", "-isrc"])
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        self.assertEqual(got[4:], ["-c", "src/mod132.hs", "-isrc"])
     def test_positive_stem_ordering_and_module_names_kept(self):
         self.write("src/my-stem.hs"); self.write("src/my-stem.lhs")
         self.write("my-stem.hs"); self.write("src/only_lhs.lhs")
         self.write("src/Pkg/Bar.lhs"); self.write("Top.hs")
         got = self.translate(["-i", "src", "-c", "my-stem", "only_lhs",
                               "Pkg.Bar", "Top"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["-i", "src", "-c", "src/my-stem.hs",
                                    "src/only_lhs.lhs", "src/Pkg/Bar.lhs",
                                    "Top.hs"])

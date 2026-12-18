@@ -84,6 +84,8 @@ class Unlit319ProductionArgv(unittest.TestCase):
         return got[4:]
 
     def test_regression_bare_c_single_lhs_omits_make(self):
+        self.assertEqual(self.tail(["-c", "Lonely.hs"]),
+                         ["-c", "Lonely.hs"])
         self.assertEqual(self.tail(["-c", "BadLit.lhs"]),
                          ["-c", "BadLit.lhs"])
         self.assertEqual(self.tail(["-c", "GoodLit.lhs"]),
@@ -104,7 +106,6 @@ class Unlit319ProductionArgv(unittest.TestCase):
             ["-c", "BadLit.lhs", "-hidir", "hi"],
             ["-c", "BadLit.lhs", "-odir", "obj"],
             ["-c", "BadLit.lhs", "-fno-code"],
-            ["-c", "Lonely.hs"],
         ]
         for args in kept:
             with self.subTest(args=args):

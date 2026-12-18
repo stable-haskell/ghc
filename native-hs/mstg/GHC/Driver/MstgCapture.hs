@@ -1991,38 +1991,19 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
               pure ()
             pure (Just summaries)
           else case cacheCfg of
-            -- See Note [One-shot for bare -c boot-sibling roots].
+            -- See Note [One-shot for bare -c boot-sibling roots] and
+            -- Note [One-shot for bare -c plain roots].
             Just cfg | [src] <- actualSources
                      , all (`elem` rootIds) srcIds -> do
               sibling <- liftIO (hasBootSibling src)
-              if not sibling
-                then pure Nothing
-                else do
-                  -- See Note [One-shot for bare -c boot-sibling roots]:
-                  -- the compile gets a fresh finder cache over a
-                  -- scratch-only finder tree holding staged snapshots
-                  -- of verified private .hi files and published
-                  -- .hi-boot files -- never bcHiDir or the ambient
-                  -- import paths (cwd), so no unverified .hi fallback
-                  -- and no stale cache entry can shadow the lookup.
-                  -- The enclosing capture bracket owns the scratch tree.
-                  finderDir <- liftIO (mkdtemp (scratch </> "finder-"))
-                  env <- getSession
-                  scratchMs <- summariseOneHs env src
-                  deps <- verifyPrivateHiDeps cfg optArg flags env finderDir scratchMs
-                  freshFC <- liftIO initFinderCache
-                  let hsDflags df = df { ghcMode = OneShot
-                                       , hiDir = Just finderDir
-                                       , importPaths = [finderDir] }
-                      hsEnv = (hscSetFlags (hsDflags (hsc_dflags env)) env)
-                                { hsc_FC = freshFC }
-                      summaries = [ scratchMs
-                                      { ms_hspp_opts = hsDflags (ms_hspp_opts scratchMs) } ]
-                  flip mapM_ (zip [(1 :: Int) ..] summaries) $ \(idx, ms) -> do
-                    _hmi <- liftIO (compileOne' Nothing hsEnv ms idx 1 Nothing
-                                      emptyHomeModInfoLinkable)
-                    pure ()
-                  pure (Just (summaries ++ deps))
+              if sibling
+                then oneShotHs (Just cfg) False src
+                else if ".hs" `isSuffixOf` src
+                       then oneShotHs (Just cfg) True src
+                       else pure Nothing
+            _ | [src] <- actualSources
+              , all (`elem` rootIds) srcIds
+              , ".hs" `isSuffixOf` src -> oneShotHs Nothing True src
             _ -> pure Nothing
   _ -> pure Nothing
   where
@@ -2033,7 +2014,80 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
         Right ms
           | ms_hsc_src ms == HsBootFile -> pure ms
           | otherwise -> liftIO (ioError (userError
-              ("capture: bare boot-only root is not a .hs-boot file: " ++ src)))
+              ("capture: bare -c root is not a .hs-boot file: " ++ src)))
+    -- See Note [One-shot for bare -c boot-sibling roots] (sibling
+    -- lane, 'plainOnly' false) and Note [One-shot for bare -c plain
+    -- roots] (plain lane, 'plainOnly' true): the compile gets a
+    -- fresh finder cache over a scratch-only finder tree holding
+    -- staged snapshots of verified private .hi files and published
+    -- .hi-boot files -- never bcHiDir or the ambient import paths
+    -- (cwd), so no unverified .hi fallback and no stale cache entry
+    -- can shadow the lookup.  The enclosing capture bracket owns
+    -- the scratch tree.  Summarisation keeps the scratch env and
+    -- its per-module opts (file pragmas/extensions intact for
+    -- parsing and typechecking); only the compile env and the
+    -- summary opts are patched to OneShot lookup, exactly as the
+    -- sibling lane always did, so failures propagate out of
+    -- 'compileOne'' and print with the session (command-line)
+    -- DynFlags, never the per-module opts.  On the plain lane a
+    -- root with any home dependency (or SOURCE import, or a
+    -- self-import) returns 'Nothing' before any finder tree is
+    -- made: the caller keeps the guarded graph load untouched.
+    oneShotHs :: Maybe BmstgCacheCfg -> Bool -> FilePath -> G.Ghc (Maybe [ModSummary])
+    oneShotHs mCfg plainOnly src = do
+      env <- getSession
+      scratchMs <- summariseOneHs env src
+      plainOk <- if plainOnly
+                    then rootIsPackageOnly mCfg env src scratchMs
+                    else pure True
+      if not plainOk
+        then pure Nothing
+        else do
+          finderDir <- liftIO (mkdtemp (scratch </> "finder-"))
+          deps <- case mCfg of
+                    Just cfg -> verifyPrivateHiDeps cfg optArg flags env finderDir scratchMs
+                    Nothing -> pure []
+          freshFC <- liftIO initFinderCache
+          let hsDflags df = df { ghcMode = OneShot
+                               , hiDir = Just finderDir
+                               , importPaths = [finderDir] }
+              hsEnv = (hscSetFlags (hsDflags (hsc_dflags env)) env)
+                        { hsc_FC = freshFC }
+              summaries = [ scratchMs
+                              { ms_hspp_opts = hsDflags (ms_hspp_opts scratchMs) } ]
+          flip mapM_ (zip [(1 :: Int) ..] summaries) $ \(idx, ms) -> do
+            _hmi <- liftIO (compileOne' Nothing hsEnv ms idx 1 Nothing
+                              emptyHomeModInfoLinkable)
+            pure ()
+          pure (Just (summaries ++ deps))
+    -- True iff every textual import of the root is a package module:
+    -- no SOURCE import, no self-import, and no home source or
+    -- exposed .hi/.hi-boot for any imported name in the search dirs
+    -- or beside the root itself (raw spellings offset once, exactly
+    -- as verifyPrivateHiDeps).  Any doubt fails closed here and the
+    -- caller keeps the guarded graph load, so probing extra dirs
+    -- can only ever demote a plain root to that proven lane.
+    rootIsPackageOnly :: Maybe BmstgCacheCfg -> G.HscEnv -> FilePath -> ModSummary -> G.Ghc Bool
+    rootIsPackageOnly mCfg env src ms = do
+      let rootName = moduleNameString (ms_mod_name ms)
+          names = nub [moduleNameString (unLoc n) | (_, _, n) <- ms_textual_imps ms]
+          srcNames = [moduleNameString (unLoc n) | n <- ms_srcimps ms]
+          baseDirs = case mCfg of
+                       Just cfg -> filter (/= bcHiDir cfg)
+                                     (importPaths (hsc_dflags env))
+                       Nothing -> importPaths (hsc_dflags env)
+          -- 'src' is already an offset actual (see actualSources),
+          -- so its directory is appended unoffset, exactly as
+          -- stageBootFiles appends visited hs-file directories.
+          dirs = nub (map (captureOffset (captureWorkingDir flags))
+                        (baseDirs ++ ["."])
+                      ++ [takeDirectory src])
+      hits <- filterM (\name -> liftIO (fmap or (mapM doesFileExist
+                        [d </> moduleSlashes name ++ ext
+                        | d <- dirs, ext <- [".hs", ".lhs", ".hi", ".hi-boot"]])))
+                names
+      pure (null hits && null srcNames && rootName `notElem` names)
+
     summariseOneHs env src = do
       r <- liftIO (summariseFile env (hsc_home_unit env) Map.empty src Nothing Nothing)
       case r of
@@ -2041,8 +2095,7 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
         Right ms
           | ms_hsc_src ms == HsSrcFile -> pure ms
           | otherwise -> liftIO (ioError (userError
-              ("capture: bare -c boot-sibling root is not a .hs file: " ++ src)))
-
+              ("capture: bare -c root is not a .hs file: " ++ src)))
 -- Note [One-shot for bare -c boot-sibling roots]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Roles12\/T9204 steps 2-3 are plain bare @-c@ on one normal
@@ -2086,6 +2139,35 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
 -- summary through the ordinary graph report and cache apply, so
 -- publication and sealing are unchanged.  Any failed gate
 -- returns 'Nothing' and keeps the guarded load path untouched.
+--
+-- Note [One-shot for bare -c plain roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Stock bare @-c T14887.hs@ (likewise T19361/T19627) is OneShot:
+-- failures print with the session (command-line) DynFlags, so a
+-- file pragma such as @OPTIONS_GHC -fprint-explicit-kinds@, or a
+-- semantic extension such as @LinearTypes@ / @NoStarIsType@,
+-- never colours the diagnostic, while the same flag on the
+-- command line still does.  Routed through the @--make@ load
+-- instead, failures print with the per-module @ms_hspp_opts@ and
+-- every such pragma leaks into the output.  So, only on the
+-- bare lane (no explicit @--make@: the bare-root list, see
+-- GhcdMain) with exactly one @.hs@ root and no @.hi-boot@ sibling
+-- (the sibling lane above owns that shape unchanged), and only
+-- when the root imports package modules only
+-- ('rootIsPackageOnly': any SOURCE or self import demotes, and
+-- no home source or exposed interface for an imported name in
+-- the search dirs or beside the root itself), summarise the one
+-- file -- per-module opts intact, so pragmas and extensions
+-- still parse and typecheck -- and 'compileOne'' it OneShot on
+-- the sibling lane's fresh finder cache over a scratch-only
+-- finder tree ('oneShotHs' with 'plainOnly' true).  With a
+-- verified cache lane the deps still go through
+-- 'verifyPrivateHiDeps' first; without one there is nothing
+-- home to verify.  Any failed gate returns 'Nothing' and keeps
+-- the guarded load path untouched, exactly as before; explicit
+-- @--make@ passes no bare roots and is never routed here.  Boot
+-- roots keep Note [Stock one-shot for bare boot-only roots] and
+-- the sibling lane above, untouched.
 hasBootSibling :: FilePath -> IO Bool
 hasBootSibling src = do
   r <- try (listDirectory (takeDirectory src)) :: IO (Either IOException [FilePath])

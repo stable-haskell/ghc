@@ -61,9 +61,10 @@ class ProductionRts39Test(unittest.TestCase):
         args = ["-c", "Main.hs", "-no-keep-hi-files"]
         self.assertEqual(self.single_shot_tail(args), args)
         self.assertEqual(self.tail(["--make", *args]), args)
-        # RTS payload must never change compiler mode.
+        # RTS payload must never change compiler mode: a bare -c
+        # stays one-shot (plain roots included) with payload intact.
         fake = ["-c", "Main.hs", "+RTS", "-no-keep-hi-files", "-RTS"]
-        self.assertEqual(self.tail(fake), fake)
+        self.assertEqual(self.single_shot_tail(fake), fake)
 
     def test_regression_fnocode_with_keep_hi_keeps_make_prefix(self):
         # Regression (a69-inv55 #1): the single-shot omission below
@@ -152,30 +153,31 @@ class ProductionRts39Test(unittest.TestCase):
 
     def test_positive_bracket_claim_and_order(self):
         # Empty bracket, stray closer, and repeats ride verbatim.
-        self.assertEqual(self.tail(["-c", "Main.hs", "+RTS", "-RTS"]),
+        # Bare -c Main.hs is the plain one-shot lane (no --make).
+        self.assertEqual(self.single_shot_tail(["-c", "Main.hs", "+RTS", "-RTS"]),
                          ["-c", "Main.hs", "+RTS", "-RTS"])
-        self.assertEqual(self.tail(["-c", "Main.hs", "-RTS"]),
+        self.assertEqual(self.single_shot_tail(["-c", "Main.hs", "-RTS"]),
                          ["-c", "Main.hs", "-RTS"])
         self.assertEqual(
-            self.tail(["-c", "Main.hs", "+RTS", "-M8M", "-RTS",
+            self.single_shot_tail(["-c", "Main.hs", "+RTS", "-M8M", "-RTS",
                        "+RTS", "-G2", "-RTS"]),
             ["-c", "Main.hs", "+RTS", "-M8M", "-RTS",
              "+RTS", "-G2", "-RTS"])
         # Nested opener stays payload; first closer closes.
         self.assertEqual(
-            self.tail(["-c", "Main.hs", "+RTS", "+RTS", "-M8M", "-RTS"]),
+            self.single_shot_tail(["-c", "Main.hs", "+RTS", "+RTS", "-M8M", "-RTS"]),
             ["-c", "Main.hs", "+RTS", "+RTS", "-M8M", "-RTS"])
         # Bracket before the root keeps its position.
         self.assertEqual(
-            self.tail(["+RTS", "-M1G", "-RTS", "-c", "Main.hs"]),
+            self.single_shot_tail(["+RTS", "-M1G", "-RTS", "-c", "Main.hs"]),
             ["+RTS", "-M1G", "-RTS", "-c", "Main.hs"])
         # Unclosed opener claims to EOF on a lane needing no trigger.
-        self.assertEqual(self.tail(["-c", "Main.hs", "+RTS", "-M8M"]),
+        self.assertEqual(self.single_shot_tail(["-c", "Main.hs", "+RTS", "-M8M"]),
                          ["-c", "Main.hs", "+RTS", "-M8M"])
         # Payload words naming doors/outputs/roots stay payload:
         # never roots, never the Backpack door, never a -o claim.
         self.assertEqual(
-            self.tail(["-c", "Main.hs", "+RTS", "--backpack", "-o",
+            self.single_shot_tail(["-c", "Main.hs", "+RTS", "--backpack", "-o",
                        "Other.hs", "-RTS"]),
             ["-c", "Main.hs", "+RTS", "--backpack", "-o", "Other.hs",
              "-RTS"])

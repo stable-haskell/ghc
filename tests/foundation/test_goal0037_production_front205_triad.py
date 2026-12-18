@@ -58,34 +58,48 @@ class Front205ArgvTest(unittest.TestCase):
         (self.dir / "Main.hs").write_text("module Main where\nmain :: IO ()\nmain = pure ()\n")
     def translate(self, args):
         return argv_mod.production_argv(list(args), self.boot)
+    def single_shot_tail(self, args):
+        got = self.translate(args)
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        self.assertNotIn("--make", got)
+        return got[4:]
+    def tail(self, args):
+        got = self.translate(args)
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
+        return got[5:]
     def test_regression_checkboundsok_and_cpp_shapes(self):
         # codeGen/should_run:CheckBoundsOK (pinned all.T:229), link lane.
         got = self.translate([*BOUNDS, "Main.hs", "-o", "app.jar"])
         self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["--entry", "main", *BOUNDS, "Main.hs", "-o", "app.jar"])
         # Parser/base -cpp rows: compile-only and link spellings.
-        self.assertEqual(self.translate(["-c", "-cpp", "Main.hs"])[5:],
+        self.assertEqual(self.single_shot_tail(["-c", "-cpp", "Main.hs"]),
                          ["-c", "-cpp", "Main.hs"])
-        self.assertEqual(self.translate(["-cpp", "Main.hs", "-o", "app.jar"])[5:],
+        self.assertEqual(self.tail(["-cpp", "Main.hs", "-o", "app.jar"]),
                          ["--entry", "main", "-cpp", "Main.hs", "-o", "app.jar"])
     def test_positive_all_front205_verbatim_repeated_ordered(self):
         got = self.translate(["-c", *FLAGS, *FLAGS, "Main.hs"])
-        self.assertEqual(got[5:], ["-c", *FLAGS, *FLAGS, "Main.hs"])
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        self.assertEqual(got[4:], ["-c", *FLAGS, *FLAGS, "Main.hs"])
         got = self.translate(["-fcheck-prim-bounds", "-fno-check-prim-bounds",
                               "-fcheck-prim-bounds", *FLAGS, "Main.hs", "-o", "app.jar"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["--entry", "main", "-fcheck-prim-bounds",
                          "-fno-check-prim-bounds", "-fcheck-prim-bounds",
                          *FLAGS, "Main.hs", "-o", "app.jar"])
         got = self.translate(["-fno-code", *FLAGS, "Main.hs"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["-c", "-fno-code", *FLAGS, "Main.hs"])
         # Evidenced -ffull-laziness (Pixel T23491a): verbatim,
         # repeated and ordered beside its riding reverse polarity.
         got = self.translate(["-c", "-ffull-laziness", "-fno-full-laziness",
                               "-ffull-laziness", "Main.hs"])
-        self.assertEqual(got[5:], ["-c", "-ffull-laziness",
+        self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+        self.assertEqual(got[4:], ["-c", "-ffull-laziness",
                                    "-fno-full-laziness", "-ffull-laziness",
                                    "Main.hs"])
         got = self.translate(["-ffull-laziness", "Main.hs", "-o", "app.jar"])
+        self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         self.assertEqual(got[5:], ["--entry", "main", "-ffull-laziness",
                                    "Main.hs", "-o", "app.jar"])
     def test_negative_payloads_near_misses_unevidenced_polarities(self):

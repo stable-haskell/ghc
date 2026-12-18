@@ -92,20 +92,29 @@ class ProductionObj188Test(unittest.TestCase):
     def test_positive_c_shapes_compile_only_at_both_python_layers(self):
         # T12732 shape family: explicit -c admits the selector in
         # order, with no --entry and no link trigger emitted.
-        for args, want in (
-            (["-c", "-fobject-code", "Main.hs"], ["-c", "-fobject-code", "Main.hs"]),
+        # Exact prefix per shape: bare -c is the one-shot lane (no
+        # synthesized --make, 4-word prefix); explicit --make -c -o
+        # keeps the armed 5-word prefix.  Never accept either.
+        for args, want, armed in (
+            (["-c", "-fobject-code", "Main.hs"], ["-c", "-fobject-code", "Main.hs"], False),
             (["-fobject-code", "-fobject-code", "-c", "Main.hs"],
-             ["-fobject-code", "-fobject-code", "-c", "Main.hs"]),
+             ["-fobject-code", "-fobject-code", "-c", "Main.hs"], False),
             (["-c", "-fbyte-code", "-fobject-code", "Main.hs"],
-             ["-c", "-fbyte-code", "-fobject-code", "Main.hs"]),
+             ["-c", "-fbyte-code", "-fobject-code", "Main.hs"], False),
             (["-c", "-fbyte-code-and-object-code", "-fobject-code", "Main.hs"],
-             ["-c", "-fbyte-code-and-object-code", "-fobject-code", "Main.hs"]),
+             ["-c", "-fbyte-code-and-object-code", "-fobject-code", "Main.hs"], False),
             (["--make", "-c", "-fobject-code", "-o", "a.jar", "Main.hs"],
-             ["-c", "-fobject-code", "-o", "a.jar", "Main.hs"]),
+             ["-c", "-fobject-code", "-o", "a.jar", "Main.hs"], True),
         ):
             with self.subTest(args=args):
                 got = self.translate(args)
-                self.assertEqual(got[5:], want)
+                if armed:
+                    self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
+                    self.assertEqual(got[5:], want)
+                else:
+                    self.assertEqual(got[:4], PREFIX[1:] + [str(self.boot)])
+                    self.assertNotIn("--make", got)
+                    self.assertEqual(got[4:], want)
                 self.assertNotIn("--entry", got)
                 self.assertNotIn("--testsuite-implicit-output", got)
         for args in (["-c", "-fobject-code", "Main.hs"],

@@ -227,10 +227,15 @@ door (``noCodeDispatch``) engages only on the exact production
 ``.hs-boot`` root likewise omits it even without a toggle, while
 ``-fno-code`` beside a boot root keeps the prefix and refuses
 downstream on the no-code door.  A bare ``-c`` single ``.hs`` root
-with a published ``.hi-boot`` beside the source (no custom output,
-no ``-fno-code``) likewise omits it: stock OneShot reads the boot
-interface and the verified private ``.hi``, never dependency
-sources (Roles12/T9204 steps 2-3); every other shape keeps it.
+(no custom output, no ``-fno-code``, no identity flags) likewise
+omits it, with or without a published ``.hi-boot`` beside the
+source: stock OneShot reads interfaces, never dependency sources
+(Roles12/T9204 steps 2-3 with a sibling), and prints failures
+with command-line DynFlags only, so file pragmas/extensions
+(``-fprint-explicit-kinds``, ``LinearTypes``, ``NoStarIsType``)
+never leak into diagnostics (T14887/T19361/T19627) while the
+same flags on the command line still apply; every other shape
+keeps it.
 A bare ``-c`` single ``.lhs`` root (same narrow exclusions, no
 sibling required) likewise omits it: stock OneShot prints a
 failed literate preprocessor bare, with no location, while the
@@ -2396,23 +2401,16 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     #     alone selects the make door (bootLibMode needs no --make
     #     token), and upstream every non-DoMake mode is OneShot, so
     #     bare -c is genuinely distinguished from explicit --make -c.
-    # Bare -c boot-sibling lane (Roles12/T9204 steps 2-3): a plain
-    # ``-c`` single .hs root beside a published ``.hi-boot`` is stock
-    # OneShot (read the boot interface / verified private .hi, never
-    # chase dependency sources), so it omits the synthesized --make
-    # exactly like the keep-hi/boot lanes above.  Only the narrow
-    # shape qualifies: one .hs root, no custom output, no -fno-code
-    # (kept above), no working-dir/unit/main-is identity flags --
-    # every other shape keeps --make and the graph lane unchanged.
-    def _boot_sibling(src: str) -> bool:
-        try:
-            return any(p.is_file() and p.name.endswith(".hi-boot")
-                       for p in Path(src).parent.glob("*.hi-boot"))
-        except OSError:
-            return False
-
-    # Bare literate inputs share the same exclusions. Preserve
-    # OneShot for unlit errors even without a boot sibling.
+    # Bare -c single-source lane (Roles12/T9204 steps 2-3 with a
+    # boot sibling; T14887/T19361/T19627 without): a plain ``-c``
+    # single .hs/.lhs root is stock OneShot (read interfaces, never
+    # chase dependency sources; failures print with command-line
+    # DynFlags only), so it omits the synthesized --make exactly
+    # like the keep-hi/boot lanes above.  Only the narrow shape
+    # qualifies: one root, no custom output, no -fno-code (kept
+    # above), no working-dir/unit/main-is identity flags -- every
+    # other shape keeps --make and the graph lane unchanged, and
+    # explicit --make stays distinct (seen_make above).
     bare_source_shot = compile_only and not seen_make and not no_code \
         and len(sources) == 1 and not boot_sources \
         and sources[0].endswith((".hs", ".lhs")) \
@@ -2420,8 +2418,7 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         and not outdir_seen and not seen_working_dir \
         and not seen_this_unit_id and not seen_this_package_name \
         and not seen_reexported_module and "-unit" not in argv \
-        and not seen_main_is and (sources[0].endswith(".lhs")
-                                  or _boot_sibling(sources[0]))
+        and not seen_main_is
     single_shot = compile_only and not seen_make and not no_code \
         and (explicit_hi_retention or bool(boot_sources)
              or bare_source_shot)
