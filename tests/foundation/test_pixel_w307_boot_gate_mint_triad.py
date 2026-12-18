@@ -115,13 +115,113 @@ class W307BootGateMintTriad(unittest.TestCase):
     def _legs(self, names: tuple[str, ...]) -> None:
         out = _out()
         for leg in names: self.assertIn("ok " + leg, out)
+
     def test_regression_legs(self) -> None:
         self._legs(("regression/gate-pure-duplicate-path-refused", "regression/gate-files-duplicate-path-refused", "regression/reuse-duplicate-deps-refuse", "regression/reuse-duplicate-bindings-refuse", "regression/parse-duplicate-top-key-refused", "regression/parse-dot-binding-refused", "regression/mint-dot-binding-refused", "regression/atomic-symlink-staging-refused"))
         mint = (DRIVER / "BootNativeMint.hs").read_text(encoding="utf-8")
         self.assertIn("isInfinite", mint); self.assertIn("duplicate flag", mint)
+
     def test_positive_legs(self) -> None:
         self._legs(("positive/gate-validates", "positive/gate-files-validates", "positive/receipt-roundtrip", "positive/census-duplicate-keys-counted", "positive/atomic-content-exact"))
+
     def test_negative_legs(self) -> None:
         self._legs(("negative/parse-profile-control-refused", "negative/mint-profile-control-refused", "negative/census-trailing-comma-refused", "negative/reuse-empty-deps-refuse", "negative/gate-files-digest-mismatch-refused"))
+
+
+def _mint_tool() -> Path:
+    root = Path(os.environ.get("BUILD_ROOT") or ROOT / ".build")
+    tool = root / "native-cli" / "bin" / "boot-native-mint"
+    if not tool.is_file() or not os.access(tool, os.X_OK):
+        raise unittest.SkipTest(
+            f"missing {tool}; run make boot-native-mint-build with the same BUILD_ROOT"
+        )
+    return tool
+
+
+class W307BootNativeMintDuplicateNumericTriad(unittest.TestCase):
+    def _run(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(_mint_tool()), *args], capture_output=True, timeout=30, text=True
+        )
+
+    def _assert_usage(self, proc: subprocess.CompletedProcess[str], why: str) -> None:
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(
+            proc.stderr,
+            "usage: boot-native-mint --home H --java J --supervisor S "
+            f"--sha256sum E --out O [--timeout T] [--cpu C]: {why}\n",
+        )
+
+    def test_regression_duplicate_numeric_flags(self) -> None:
+        cases = [
+            (["--timeout", "5", "--timeout", "6"], "duplicate flag: --timeout"),
+            (["--timeout", "60", "--timeout", "60"], "duplicate flag: --timeout"),
+            (["--cpu", "5", "--cpu", "6"], "duplicate flag: --cpu"),
+            (["--cpu", "60", "--cpu", "60"], "duplicate flag: --cpu"),
+            (["--timeout", "5", "--cpu", "5", "--timeout", "7"], "duplicate flag: --timeout"),
+            (["--home", "/nonexistent/h", "--java", "/nonexistent/j", "--supervisor", "/nonexistent/s", "--sha256sum", "/nonexistent/e", "--out", "/nonexistent/o", "--cpu", "5", "--cpu", "6"], "duplicate flag: --cpu"),
+        ]
+        for args, why in cases:
+            with self.subTest(args=args):
+                self._assert_usage(self._run(args), why)
+
+    def test_positive_single_numeric_flags_fall_through(self) -> None:
+        missing = "missing required flag (want --home H --java J --supervisor S --sha256sum E --out O)"
+        cases = [
+            [],
+            ["--timeout", "5"],
+            ["--timeout", "60"],
+            ["--cpu", "5"],
+            ["--timeout", "5", "--cpu", "6.5"],
+            ["--home", "--timeout", "--timeout", "5"],
+            ["--home", "--cpu", "--cpu", "5"],
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                self._assert_usage(self._run(args), missing)
+
+    def test_positive_both_numeric_with_required_flags_preio_refusal(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="w307-mint-nohome-") as td:
+            base = Path(td)
+            home = base / "no-such-home"
+            java = home / "bin" / "java"
+            out = base / "no-such-out"
+            args = [
+                "--home", str(home), "--java", str(java),
+                "--supervisor", str(base / "no-supervisor"),
+                "--sha256sum", str(base / "no-sha256sum"), "--out", str(out),
+                "--timeout", "5", "--cpu", "6.5",
+            ]
+            proc = self._run(args)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertEqual(proc.stdout, "")
+            self.assertEqual(proc.stderr, "boot-native-mint: refusing: --java is missing (got " + str(java) + ")\n")
+            self.assertFalse(home.exists())
+            self.assertFalse(out.exists())
+            self.assertEqual(list(base.iterdir()), [])
+
+    def test_negative_numeric_and_preserved_refusals(self) -> None:
+        cases = [
+            (["--timeout", "-1"], "--timeout must be a positive finite number (got -1)"),
+            (["--timeout", "0"], "--timeout must be a positive finite number (got 0)"),
+            (["--timeout", "NaN"], "--timeout must be a positive finite number (got NaN)"),
+            (["--timeout", "Infinity"], "--timeout must be a positive finite number (got Infinity)"),
+            (["--cpu", "-2"], "--cpu must be a positive finite number (got -2)"),
+            (["--cpu", "NaN"], "--cpu must be a positive finite number (got NaN)"),
+            (["--cpu", "Infinity"], "--cpu must be a positive finite number (got Infinity)"),
+            (["--timeout"], "unknown or unpaired flag: --timeout"),
+            (["--cpu"], "unknown or unpaired flag: --cpu"),
+            (["--timeout", "5", "--timeout"], "unknown or unpaired flag: --timeout"),
+            (["--bogus", "1"], "unknown or unpaired flag: --bogus"),
+        ]
+        for args, why in cases:
+            with self.subTest(args=args):
+                self._assert_usage(self._run(args), why)
+        for flag in ["--home", "--java", "--supervisor", "--sha256sum", "--out"]:
+            with self.subTest(args=[flag, "a", flag, "b"]):
+                self._assert_usage(self._run([flag, "a", flag, "b"]), "duplicate flag: " + flag)
+
+
 if __name__ == "__main__":
     unittest.main()

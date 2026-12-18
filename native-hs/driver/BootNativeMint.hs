@@ -30,6 +30,7 @@ module Main (main) where
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Exception (IOException, try)
 import Data.Char (isSpace)
+import Data.Maybe (fromMaybe)
 import DriverBinding (shaProvider)
 import InstalledResources
   ( DigestProvider
@@ -66,12 +67,12 @@ data MintOpts = MintOpts
   , moSupervisor :: !(Maybe FilePath)
   , moSha256sum :: !(Maybe FilePath)
   , moOut :: !(Maybe FilePath)
-  , moTimeout :: !Double
-  , moCpu :: !Double
+  , moTimeout :: !(Maybe Double)
+  , moCpu :: !(Maybe Double)
   } deriving (Eq, Show)
 
 defaultMintOpts :: MintOpts
-defaultMintOpts = MintOpts Nothing Nothing Nothing Nothing Nothing 60 60
+defaultMintOpts = MintOpts Nothing Nothing Nothing Nothing Nothing Nothing Nothing
 
 usage :: String -> String
 usage prog =
@@ -107,12 +108,16 @@ parseArgs argv = go defaultMintOpts argv >>= check
     go opts ("--out" : value : rest) = case moOut opts of
       Just _ -> Left "duplicate flag: --out"
       Nothing -> go (opts { moOut = Just value }) rest
-    go opts ("--timeout" : raw : rest) = case reads raw of
-      [(value, "")] | value > 0 && not (isInfinite value) && not (isNaN value) -> go (opts { moTimeout = value }) rest
-      _ -> Left ("--timeout must be a positive finite number (got " ++ raw ++ ")")
-    go opts ("--cpu" : raw : rest) = case reads raw of
-      [(value, "")] | value > 0 && not (isInfinite value) && not (isNaN value) -> go (opts { moCpu = value }) rest
-      _ -> Left ("--cpu must be a positive finite number (got " ++ raw ++ ")")
+    go opts ("--timeout" : raw : rest) = case moTimeout opts of
+      Just _ -> Left "duplicate flag: --timeout"
+      Nothing -> case reads raw of
+        [(value, "")] | value > 0 && not (isInfinite value) && not (isNaN value) -> go (opts { moTimeout = Just value }) rest
+        _ -> Left ("--timeout must be a positive finite number (got " ++ raw ++ ")")
+    go opts ("--cpu" : raw : rest) = case moCpu opts of
+      Just _ -> Left "duplicate flag: --cpu"
+      Nothing -> case reads raw of
+        [(value, "")] | value > 0 && not (isInfinite value) && not (isNaN value) -> go (opts { moCpu = Just value }) rest
+        _ -> Left ("--cpu must be a positive finite number (got " ++ raw ++ ")")
     go _ (flag : _) = Left ("unknown or unpaired flag: " ++ flag)
     check opts = case opts of
       MintOpts (Just _) (Just _) (Just _) (Just _) (Just _) _ _ -> Right opts
@@ -173,7 +178,7 @@ main = do
 runMint :: MintOpts -> IO ()
 runMint opts = case (moHome opts, moJava opts, moSupervisor opts, moSha256sum opts, moOut opts) of
   (Just home, Just java, Just supervisor, Just shaExe, Just out) -> do
-    refused <- runMintInner home java supervisor shaExe out (moTimeout opts) (moCpu opts)
+    refused <- runMintInner home java supervisor shaExe out (fromMaybe 60 (moTimeout opts)) (fromMaybe 60 (moCpu opts))
     case refused of
       Nothing -> exitWith ExitSuccess
       Just why -> do
