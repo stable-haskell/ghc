@@ -75,7 +75,7 @@ import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
 import Control.Monad (when)
-import Data.List (isPrefixOf, sort, sortOn, stripPrefix)
+import Data.List (isPrefixOf, isSuffixOf, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Lazy as LazyMap
@@ -4368,6 +4368,22 @@ data GenSt = GenSt
   -- flight.  Reset and restored by 'withBody', so fusions inside a
   -- nested block (its own method) never count for the enclosing one.
   , gsCarryFired :: Bool
+  -- | The body being lowered is the post-pop remainder of a return
+  -- continuation, so a saturated word-only tail transfer may link
+  -- directly (see Note [Continuation direct tail links]).  Installed
+  -- only by 'continuationPrelude' around its generator, after
+  -- 'emitPopRestores'; cleared and restored by 'withBody' for every
+  -- nested body, so no other body shape inherits it.
+  , gsContElig :: Bool
+  -- | Continuation direct links enabled for the body attempt in
+  -- flight.  True except inside a size-fallback replay, where it is
+  -- inherited downward so nested continuations lowered by the replay
+  -- cannot fire (and replay) again.
+  , gsContLink :: Bool
+  -- | A continuation direct link fired inline in the innermost body
+  -- attempt in flight.  Reset and restored by 'withBody', like
+  -- 'gsCarryFired'.
+  , gsContFired :: Bool
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4430,6 +4446,18 @@ freshSlot kind = GenM (\st ->
 -- exponential retries. Restore the enclosing body's marker on exit.
 -- Ordinary lowering failures propagate. The assembler still rejects
 -- an oversized unfused body.
+--
+-- Note [Continuation direct-link size fallback]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- See Note [Continuation direct tail links] in 'lowerCallTail': a
+-- direct link widens a return-continuation method exactly like a
+-- carry fusion widens its enclosing method, so the same replay
+-- discipline applies per body.  A body in which a continuation link
+-- fired ('gsContFired') and which no longer fits re-lowers once with
+-- 'gsContLink' cleared (inherited downward, so nested continuations
+-- in the replay cannot fire and replay again: one replay per body,
+-- never serial re-lowering of nested bodies).  The unfused bounce
+-- is reproduced exactly.
 bodyTooLarge :: Int -> [(Int, SlotType)] -> [COp] -> Bool
 bodyTooLarge base kinds ops =
   base + sum (map (slotSize . snd) kinds) > 65535
@@ -4440,17 +4468,23 @@ bodyTooLarge base kinds ops =
 withBody :: Int -> GenM [COp] -> GenM ([COp], [(Int, SlotType)])
 withBody base (GenM run) = GenM (\st ->
   let stIn = st { gsSlots = base, gsSlotKinds = []
-                , gsCurrentBlock = Nothing, gsCarryFired = False }
+                , gsCurrentBlock = Nothing, gsCarryFired = False
+                , gsContElig = False, gsContFired = False }
       finish stF = stF { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
                        , gsCurrentBlock = gsCurrentBlock st
                        , gsCarryFired = gsCarryFired st
-                       , gsCarryFuse = gsCarryFuse st }
+                       , gsCarryFuse = gsCarryFuse st
+                       , gsContElig = gsContElig st
+                       , gsContFired = gsContFired st
+                       , gsContLink = gsContLink st }
   in case run stIn of
     Left why -> Left why
     Right (a, st1) ->
       let kinds = reverse (gsSlotKinds st1)
-      in if gsCarryFuse stIn && gsCarryFired st1 && bodyTooLarge base kinds a
-           then case run stIn { gsCarryFuse = False } of
+          widened = (gsCarryFuse stIn && gsCarryFired st1)
+            || (gsContLink stIn && gsContFired st1)
+      in if widened && bodyTooLarge base kinds a
+           then case run stIn { gsCarryFuse = False, gsContLink = False } of
              Left why -> Left why
              Right (a2, st2) -> Right
                ((a2, reverse (gsSlotKinds st2)), finish st2)
@@ -4480,6 +4514,23 @@ withCurrentBlock cur (GenM run) = GenM (\st ->
   case run (st { gsCurrentBlock = Just cur }) of
     Left why -> Left why
     Right (a, st1) -> Right (a, st1 { gsCurrentBlock = gsCurrentBlock st }))
+
+-- | Mark the body being lowered as a post-pop return-continuation
+-- remainder for direct tail links (see Note [Continuation direct
+-- tail links]), restoring the enclosing mark.  The mark is the
+-- attempt's 'gsContLink' enable, so a size-fallback replay (which
+-- clears it) reproduces the exact bounce.
+withContElig :: GenM a -> GenM a
+withContElig (GenM run) = GenM (\st ->
+  case run (st { gsContElig = gsContLink st }) of
+    Left why -> Left why
+    Right (a, st1) -> Right (a, st1 { gsContElig = gsContElig st }))
+
+-- | Record that a continuation direct link fired in the innermost
+-- body attempt in flight (see Note [Continuation direct-link size
+-- fallback] at 'withBody').
+markContFired :: GenM ()
+markContFired = GenM (\st -> Right ((), st { gsContFired = True }))
 
 -- | Record one generated block.
 --
@@ -4661,6 +4712,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
       st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False Nothing True False
+              False True False
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
@@ -5225,10 +5277,31 @@ emitBody ctx localWorker cb = do
               | op == CGoTo bent = zeroLocals ++ op : withBackedgeInit rest
               | otherwise = op : withBackedgeInit rest
             hasBackedge = CGoTo bent `elem` ops0
+            -- Note [Cross-direct size fallback]
+            -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            -- A cross-block direct tail link (Note [Cross-block
+            -- direct tail links] in 'lowerCallTail') widens the
+            -- method exactly like a backedge (temporaries, guards,
+            -- invoke, bail bounce).  Detect a real cross invoke --
+            -- an @invokevirtual@ of another block's @$direct@
+            -- worker on this owner, which only the cross-direct
+            -- arm emits into a body ('forwardWorkerOps' lives in
+            -- the separate $b<N>$ forwarder, never in 'ops0') --
+            -- and treat it as the same size-fallback trigger: when
+            -- the widened method would exceed a @u2@ limit, the
+            -- caller below re-lowers once with the mark cleared,
+            -- reproducing the exact bounce.  Both triggers share
+            -- the one replay, so no method is lowered three times.
+            hasCrossDirect = any isCrossInvoke ops0
+              where
+                isCrossInvoke (CInvokeVirtual o n _)
+                  = o == mcOwner ctx && workerName label /= n
+                    && "$direct" `isSuffixOf` n
+                isCrossInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
                     else ops0
-        pure (ops, kinds, elig && hasBackedge)
+        pure (ops, kinds, elig && (hasBackedge || hasCrossDirect))
   (ops, kinds) <- GenM (\st0 -> case runGenM (lowerOnce eligible) st0 of
     Left why -> Left why
     Right ((opsA, kindsA, backedged), st1)
@@ -7642,7 +7715,11 @@ continuationPrelude ctx demand name env liveIn gen = do
              , CPushInt 1, CIReturn  -- Abi.ENTER, target already in r[0]
              , CLabel ready ]
     (popOps, envA1) <- emitPopRestores saves live envA
-    restOps <- gen envA1
+    -- See Note [Continuation direct tail links] in 'lowerCallTail':
+    -- only the generator's remainder, which every execution reaching
+    -- it has entered after 'popOps' consumed this continuation's
+    -- marker and saves, carries the direct-link mark.
+    restOps <- withContElig (gen envA1)
     GenM (\st -> Right (demandOps ++ popOps ++ restOps, st))
   GenM (\st -> Right ((resOps ++ pushOps ++ contOps, label), st))
 
@@ -24834,18 +24911,45 @@ lowerCallTail ctx env callee args res = do
       -- to the block being lowered (matching lanes, no dead-end
       -- guard) loops in place; every other transfer bounces.
       cur <- GenM (\st -> Right (gsCurrentBlock st, st))
+      contElig <- GenM (\st -> Right (gsContElig st, st))
       let selfLoop = null guardOps && case (callee, cur) of
             (CalLabel lab _ _ _ _, Just (cl, cw, cr)) ->
               lab == cl && nw == cw && nr == cr
             _ -> False
-      transfer <- case selfLoop of
-        True -> case callee of
+          -- See Note [Cross-block direct tail links] below: a
+          -- saturated transfer to a different same-module block
+          -- whose linked bind proves the exact lane shape and
+          -- result shape links directly on a bounded-tail grant.
+          crossDirect = null guardOps && res == want
+            && case (callee, cur) of
+              (CalLabel lab _ _ _ _, Just (cl, _, _)) ->
+                lab /= cl && linkedDirectCallee lab nw nr argReps want
+              _ -> False
+          -- See Note [Continuation direct tail links] below: the
+          -- same link from a post-pop return-continuation remainder
+          -- ('gsContElig', no 'emitBody' mark), narrowed to a
+          -- saturated word-only callee whose linked bind proves
+          -- the exact shape.
+          contDirect = null guardOps && res == want && nr == 0 && contElig
+            && case (callee, cur) of
+              (CalLabel lab _ _ _ _, Nothing) ->
+                linkedDirectCallee lab nw nr argReps want
+              _ -> False
+      transfer <- case (selfLoop, crossDirect || contDirect) of
+        (True, _) -> case callee of
           CalLabel lab _ _ _ _ ->
             selfLoopTransfer lab nw wordOps refOps next
           CalImport {} -> do
             cont <- fuelChecked next
             pure (laneStores wordOps refOps ++ cont)
-        False -> do
+        (_, True) -> case callee of
+          CalLabel lab _ _ _ _ -> do
+            when contDirect markContFired
+            crossDirectTransfer lab nw wordOps refOps next
+          CalImport {} -> do
+            cont <- fuelChecked next
+            pure (laneStores wordOps refOps ++ cont)
+        _ -> do
           cont <- fuelChecked next
           pure (laneStores wordOps refOps ++ cont)
       pure (guardOps ++ transfer)
@@ -24979,6 +25083,33 @@ lowerCallTail ctx env callee args res = do
       , CPushInt label, CALoadR
       , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;"
       ]
+    -- The shared bounded-tail guard legs of the same-block backedge
+    -- and both direct-link transfers: @fuel > 1@, @checking@ off,
+    -- @pollFlags@ zero, @raised@ null, @deliveringAsync@ clear,
+    -- @allocLimitEnabled@ clear, @debugStepping@ clear, then
+    -- @Fiber.tryEnterBoundedTail()@ (which re-reads the owner inbox
+    -- leg and precedes every decrement on refusal).  Every decline
+    -- branches to the caller's bail label with the operand stack
+    -- empty, exactly as the bounce it falls through to expects.
+    tailGuards lBail =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+      , CPushLong 1, CLCmp, CIfLe lBail ]
+      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "checking" "Z"
+         , CIfNe lBail ]
+      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
+         , CPushInt 0, CIfCmpNe lBail ]
+      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "raised"
+             "Lghcjvm/rts/HsException;"
+         , CIfNonNull lBail ]
+      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "deliveringAsync" "Z"
+         , CIfNe lBail ]
+      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "allocLimitEnabled" "Z"
+         , CIfNe lBail ]
+      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z"
+         , CIfNe lBail ]
+      ++ [ CLoadRef 1
+         , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterBoundedTail" "()Z"
+         , CIfEq lBail ]
     -- Note [Same-block tail backedges]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     -- A saturated tail transfer to the block currently being lowered
@@ -25036,30 +25167,156 @@ lowerCallTail ctx env callee args res = do
                            | (j, t) <- zip [0 ..] rTemps]
           paramW = [[CLoadLong (wParamSlot i)] | i <- [0 .. length wTemps - 1]]
           paramR = [[CLoadRef (rParamSlot nw j)] | j <- [0 .. length rTemps - 1]]
-          fuelGt1 = [ CLoadRef 1
-                    , CGetField "ghcjvm/rts/Fiber" "fuel" "J"
-                    , CPushLong 1, CLCmp ]
       bail <- fuelChecked (laneStores paramW paramR ++ next)
       pure (snap ++ commit
-        ++ fuelGt1 ++ [CIfLe lBail]
-        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "checking" "Z"
-           , CIfNe lBail ]
-        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
-           , CPushInt 0, CIfCmpNe lBail ]
-        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "raised"
-               "Lghcjvm/rts/HsException;"
-           , CIfNonNull lBail ]
-        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "deliveringAsync" "Z"
-           , CIfNe lBail ]
-        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "allocLimitEnabled" "Z"
-           , CIfNe lBail ]
-        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z"
-           , CIfNe lBail ]
-        ++ [ CLoadRef 1
-           , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterBoundedTail" "()Z"
-           , CIfEq lBail ]
+        ++ tailGuards lBail
         ++ [CGoTo (selfEntryLabel lab), CLabel lBail]
         ++ bail)
+    -- Exact linked-bind proof for a cross-direct callee: the
+    -- singleton linked bind for this label carries exactly the
+    -- lane counts this call validated and the exact result shape
+    -- @res == want@ already discharged.  Its @$direct@ worker
+    -- (emitted for every block by 'emitBlockMethods') therefore
+    -- has precisely descriptor 'directDesc nw nr'.  No shape is
+    -- inferred from the name or from a bloom-style summary: the
+    -- identity is confirmed against the linked bind itself, and
+    -- every mismatch keeps the bounce.
+    linkedDirectCallee lab nwL nrL argRepsL wantL =
+      case linkedBind (CalLabel lab nwL nrL argRepsL wantL) of
+        Just (_, cb) -> cbLabel cb == lab && cbWords cb == nwL
+          && cbRefs cb == nrL && cbRes cb == wantL
+        Nothing -> False
+    -- Note [Cross-block direct tail links]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- A saturated tail transfer to a different same-module block
+    -- (the measured @tak@ continuation shape: @b10 -> b0@,
+    -- @b11 -> b0@, each paying a dispatcher bounce, a @run@
+    -- wrapper bank load and a fresh @$direct@ entry; see
+    -- @Dispatcher.runInner@ self-share in the paired JFR
+    -- evidence) links directly to the callee's @$direct@ worker
+    -- instead of bouncing.  Eligibility is fail-closed and
+    -- exact: same-module 'CalLabel' only, caller lowered under
+    -- the 'emitBody' current-block mark (continuation bodies
+    -- cleared by 'withBody' never link by this arm; see Note
+    -- [Continuation direct tail links]), callee label different
+    -- from the current block (same-block transfers keep Note
+    -- [Same-block tail backedges]), @res == want@, no dead-end
+    -- guard continuation, saturation and lane counts already
+    -- discharged by 'exactCall', and 'linkedDirectCallee'
+    -- confirming the singleton linked bind's words\/refs\/result.
+    --
+    -- Transfer: snapshot every actual into a fresh temporary
+    -- first (single evaluation, as on the bounce path), then run
+    -- the same guard legs as the same-block backedge (@fuel > 1@,
+    -- @checking@ off, @pollFlags@ zero, @raised@ null,
+    -- @deliveringAsync@ clear, @allocLimitEnabled@ clear,
+    -- @debugStepping@ clear) and ask
+    -- @Fiber.tryEnterBoundedTail()@.  On grant (one fuel unit and
+    -- one capability tail-budget unit spent; the budget is
+    -- re-armed by the dispatcher before every @code.run@, so at
+    -- most @TAIL_BUDGET@ @$direct@ frames nest between two
+    -- dispatcher visits -- INV-STACK-001\/004: the explicit
+    -- Haskell stack, never the Java stack, owns unbounded
+    -- recursion) invoke the callee worker with @this@, the fiber
+    -- and the snapshot lanes, stash its status, refund the budget
+    -- with @Fiber.leaveBoundedTail()@ (fuel stays debited, so
+    -- yield\/preemption cadence is preserved), and return the
+    -- callee status verbatim: CONTINUE leaves @f.next@ exactly
+    -- as the callee installed it, RETURN\/ENTER\/RAISE reach the
+    -- dispatcher arms exactly as if the callee had returned
+    -- directly, because on the bounce path those same statuses
+    -- are what the callee's own @run@ returns.  Every decline --
+    -- spent fuel, a guard leg set, exhausted budget, or owner
+    -- inbox pending (re-read inside @tryEnterBoundedTail@) --
+    -- branches to the ordinary bounce built from the same
+    -- temporaries, whose single 'fuelChecked' debit is the only
+    -- debit on that path (every refusal in
+    -- @tryEnterBoundedTail@ precedes its decrements).  No live
+    -- caller state survives the transfer on either path
+    -- (INV-STACK-003): the snapshot temporaries are dead once
+    -- the lanes are stored or passed.
+    --
+    -- Size: the expansion (temporaries, guards, invoke, bail)
+    -- can push a previously accepted @$direct@ method over a
+    -- @u2@ limit; 'emitBody' detects a real cross-direct invoke
+    -- in the lowered ops exactly as it detects a backedge and
+    -- re-lowers once with the mark cleared (the exact bounce)
+    -- when the widened method would exceed a limit (Note
+    -- [Cross-direct size fallback] in 'emitBody').
+    crossDirectTransfer lab nwC wops rops next = do
+      wTemps <- mapM (\_ -> freshSlot SLong) wops
+      rTemps <- mapM (\_ -> freshSlot SRef) rops
+      stSlot <- freshSlot SInt
+      lBail <- freshLabel "xbail"
+      let snap = concat [ops ++ [CStoreLong t] | (ops, t) <- zip wops wTemps]
+              ++ concat [ops ++ [CStoreRef t] | (ops, t) <- zip rops rTemps]
+          paramW = [[CLoadLong t] | t <- wTemps]
+          paramR = [[CLoadRef t] | t <- rTemps]
+      bail <- fuelChecked (laneStores paramW paramR ++ next)
+      pure (snap
+        ++ tailGuards lBail
+        ++ [CLoadRef 0, CLoadRef 1]
+        ++ concat paramW ++ concat paramR
+        ++ [ CInvokeVirtual (mcOwner ctx) (workerName lab)
+               (directDesc nwC (length rops))
+           , CStoreInt stSlot
+           , CLoadRef 1
+           , CInvokeVirtual "ghcjvm/rts/Fiber" "leaveBoundedTail" "()V"
+           , CLoadInt stSlot, CIReturn
+           , CLabel lBail ]
+        ++ bail)
+    -- Note [Continuation direct tail links]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- The cross-direct arm above needs the 'emitBody'
+    -- current-block mark, which 'withBody' clears for every
+    -- return-continuation body ('fillRet'), so the measured
+    -- continuation transfers (a continuation pushing its successor
+    -- and tail-transferring to a word-only worker, paying a
+    -- dispatcher bounce plus the callee @run@ wrapper bank load on
+    -- every transfer) never link.  This arm covers exactly those
+    -- sites, tracked separately and narrowly by 'gsContElig':
+    -- installed only by 'continuationPrelude' around the generator
+    -- remainder that follows 'emitPopRestores', so every execution
+    -- reaching a marked tail transfer has already consumed the
+    -- caller continuation -- the dispatcher-entered marker and
+    -- every saved slot are popped (and nulled by 'popR') before
+    -- the remainder, and a successor continuation pushed by the
+    -- remainder itself stays on the explicit stack for the
+    -- RETURN arm exactly as on the bounce path.  'withBody' clears
+    -- the mark for every nested body (local workers, thunks, a
+    -- nested continuation's pre-pop prefix), and a nested
+    -- continuation re-earns it only after its own pops, so no
+    -- unrelated backedge is re-enabled and no transfer can fire
+    -- with a live unconsumed caller frame.
+    --
+    -- Eligibility is the cross-direct proof plus the continuation
+    -- narrowing: same-module 'CalLabel' with no current-block mark,
+    -- saturated (discharged by 'exactCall'), @res == want@, no
+    -- dead-end guard, 'linkedDirectCallee' confirming the singleton
+    -- linked bind (hence the worker descriptor is exactly
+    -- @directDesc nw nr@ with @nr == 0@, the descriptor
+    -- 'emitBlockMethods' emits for that bind), and @nr == 0@.  The
+    -- word-only narrowing keeps the Fiber bank state identical to
+    -- the bounce: the bounce's lane stores write no reference bank
+    -- slots for a word-only callee, so no stale bank reference can
+    -- become a root (or be displaced) by linking, and the actuals
+    -- travel as Java parameters exactly as the @run@ wrapper would
+    -- have loaded them from the word bank.  Transfer, guards
+    -- ('tailGuards'), budget acquire\/release
+    -- (@tryEnterBoundedTail@\/@leaveBoundedTail@, fuel debited once
+    -- per grant and once on the bail bounce, inbox re-read inside
+    -- the grant, status returned verbatim) and the bail bounce are
+    -- the cross-direct arm's, unchanged; a callee RETURN therefore
+    -- still pops the successor continuation the remainder pushed,
+    -- and a CONTINUE still hands @f.next@ to the dispatcher.
+    --
+    -- Size: the expansion widens the continuation method, so
+    -- 'withBody' treats a fired link like a fused carry and
+    -- re-lowers an over-limit continuation body once with links
+    -- disabled (see Note [Continuation direct-link size fallback]
+    -- at 'withBody'); growth is per caller body and nested
+    -- continuations replay at most once each.
+    --
     -- Note [Strict saturated return forwarding]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     -- A caller with a concrete result shape may tail-call a
