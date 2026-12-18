@@ -4360,11 +4360,11 @@ data GenSt = GenSt
   -- when eligible for a same-block backedge (see Note [Same-block
   -- tail backedges]).  Cleared by 'withBody' everywhere else.
   , gsCurrentBlock :: Maybe (Int, Int, Int, Bool)
-  -- | Fused word-carry multi-case lowering enabled for the body
+  -- | Word-carry and constructor-field fusion enabled for the body
   -- attempt in flight (see Note [Fused word-carry size fallback] at
   -- 'withBody').  True except inside a size-fallback retry.
   , gsCarryFuse :: Bool
-  -- | A carry fusion fired inline in the innermost body attempt in
+  -- | A word fusion fired inline in the innermost body attempt in
   -- flight.  Reset and restored by 'withBody', so fusions inside a
   -- nested block (its own method) never count for the enclosing one.
   , gsCarryFired :: Bool
@@ -5867,7 +5867,9 @@ analyzeRefInline ctx env binder dataAlts defBody res vSlot = do
           ++ miName con))
       lNext <- freshLabel "csn"
       (binds, storeOps) <- fieldBinds envB vSlot row binders
-      armOps <- lowerTail ctx binds body resA
+      armOps0 <- lowerTail ctx binds body resA
+      -- See Note [Repeated constructor word projections].
+      armOps <- cacheRepeatedWordFields vSlot armOps0
       GenM (\st -> Right ([CLoadInt tagSlot, CPushInt tag, CIfCmpNe lNext]
         ++ storeOps ++ armOps ++ [CLabel lNext], st))
     -- Bind fields positionally: references stored once into fresh
@@ -5888,6 +5890,54 @@ analyzeRefInline ctx env binder dataAlts defBody res vSlot = do
             , CInvokeVirtual "ghcjvm/rts/Con" "ref"
                 "(I)Ljava/lang/Object;"
             , CStoreRef s]), st))
+
+-- Note [Repeated constructor word projections]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An LWField used twice in one basic block can share the first
+-- successful projection. Keep the checkcast and Con.word at their
+-- original position. The payload is immutable, so after that read the
+-- value stays valid up to a write of the base slot. Stop at the first
+-- such write or control-flow boundary. Only inspect the first 128 ops
+-- and allocate at most four long locals per arm, even for a very large
+-- constructor. As for word carries, withBody retries without fusion if
+-- the added locals or the widened method exceed a class-file limit.
+cacheRepeatedWordFields :: Int -> [COp] -> GenM [COp]
+cacheRepeatedWordFields base ops = do
+  enabled <- GenM (\st -> Right (gsCarryFuse st, st))
+  if not enabled || null repeated
+    then pure ops
+    else do
+      slots <- mapM (\_ -> freshSlot SLong) repeated
+      let table = Map.fromList (zip repeated slots)
+      GenM (\st -> Right (rewrite table Set.empty prefix ++ suffix,
+                          st { gsCarryFired = True }))
+  where
+    (front, rest) = splitAt 128 ops
+    (prefix, stop) = span straight front
+    suffix = stop ++ rest
+    straight (CLabel _) = False
+    straight (CFault _ _) = False
+    straight op = op /= CStoreRef base && op /= CIReturn && op /= CAReturn
+      && op /= CReturn && null (opTargets op)
+    projection (CLoadRef s : CCheckCast "ghcjvm/rts/Con" : CPushInt i
+                : CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J" : more)
+      | s == base = Just (i, more)
+    projection _ = Nothing
+    indices [] = []
+    indices xs@(_ : more)
+      | Just (i, next) <- projection xs = i : indices next
+      | otherwise = indices more
+    counts = Map.fromListWith (+) [(i, 1 :: Int) | i <- indices prefix]
+    repeated = take 4 (Map.keys (Map.filter (> 1) counts))
+    rewrite _ _ [] = []
+    rewrite table seen xs@(op : more)
+      | Just (i, next) <- projection xs
+      , Just slot <- Map.lookup i table =
+          if Set.member i seen
+            then CLoadLong slot : rewrite table seen next
+            else lowerWFieldOps base i ++ [CDup2, CStoreLong slot]
+              ++ rewrite table (Set.insert i seen) next
+      | otherwise = op : rewrite table seen more
 
 -- Note [Unlifted Poly Cases Bind Ready Values]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
