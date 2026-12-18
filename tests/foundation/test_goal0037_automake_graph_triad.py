@@ -105,8 +105,14 @@ class AutoMakeGraph(InstalledCompilerFixture):
         src = work / "A.hs"
         src.write_bytes(b"module A where\n")
         res = self.launch(work, self.argv(["A.hs", "./A.hs"], "-c", auto=False))
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn(b"are the same file", res.stderr)
+        # The no-link preflight rejects the canonical collision before
+        # loading the graph. Its GHC-29235 keeps both argv spellings.
+        prefix = "    module ‘main:A’ is defined in multiple files: "
+        want = ("<no location info>: error: [GHC-29235]\n" + prefix
+                + "A.hs\n" + " " * len(prefix) + "./A.hs\n\n")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(res.stderr, want.encode())
+        self.assertEqual(res.stdout, b"")
         self.assertEqual(src.read_bytes(), b"module A where\n")
         self.assertEqual(list(work.glob("*.jar")), [])
 
