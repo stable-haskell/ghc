@@ -14,7 +14,7 @@ module GHC.Driver.MstgCapture
   ) where
 
 import Control.Exception (Exception, IOException, SomeException, bracket, fromException, throwIO, try)
-import Control.Monad (filterM, forM_, unless, when)
+import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, group, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
@@ -65,6 +65,10 @@ import GHC.Driver.Monad (getSession, modifySession, pushLogHookM)
 import GHC.Driver.Pipeline (compileOne', runPhase)
 import GHC.Unit.Home.ModInfo (emptyHomeModInfoLinkable)
 import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
+import GHC.Driver.Phases (Phase)
+import GHC.Driver.Session.Units (initMulti)
+import GHC.ResponseFile (escapeArgs)
+import qualified Data.List.NonEmpty as NE
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
@@ -143,7 +147,7 @@ import GHC.Driver.Errors (printOrThrowDiagnostics)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (MessageClass (MCDiagnostic, MCDump), Severity (SevError), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Utils.Logger (defaultLogActionWithHandles, pushLogHook, setLogFlags)
-import System.IO (stderr)
+import System.IO (IOMode (WriteMode), hFlush, hPutStr, stderr, withFile)
 import System.IO.Error (isDoesNotExistError)
 import GHC.Types.SourceError (throwErrors)
 
@@ -301,6 +305,342 @@ captureWorkingDir = go Nothing
       , not (null v) = go (Just v) rest
       | otherwise = go acc rest
 
+-- Note [MHU frozen unit groups in capture]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The production compiler (GhcdMain) appends each validated MHU
+-- unit's frozen tokens to the capture flags between private
+-- begin/end markers.  They are extracted here, before
+-- 'parseDynamicFlags' (which knows no @-unit@ mode flag), validated
+-- fail-closed below, then frozen again with 'escapeArgs' into
+-- private scratch response files that only this session passes to
+-- pinned @initMulti@ -- the call @ghc/Main.hs@ @doMake@ makes.  No
+-- user unit file is opened here, no token names a tool, plugin,
+-- output path or package database, and targets are Haskell sources
+-- or module names only (native/link unit modes refuse before
+-- @initMulti@ could compile a foreign file).  The targets
+-- @initMulti@ returns are guessed with their own unit ids, so one
+-- depanal graph and one load produce GHC's exact multi-unit
+-- progress.  Marker groups are a capture-internal encoding: the
+-- adapter -> GhcdMain argv markers never reach 'parseDynamicFlags'.
+mhuBeginMarker, mhuEndMarker :: String
+mhuBeginMarker = "--ghc-jvm-mhu-unit-begin"
+mhuEndMarker = "--ghc-jvm-mhu-unit-end"
+
+-- | Split capture flags into frozen MHU unit token groups (in
+-- order) and the remaining session flags.  Malformed groups
+-- (nested begin, stray end, empty group, missing end) are 'Left'.
+-- | True when well-formed frozen MHU groups are present (the
+-- no-source lane: units define their own roots).
+mhuPresent :: [String] -> Bool
+mhuPresent flags = case mhuUnitsOf flags of
+  (Right (_ : _), _) -> True
+  _ -> False
+
+mhuUnitsOf :: [String] -> (Either String [[String]], [String])
+mhuUnitsOf = go [] []
+  where
+    go units rest [] = (Right (reverse units), reverse rest)
+    go _units _rest (x : xs) | x == mhuEndMarker =
+      (Left "capture: stray MHU unit end marker", xs)
+    go units rest (x : xs) | x == mhuBeginMarker = collect units rest [] xs
+    go units rest (x : xs) = go units (x : rest) xs
+    collect _units _rest _acc [] =
+      (Left "capture: MHU unit group is missing its end marker", [])
+    collect units rest acc (x : xs)
+      | x == mhuEndMarker =
+          if null acc
+            then (Left "capture: empty MHU unit group", xs)
+            else go (reverse acc : units) rest xs
+      | x == mhuBeginMarker =
+          (Left "capture: nested MHU unit group", xs)
+      | otherwise = collect units rest (x : acc) xs
+
+mhuUnitIdOf :: [String] -> String
+mhuUnitIdOf = go "main"
+  where
+    go acc [] = acc
+    go _acc ("-this-unit-id" : v : rest) = go (mhuStripQuotes v) rest
+    go acc (t : rest)
+      | Just v <- stripPrefix "-this-unit-id=" t = go (mhuStripQuotes v) rest
+      | otherwise = go acc rest
+
+mhuStripQuotes :: String -> String
+mhuStripQuotes v = case v of
+  ('"' : rest) -> unquote '"' rest v
+  ('\'' : rest) -> unquote '\'' rest v
+  _other -> v
+  where
+    unquote q rest orig = case reverse rest of
+      (c : revRest) | c == q -> reverse revRest
+      _other2 -> orig
+
+mhuOkUnitId :: String -> Bool
+mhuOkUnitId v = case mhuStripQuotes v of
+  (c : cs) -> (mhuIsUpper c || mhuIsLower c || mhuIsDigit c || c == '_')
+              && all (\x -> mhuIsUpper x || mhuIsLower x || mhuIsDigit x
+                            || x == '_' || x == '.' || x == '+' || x == '-') cs
+  [] -> False
+  where
+    mhuIsUpper c = c >= 'A' && c <= 'Z'
+    mhuIsLower c = c >= 'a' && c <= 'z'
+
+mhuOkModule :: String -> Bool
+mhuOkModule v = case mhuSplitOn '.' v of
+  [] -> False
+  segs -> all okSeg segs
+  where
+    okSeg (c : cs) = (c >= 'A' && c <= 'Z')
+                     && all (\x -> (x >= 'A' && x <= 'Z') || (x >= 'a' && x <= 'z')
+                                   || (x >= '0' && x <= '9') || x == '_' || x == '\'') cs
+    okSeg [] = False
+
+mhuOkReexport :: String -> Bool
+mhuOkReexport v = case words v of
+  [m] -> mhuOkModule m
+  [m, "as", n] -> mhuOkModule m && mhuOkModule n
+  _ -> False
+
+mhuBadExts :: [String]
+mhuBadExts = [".c", ".o", ".a", ".so", ".dylib", ".dll", ".obj", ".bc", ".s"]
+
+-- | The only separate-operand flags a frozen unit may carry into
+-- 'initMulti' (see Note [MHU frozen unit groups in capture]):
+-- the exact bounded grammar mirroring the adapter door.  Pair
+-- flags also admit the exact @flag=value@ form with identical
+-- operand validation; glued no-@=@ spellings refuse.  @-I@ and
+-- @-optP@ are attached-only (pinned Prefix); bare @-i@ is the
+-- pinned reset.  @-package-name@, @-base-unit-id@,
+-- @-ignore-package@ and @-haddock-opts@ are absent by design.
+mhuUnitPairFlags :: [String]
+mhuUnitPairFlags =
+  [ "-this-unit-id", "-this-package-name", "-package", "-package-id"
+  , "-hide-package", "-trust", "-distrust", "-reexported-module"
+  , "-hidden-module", "-working-dir" ]
+
+mhuUnitNoargFlags :: [String]
+mhuUnitNoargFlags =
+  [ "-i", "-fhide-source-paths", "-hide-all-packages", "-Wall"
+  , "-Werror", "-Wmissing-home-modules" ]
+
+mhuUnitIRefusePrefixes :: [String]
+mhuUnitIRefusePrefixes =
+  [ "-interactive-print", "-ignore-package", "-include-pkg-deps"
+  , "-include-cpp-deps", "-ignore-dot-ghci" ]
+
+-- | Boot packages a frozen @-package-id@ operand may name beside a
+-- sibling home unit (mirrors the adapter's boot-unit gate).
+mhuBootPackages :: [String]
+mhuBootPackages =
+  [ "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc"
+  , "ghc-bignum", "stm", "containers", "array", "binary"
+  , "deepseq", "directory", "exceptions", "filepath", "ghc-boot"
+  , "ghc-boot-th", "ghc-heap", "ghc-internal", "mtl", "parsec"
+  , "pretty", "process", "text", "time", "transformers", "unix", "base" ]
+
+mhuIsDigit :: Char -> Bool
+mhuIsDigit c = c >= '0' && c <= '9'
+
+mhuIsVerbosity :: String -> Bool
+mhuIsVerbosity t = case stripPrefix "-v" t of
+  Just ds -> not (null ds) && all mhuIsDigit ds
+  Nothing -> False
+
+mhuSplitOn :: Char -> String -> [String]
+mhuSplitOn sep = foldr (\c acc -> case acc of
+  [] -> [[c]]
+  (s : ss) | c == sep -> ([] : s : ss) | otherwise -> (c : s) : ss) []
+
+mhuOkTarget :: String -> Bool
+mhuOkTarget t
+  | any (`isSuffixOf` t) [".hs-boot", ".lhs", ".hs"] =
+      case t of
+        (c : _) | c == '-' || c == '@' || c == '/' -> False
+        _ -> not (null t)
+             && all (\p -> not (null p) && p /= "..") (mhuSplitOn '/' t)
+             && any (\ext -> length t > length ext && ext `isSuffixOf` t)
+                  [".hs-boot", ".lhs", ".hs"]
+  | otherwise = mhuOkModule t
+
+mhuOkWorkingDir :: String -> Bool
+mhuOkWorkingDir v =
+  case v of
+    (c : _) | c == '-' || c == '/' -> False
+    [] -> False
+    _ -> not (any (\c -> c <= ' ' || c == '\127') v)
+         && all okComp (mhuSplitOn '/' v)
+  where
+    okComp (c : cs) = (mhuIsDigit c || (c >= 'A' && c <= 'Z')
+                       || (c >= 'a' && c <= 'z') || c == '_')
+                      && all (\x -> mhuIsDigit x || (x >= 'A' && x <= 'Z')
+                                    || (x >= 'a' && x <= 'z') || x == '_'
+                                    || x == '.' || x == '-') cs
+    okComp [] = False
+
+mhuSkipSpaces :: String -> String
+mhuSkipSpaces = dropWhile (== ' ')
+
+mhuModChars :: Char -> Bool
+mhuModChars c = mhuIsDigit c || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                || c == '_' || c == '\'' || c == '.'
+
+-- | One renaming item: a module, optionally @as@ a module.
+mhuParseItem :: String -> Maybe String
+mhuParseItem s =
+  let (mname, rest) = span mhuModChars (mhuSkipSpaces s)
+  in if not (mhuOkModule mname)
+       then Nothing
+       else case mhuSkipSpaces rest of
+         ('a' : 's' : after)
+           | mhuStartsSpace after ->
+               let (aname, rest2) = span mhuModChars (mhuSkipSpaces after)
+               in if mhuOkModule aname then Just rest2 else Nothing
+         other -> Just other
+
+mhuParseItems :: String -> Maybe String
+mhuParseItems s = case mhuParseItem s of
+  Nothing -> Nothing
+  Just rest -> case mhuSkipSpaces rest of
+    (',' : more) -> mhuParseItems more
+    other -> Just other
+
+-- | Pinned renaming suffixes: @(with Mod as Mod, ...)@ and
+-- @with (Mod as Mod, ...)@, nothing after the closing paren.
+mhuOkSuffix :: String -> Bool
+mhuOkSuffix s = case mhuSkipSpaces s of
+  ('(' : rest) -> mhuFinishSuffix (mhuParseItems (mhuStripWithInside rest))
+  ('w' : 'i' : 't' : 'h' : rest)
+    | mhuStartsSpace rest ->
+        case mhuSkipSpaces rest of
+          ('(' : inner) -> mhuFinishSuffix (mhuParseItems inner)
+          _ -> False
+  _ -> False
+
+mhuStartsSpace :: String -> Bool
+mhuStartsSpace (c : _) = c == ' '
+mhuStartsSpace [] = False
+
+mhuStripWithInside :: String -> String
+mhuStripWithInside wil@('w' : 'i' : 't' : 'h' : rest)
+  | mhuStartsSpace rest = mhuSkipSpaces rest
+  | otherwise = wil
+mhuStripWithInside other = other
+
+mhuFinishSuffix :: Maybe String -> Bool
+mhuFinishSuffix Nothing = False
+mhuFinishSuffix (Just rest) = case mhuSkipSpaces rest of
+  (')' : after) -> null (mhuSkipSpaces after)
+  _ -> False
+
+mhuOkHead :: [String] -> String -> Bool
+mhuOkHead heads v =
+  let (headName, tailName) = span (\c -> c /= ' ' && c /= '(' && c /= ')') v
+  in headName `elem` heads
+     && (null tailName || mhuOkSuffix tailName)
+
+-- | Fail-closed validation of frozen MHU unit tokens at the point
+-- of use (see Note [MHU frozen unit groups in capture]).  Unknown
+-- tokens refuse: nothing outside the bounded grammar above ever
+-- reaches 'initMulti'.
+validateMhuUnits :: [[String]] -> Either String ()
+validateMhuUnits units = case concatMap (checkUnit siblingIds) units of
+  [] -> Right ()
+  (e : _) -> Left e
+  where
+    siblingIds = map mhuUnitIdOf units
+    checkUnit sids toks =
+      let (errs, ntargets) = go toks
+      in if null errs && ntargets == 0
+           then ["capture: MHU unit needs at least one Haskell target"]
+           else errs
+      where
+        go :: [String] -> ([String], Int)
+        go [] = ([], 0)
+        go (t : ts)
+          | null t || any (\c -> c < ' ' || c == '\127') t =
+              (["capture: MHU unit token refused: " ++ t], 0)
+          | t `elem` mhuUnitNoargFlags || mhuIsVerbosity t =
+              go ts
+          | t `elem` mhuUnitPairFlags = case ts of
+              [] -> (["capture: MHU unit flag needs a value: " ++ t], 0)
+              (v : rest) ->
+                let (es, n) = go rest
+                in (checkOperand t v ++ es, n)
+          | Just (flag, v) <- eqForm t =
+              let (es, n) = go ts
+              in (checkOperand flag v ++ es, n)
+          | any (`isPrefixOf` t) mhuUnitIRefusePrefixes =
+              (["capture: MHU unit token refused: " ++ t], 0)
+          | Just suf <- stripPrefix "-optP" t, okAttached suf =
+              go ts
+          | Just suf <- stripPrefix "-I" t, okAttached suf =
+              go ts
+          | Just suf <- stripPrefix "-i" t, okAttached suf =
+              go ts
+          | "-" `isPrefixOf` t || "+" `isPrefixOf` t
+            || "@" `isPrefixOf` t =
+              (["capture: MHU unit token refused (outside the bounded "
+                ++ "unit grammar): " ++ t], 0)
+          | mhuOkTarget t =
+              let (es, n) = go ts in (es, n + 1)
+          | otherwise =
+              (["capture: MHU unit refuses target (want a Haskell "
+                ++ "source or module name): " ++ t], 0)
+        okAttached (c : _) = c /= '=' && c /= '@'
+        okAttached [] = False
+        eqForm t =
+          case [ (f, drop (length f + 1) t)
+               | f <- mhuUnitPairFlags
+               , Just _ <- [stripPrefix (f ++ "=") t] ] of
+            (x : _) -> Just x
+            [] -> Nothing
+        checkOperand flag v
+          | null v || any (\c -> c < ' ' || c == '\127') v
+            || "@" `isPrefixOf` v =
+              ["capture: MHU unit token refused: " ++ v]
+          | flag == "-this-unit-id" =
+              if mhuOkUnitId v then []
+              else ["capture: MHU unit refuses unit id: " ++ v]
+          | flag == "-this-package-name" =
+              if mhuOkPackageName v then []
+              else ["capture: MHU unit refuses package name: " ++ v]
+          | flag == "-package-id" =
+              if mhuOkHead (sids ++ mhuBootPackages) v then []
+              else ["capture: MHU unit refuses package id: " ++ v]
+          | flag == "-package" =
+              if mhuOkHead mhuBootPackages v then []
+              else ["capture: MHU unit refuses package: " ++ v]
+          | flag `elem` ["-hide-package", "-trust", "-distrust"] =
+              if v `elem` mhuBootPackages then []
+              else ["capture: MHU unit refuses " ++ flag ++ ": " ++ v]
+          | flag == "-reexported-module" =
+              if mhuOkReexport v then []
+              else ["capture: MHU unit refuses reexported module: " ++ v]
+          | flag == "-hidden-module" =
+              if mhuOkModule v then []
+              else ["capture: MHU unit refuses hidden module: " ++ v]
+          | flag == "-working-dir" =
+              if mhuOkWorkingDir v then []
+              else ["capture: MHU unit refuses working dir: " ++ v]
+          | otherwise =
+              ["capture: MHU unit token refused: " ++ flag]
+        mhuOkPackageName v = case v of
+          (c : cs) -> (mhuIsDigit c || (c >= 'A' && c <= 'Z')
+                       || (c >= 'a' && c <= 'z') || c == '_')
+                      && all (\x -> mhuIsDigit x || (x >= 'A' && x <= 'Z')
+                                    || (x >= 'a' && x <= 'z') || x == '_'
+                                    || x == '.' || x == '+' || x == '-') cs
+          [] -> False
+
+
+-- | @initMulti@ lint backstop: no object inputs and no
+-- non-Haskellish targets survive into a frozen MHU unit.
+lintMhuUnit :: DynFlags -> [(String, Maybe Phase)] -> [String] -> [String] -> IO ()
+lintMhuUnit _df srcs objs _ld = do
+  let bad = objs ++ [s | (s, _) <- srcs, any (`isSuffixOf` s) mhuBadExts]
+  unless (null bad) $
+    ioError (userError ("capture: MHU unit refuses non-Haskell targets: "
+                        ++ unwords bad))
+
 captureOffset :: Maybe String -> FilePath -> FilePath
 captureOffset Nothing p = p
 captureOffset (Just wd) p
@@ -333,7 +673,7 @@ captureWithOverride mStaging mode onLoadFailure libdir optArg flags includes sou
       pure (Left ("capture: unsupported optimization flag " ++ optArg ++ " (want -O0, -O1 or -O2)"))
   | null libdir =
       pure (Left "capture: empty libdir (want the pinned GHC libdir)")
-  | null sources =
+  | null sources && not (mhuPresent flags) =
       pure (Left "capture: no source files (want at least one .hs path)")
   | otherwise = do
       settingsThere <- doesFileExist (libdir </> "settings")
@@ -392,8 +732,12 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
   forM_ [objDir, hiDirS, hieDirS, stubDirS, dumpDirS, tmpDirS]
     (createDirectoryIfMissing True)
   let allIncludes = nub (includes ++ map takeDirectory sources)
-      dynFlags = [optArg, "-no-link", "-v0"] ++ flags
-        ++ ["-i" ++ d | d <- allIncludes]
+      -- See Note [MHU frozen unit groups in capture]: marker
+      -- groups are stripped before the session parse; the
+      -- remaining flags are exactly the pre-MHU dynFlags.
+      (mhuResult, dynFlags) = mhuUnitsOf
+        ([optArg, "-no-link", "-v0"] ++ flags
+         ++ ["-i" ++ d | d <- allIncludes])
       -- Dependency analysis may throw a SourceError before the batch
       -- messager runs. Render it with the active session's language,
       -- colour and diagnostic flags, then use the normal failure path.
@@ -415,6 +759,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
       else pure ()
     env0 <- getSession
     df0 <- G.getSessionDynFlags
+    -- Malformed MHU marker groups refuse before any flag parse.
+    checkedMhuUnits <- either (liftIO . ioError . userError) pure mhuResult
     -- See Note [Dynamic flag warnings are printed once, never synthesized].
     -- Use the same provenance as the pinned driver. GHC attaches the
     -- option's span to deprecation warnings and their -Werror form.
@@ -442,8 +788,11 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     let cacheLane = case eligibleLane of
           Just _ | not (any isCustomDirToken flags) -> True
           _ -> False
+        -- The BMSTG cache is keyed by module name: same-named
+        -- modules of different home units would alias, so the
+        -- MHU lane never takes it (modules are captured live).
         cacheCfg = case eligibleLane of
-          Just cfg | cacheLane -> Just cfg
+          Just cfg | cacheLane && null checkedMhuUnits -> Just cfg
           _ -> Nothing
     let df2 = literate
           -- See Note [GHC owns IO startup].
@@ -491,7 +840,31 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     liftIO $ printOrThrowDiagnostics
       (setLogFlags (hsc_logger env0) (initLogFlags df1))
       (initPrintConfig df1) (initDiagOpts df1) (GhcDriverMessage <$> dynWarns)
-    targets <- mapM (\f -> G.guessTarget f Nothing Nothing) sources
+    -- See Note [MHU frozen unit groups in capture]: with frozen
+    -- units the pinned initMulti session defines the targets
+    -- (each with its own unit id); command-line sources are the
+    -- empty lane (units define their own roots, exactly like
+    -- doMake).  Without units this is the unchanged single-unit
+    -- guess.
+    targets <- if null checkedMhuUnits
+      then mapM (\f -> G.guessTarget f Nothing Nothing) sources
+      else do
+        either (liftIO . ioError . userError) pure
+          (validateMhuUnits checkedMhuUnits)
+        specs <- liftIO $ forM (zip [(0 :: Int) ..] checkedMhuUnits)
+          $ \(i, toks) -> do
+              let p = scratch </> ("mhu-unit-" ++ show i ++ ".rsp")
+              -- Close before initMulti expands the response file:
+              -- lazy writeFile in-process has no flush guarantee.
+              withFile p WriteMode (\h -> hPutStr h (escapeArgs toks) >> hFlush h)
+              pure ("@" ++ p)
+        case NE.nonEmpty specs of
+          Nothing -> liftIO (ioError (userError
+                     "capture: MHU lane needs at least one unit"))
+          Just neSpecs -> do
+            unitSrcs <- initMulti neSpecs lintMhuUnit
+            mapM (\(src, uid, phase) -> G.guessTarget src uid phase)
+              unitSrcs
     G.setTargets targets
     -- See Note [Same-module checked local ccall export binding].
     foreignRows <- liftIO (newIORef [])
@@ -614,8 +987,17 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
         (Just cfg, True, True) ->
           liftIO (applyBmstgCache cfg optArg flags graph held0)
         _ -> pure (held0, failed0)
-    let required =
-          [ moduleNameString (ms_mod_name ms)
+    let graphUnits = nub
+            [ unitString (moduleUnit (ms_mod ms))
+            | ms <- mgModSummaries graph
+            , ms_hsc_src ms == HsSrcFile ]
+        qualifiedName ms
+          | length graphUnits > 1 =
+              unitString (moduleUnit (ms_mod ms)) ++ ":"
+              ++ moduleNameString (ms_mod_name ms)
+          | otherwise = moduleNameString (ms_mod_name ms)
+        required =
+          [ qualifiedName ms
           | ms <- mgModSummaries graph
           , ms_hsc_src ms == HsSrcFile
           ]
@@ -1812,11 +2194,19 @@ rewriteItems links exportLabels mm = do
 
 installCaptureHook :: String -> [String] -> IORef [ForeignRow] -> IORef [(String, MstgModule)] -> IORef [(String, [String])] -> G.Ghc ()
 installCaptureHook optArg opts foreignRows pending failures =
-  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}})
+  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just (hook e)}})
   where
-    hook cfg _ipm tycons _ccs binds = do
+    hook hookEnv cfg _ipm tycons _ccs binds = do
       let this = stgToCmmThisModule cfg
-          name = moduleNameString (moduleName this)
+          plainName = moduleNameString (moduleName this)
+          -- See Note [MHU frozen unit groups in capture]: with
+          -- more than one home unit the pending key is
+          -- unit-qualified (same module names in different units
+          -- are different modules); single-unit keys are
+          -- unchanged plain names.
+          name = if Set.size (hsc_all_home_unit_ids hookEnv) > 1
+                   then unitString (moduleUnit this) ++ ":" ++ plainName
+                   else plainName
           sinput = StgInput
             { siModule = this
             , siOpt = optArg
@@ -1857,12 +2247,26 @@ sourceGraphReport graph =
   | ms <- mgModSummaries graph
   , ms_hsc_src ms == HsSrcFile
   , Just path <- [ml_hs_file (ms_location ms)]
-  , let name = moduleNameString (ms_mod_name ms)
+  , let name = qualifiedGraphName (ms_mod ms)
         below = mgReachableLoop graph [NodeKey_Module (msKey ms)]
   ]
   where
+    -- See Note [MHU frozen unit groups in capture]: with modules
+    -- from more than one home unit, row names and closure deps
+    -- are unit-qualified (``unit:name``; unit ids contain no
+    -- colon) so the driver can keep same-named modules apart.
+    -- Single-unit graphs keep plain names exactly as before.
+    graphUnitIds = nub
+      [ unitString (moduleUnit (ms_mod ms0))
+      | ms0 <- mgModSummaries graph
+      , ms_hsc_src ms0 == HsSrcFile ]
+    qualifiedGraphName md
+      | length graphUnitIds > 1 =
+          unitString (moduleUnit md) ++ ":"
+          ++ moduleNameString (moduleName md)
+      | otherwise = moduleNameString (moduleName md)
     hsSrcNames nodes =
-      [ moduleNameString (moduleName (moduleNodeInfoModule info))
+      [ qualifiedGraphName (moduleNodeInfoModule info)
       | ModuleNode _ info <- nodes
       , moduleNodeInfoHscSource info == Just HsSrcFile
       ]

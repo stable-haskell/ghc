@@ -100,12 +100,16 @@ class NamedArgv108Test(unittest.TestCase):
              "-with-rtsopts=-K1"])
         self.assertIn("-with-rtsopts=-K1", stripped)
     def test_positive_multiunit_compile_only_retained(self):
+        # Behavioural correction (MHU initMulti lane): compile-only
+        # multi-unit lanes now take one same-session graph
+        # invocation with both units frozen inline, never a
+        # per-unit split (progress/ordering are GHC's own).
         self.unit_file("uA", "Main.hs -this-unit-id a\n")
         self.unit_file("uB", "Main.hs -this-unit-id b\n")
         got = self.elaborate(["--make", "-unit", "@uA", "-unit", "@uB"])
-        self.assertEqual(len(got), 2)
-        for lane in got:
-            self.assertNotIn("-o", lane)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0].count("--ghc-jvm-mhu-unit-begin"), 2)
+        self.assertNotIn("-o", got[0])
     # Negative shapes.
     def test_negative_implicit_output_links_refuse(self):
         for args in (["-this-unit-id=me", "--entry", "main", "Main.hs"],

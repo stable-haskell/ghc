@@ -5510,10 +5510,12 @@ def _mhu_elaborate(forwarded, boot_jar):
     Mirrors pinned ``checkDuplicateUnits`` / ``checkUnitCycles``
     (``Driver/Session/Units.hs``): clashing home unit ids and unit
     dependency cycles raise :class:`GhcCliError` with GHC's exact
-    bytes. Valid units are translated one per production ``--make``
-    invocation (all pre-validated before anything runs); a unit the
-    door refuses (cross-unit ``-package-id``, nested ``-unit``)
-    fails the whole lane closed, never faked.  ``-working-dir``
+    bytes. Valid compile-only multi-unit lanes take the
+    same-session graph door (one production invocation carrying
+    every unit's frozen tokens; see Note [MHU compile-only
+    same-session graph lane] below); sole-unit and link shapes keep
+    the per-unit translation (all pre-validated before anything
+    runs).  ``-working-dir``
     rides each unit's own translation (never stripped).  A
     ``-this-unit-id`` on a link shape admits only the sole-unit
     lane: with more than one unit the whole lane refuses before any
@@ -5604,6 +5606,40 @@ def _mhu_elaborate(forwarded, boot_jar):
                 "-ignore-package needs the regular compile-only "
                 "lane (-c/-fno-code); MHU unit lanes take no "
                 "-ignore-package")
+    # Note [MHU compile-only same-session graph lane]
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # A multi-unit lane on no link shape (every unit excludes the
+    # auto-link lane via its home-unit identity, or carries an
+    # explicit -c) takes the single-graph production door: one
+    # invocation whose frozen unit token groups GhcdMain collects
+    # and MstgCapture hands to pinned ``initMulti`` in one session,
+    # so progress, ordering and same-named modules are GHC's own.
+    # The per-unit lane below is preserved verbatim for sole-unit
+    # and link shapes (link shapes already refused above when a
+    # multi-unit argv carries -this-unit-id; other link shapes keep
+    # refusing in production_argv's boot-unit gate).
+    if len(argv_units) > 1 and not any(
+            _production_link_shape(argv_u) for argv_u in argv_units):
+        try:
+            # Note [MHU bare -i reset on the same-session lane]:
+            # expansion dropped each unit's bare ``-i`` (pinned
+            # OptPrefix reset -- ``addImportPath ""`` clears every
+            # import path, outer ones included) and already removed
+            # the glued paths preceding it, so restoring one reset
+            # at the head of the frozen group has exactly its
+            # effect inside ``initMulti``, which parses the group
+            # on the session's initial flags: the paths after the
+            # reset still follow in order.  The legacy lane below
+            # keeps its ``_mhug_cwd_first`` root priority instead,
+            # and a unit with no reset rides unchanged.
+            return [production_argv(
+                _production_strip_inert(outer), boot_jar,
+                _mhu_units=[(["-i", *_production_strip_inert(toks)]
+                              if had_reset else
+                              _production_strip_inert(toks))
+                            for toks, had_reset in zip(units, resets)])]
+        except ValueError as error:
+            raise AdapterError(str(error)) from error
     translated = []
     for argv_u, had_reset in zip(argv_units, resets):
         try:

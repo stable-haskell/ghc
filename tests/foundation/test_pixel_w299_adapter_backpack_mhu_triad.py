@@ -86,9 +86,17 @@ class W299Mhu(W299Base):
         tr = ad._mhu_elaborate(["--make", "-unit", "@unitA", "-fhide-source-paths"], self.boot)
         self.assertEqual(len(tr), 1); self.assertIn("--make", tr[0])
         self.assertIn("-this-unit-id", tr[0]); self.assertNotIn("-unit", tr[0])
-    def test_negative_cross_unit_package_id_fail_closed(self):
+    def test_positive_sibling_package_id_same_session_lane(self):
+        # Behavioural correction (MHU initMulti lane): a -package-id
+        # naming a sibling home unit is admitted on the one-graph
+        # compile-only door; an operand naming no sibling and no
+        # boot package still refuses before anything runs.
         self.unit("unitA", "Foo -this-unit-id a -package-id b")
         self.unit("unitB", "Foo -this-unit-id b")
+        tr = ad._mhu_elaborate(["--make", "-unit", "@unitA", "-unit", "@unitB"], self.boot)
+        self.assertEqual(len(tr), 1)
+        self.assertEqual(tr[0].count("--ghc-jvm-mhu-unit-begin"), 2)
+        self.unit("unitA", "Foo -this-unit-id a -package-id nowhere")
         with self.assertRaises(ad.AdapterError):
             ad._mhu_elaborate(["--make", "-unit", "@unitA", "-unit", "@unitB"], self.boot)
 

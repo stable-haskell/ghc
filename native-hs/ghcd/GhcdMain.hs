@@ -85,7 +85,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Control.Monad (unless, when)
+import Control.Monad (forM_, unless, when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, SomeException, bracketOnError, finally, throwIO, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
@@ -116,6 +116,7 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import GHC.Driver.MstgCapture (BmstgStagingOverride, CaptureMode (..), bmstgAbsentNamespace, captureWith, captureWithStaging)
 import GHC.Driver.NativeSession (backpackCliExtensionFlag, nativeBackpackCompile, nativeBackpackTypecheck, nativeSession, noCodeSession)
 import Control.Exception (bracket, fromException)
+import qualified Data.Char as Char
 import System.Directory (getCurrentDirectory, getTemporaryDirectory, removePathForcibly, renameDirectory)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitWith)
@@ -2424,10 +2425,14 @@ data CompileCfg = CompileCfg
   , ccExplicitMake :: Bool
   , ccWithRtsOpts :: Maybe String
   , ccRtsOptsPolicy :: Maybe String
+    -- See Note [MHU frozen unit groups in capture] in
+    -- GHC.Driver.MstgCapture: validated frozen unit token groups
+    -- for the compile-only same-session MHU lane; empty elsewhere.
+  , ccMhuUnits :: [[String]]
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False True False Nothing Nothing
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False True False Nothing Nothing []
 
 -- | Public-interface retention. See Note [Keep-hi retention
 -- last-wins]: no-keep is honoured only on the explicit
@@ -3767,7 +3772,15 @@ captureParamsOf cfg paths = do
       thisUnitFlags = case ccThisUnitId cfg of
         Nothing -> []
         Just v -> ["-this-unit-id", v]
-      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
+      -- See Note [MHU frozen unit groups in capture] in
+      -- GHC.Driver.MstgCapture: frozen groups ride at the very
+      -- end of the capture flags and are stripped there before
+      -- the session parse; they never enter ccFrontendFlags.
+      mhuFlags = concatMap (\toks -> "--ghc-jvm-mhu-unit-begin"
+                                     : toks
+                                     ++ ["--ghc-jvm-mhu-unit-end"])
+                 (ccMhuUnits cfg)
+      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags ++ mhuFlags
   pure (libdir, "-O" ++ show (ccOptLevel cfg), flags, dirs)
 #else
 captureSourcesImpl _onLoadFailure _graphCb cfg paths
@@ -5052,10 +5065,13 @@ data MakeCfg = MakeCfg
   , mkDirsRev :: [FilePath]
   , mkEntrySet :: Bool
   , mkCodeMode :: MakeCodeMode
+    -- Frozen MHU unit token groups, reverse argv order (see
+    -- Note [MHU compile-only same-session graph lane] below).
+  , mkUnitsRev :: [[String]]
   }
 
 defaultMakeCfg :: MakeCfg
-defaultMakeCfg = MakeCfg defaultCompileCfg [] False [] False MkDefaultCode
+defaultMakeCfg = MakeCfg defaultCompileCfg [] False [] False MkDefaultCode []
 
 -- | Parser for the make door: the compile flags of 'parseCompileOpts'
 -- plus @--make@, @-c@, @--target@\/@--backend@ and @-i@ search dirs.
@@ -5135,6 +5151,26 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         -- output has no jar row to bake it into.
         | mkCompileOnly cfg && ccWithRtsOpts (mkCfg cfg) /= Nothing ->
             Left "-with-rtsopts needs a linked executable (compile-only --make -c takes no -with-rtsopts; use the --make link door)"
+        -- See Note [MHU compile-only same-session graph lane]:
+        -- frozen unit groups ride only the compile-only --make
+        -- door with no entry/output/identity selection and no
+        -- positional sources (the units define their own roots,
+        -- exactly like pinned doMake); link, typecheck-only and
+        -- every output-shaped lane refuse here fail-closed.
+        | not (null (mkUnitsRev cfg))
+          && (typecheckOnly || not (mkCompileOnly cfg) || mkEntrySet cfg
+              || not (null inputs) || not (null rest)
+              || ccOut (mkCfg cfg) /= Nothing
+              || ccOutDir (mkCfg cfg) /= Nothing
+              || ccObjDir (mkCfg cfg) /= Nothing
+              || ccStem (mkCfg cfg) /= Nothing
+              || ccMainIs (mkCfg cfg) /= Nothing
+              || ccThisUnitId (mkCfg cfg) /= Nothing
+              || ccTestsuiteImplicitOutput (mkCfg cfg)
+              || ccTestsuiteAutoLink (mkCfg cfg)
+              || "-fno-code" `elem` ccFrontendFlags (mkCfg cfg)
+              || "-no-hs-main" `elem` ccFrontendFlags (mkCfg cfg)) ->
+            Left "--ghc-jvm-mhu-unit groups need compile-only --make -c without --entry/-o/--out-dir/-odir/--stem/-main-is/-this-unit-id/-fno-code/-no-hs-main and no positional sources"
         | otherwise ->
             Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
     go cfg inputs [] = finish cfg inputs []
@@ -5252,6 +5288,19 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         | otherwise -> go (cfg {mkCfg = (mkCfg cfg) {ccBootJar = Just v}}) inputs more
     go cfg inputs ("--make" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccExplicitMake = True}}) inputs rest
     go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
+    -- See Note [MHU compile-only same-session graph lane]:
+    -- private adapter-generated marker groups only, on this door
+    -- (never the typecheck-only parser).  Tokens between begin/end
+    -- are collected verbatim as one frozen unit -- never opened,
+    -- never re-parsed as this door's flags -- and re-validated at
+    -- the capture point of use.  Nested, stray, empty or
+    -- unterminated groups refuse here.
+    go cfg inputs ("--ghc-jvm-mhu-unit-begin" : rest)
+      | typecheckOnly = Left "unknown make flag: --ghc-jvm-mhu-unit-begin"
+      | otherwise = collectMhuUnit cfg inputs rest
+    go _cfg _inputs ("--ghc-jvm-mhu-unit-end" : _rest)
+      | typecheckOnly = Left "unknown make flag: --ghc-jvm-mhu-unit-end"
+      | otherwise = Left "stray --ghc-jvm-mhu-unit-end without a begin marker"
     go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
     go cfg inputs ("--backend" : rest) = needOpt cfg inputs "--backend" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {mkCfg = (mkCfg c) {ccOut = Just v}})
@@ -5427,6 +5476,15 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
                                           ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | frontendFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | otherwise = Left ("unknown make flag: " ++ a)
+    collectMhuUnit cfg inputs = collect []
+      where
+        collect _acc [] = Left "missing --ghc-jvm-mhu-unit-end for --ghc-jvm-mhu-unit-begin"
+        collect acc ("--ghc-jvm-mhu-unit-end" : more)
+          | null acc = Left "empty --ghc-jvm-mhu-unit group"
+          | otherwise = go (cfg {mkUnitsRev = reverse acc : mkUnitsRev cfg}) inputs more
+        collect _acc ("--ghc-jvm-mhu-unit-begin" : _more) =
+          Left "nested --ghc-jvm-mhu-unit-begin"
+        collect acc (t : more) = collect (t : acc) more
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
     needOpt cfg inputs flag (v : rest) k
       | null v = Left ("empty argument to flag " ++ flag)
@@ -5711,7 +5769,7 @@ makeMainWith resident mroot raw = do
   (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
   let requested = mkCfg mcfg
   _ <- validatePkgCfg (pkgCfgOfCfg requested) >>= eitherOrRefuse
-  if null inputs
+  if null inputs && null (mkUnitsRev mcfg)
     then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
     else pure ()
   -- See Note [Checked C companion binding door]: one explicit bare
@@ -6311,7 +6369,7 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot = do
   when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
     (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
   checkCompileOnlyShape (length hsInputs) cfg targets
-  when (null hsInputs)
+  when (null hsInputs && null (mkUnitsRev mcfg))
     (refuseBackend "make: no input sources (want .hs/.lhs/.hs-boot roots)" >> exitFailure)
   -- See Note [Working-dir paths resolved once, never chdir]:
   -- canonical identity, duplicate checks and publication use
@@ -6378,6 +6436,7 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot = do
         Just dir | [p | p <- bareBootRoots, isBootInput p] == actualRoots -> ["-hidir", dir]
         _ -> []
       rootCfg = cfg { ccIncludeDirs = searchDirs
+                    , ccMhuUnits = reverse (mkUnitsRev mcfg)
                     , ccFrontendFlags = ccFrontendFlags cfg
                                         ++ lookupFlags }
   modules <- timedGhcdPhase timingOn "capture"
@@ -6395,7 +6454,238 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot = do
   -- staging directory be renamed into the still-absent final
   -- namespace (a concurrent winner is never removed).
   publishBmstgStaging mStaging
-  publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows boots
+  if null (mkUnitsRev mcfg)
+    then publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows boots
+    else publishMhuNoLink cfg targets (reverse (mkUnitsRev mcfg)) ms modules sourcePaths rows boots
+
+-- Note [MHU compile-only same-session graph lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Frozen unit groups (adapter-validated, capture-revalidated)
+-- reach this door with no positional roots: pinned ``initMulti``
+-- in the capture session defined the graph, and the graph report
+-- rows are unit-qualified (``unit:name``) whenever more than one
+-- home unit contributes modules.  Publication therefore matches
+-- unit targets to qualified rows, resolves closures over
+-- qualified keys, and requires the root closures to cover exactly
+-- the captured modules -- same-named modules of different units
+-- are distinct plan members, never merged or refused as
+-- duplicates.  Per-root archives carry the stem of
+-- Note [MHU per-root jar stems from qualified module names]
+-- below, so same-basename roots cannot collide; the
+-- single-unit lane above is unchanged.  No ``-unit`` pair, unit
+-- file or private package database ever reaches this door.
+mhuUnitIdOfToks :: [String] -> String
+mhuUnitIdOfToks = go "main"
+  where
+    go acc [] = acc
+    go _acc ("-this-unit-id" : v : rest) = go (stripUnitQuotes v) rest
+    go acc (t : rest)
+      | Just v <- stripPrefix "-this-unit-id=" t = go (stripUnitQuotes v) rest
+      | otherwise = go acc rest
+    stripUnitQuotes v = case v of
+      ('"' : rest) -> unquote '"' rest v
+      ('\'' : rest) -> unquote '\'' rest v
+      _other -> v
+      where
+        unquote q rest orig = case reverse rest of
+          (c : revRest) | c == q -> reverse revRest
+          _other2 -> orig
+
+-- | Separate-operand flags of the bounded MHU unit grammar (see
+-- Note [MHU frozen unit groups in capture] in
+-- GHC.Driver.MstgCapture, the point-of-use validator): exactly
+-- those ten, so attached @-I@/@-optP@/@-i@ spellings and
+-- @flag=value@ forms are flag tokens here, never phantom targets.
+mhuPairToks :: [String]
+mhuPairToks =
+  [ "-this-unit-id", "-this-package-name", "-package"
+  , "-package-id", "-hide-package", "-trust"
+  , "-distrust", "-reexported-module", "-hidden-module"
+  , "-working-dir" ]
+
+-- | Target tokens of one frozen unit: non-flag tokens that are not
+-- pair operands (bare @-i@ takes no operand, as pinned).
+mhuUnitTargets :: [String] -> [String]
+mhuUnitTargets = go
+  where
+    go [] = []
+    go (t : rest)
+      | t `elem` mhuPairToks = go (drop 1 rest)
+      | "-" `isPrefixOf` t && t /= "-" = go rest
+      | otherwise = t : go rest
+
+mhuPlainName :: String -> String
+mhuPlainName q = case dropWhile (/= ':') q of
+  (':' : rest) -> rest
+  _other -> q
+
+mhuRowUnit :: String -> String
+mhuRowUnit q = takeWhile (/= ':') q
+
+mhuKeyOf :: MstgModule -> String
+mhuKeyOf mm = mstgUnit mm ++ ":" ++ mstgName mm
+
+matchMhuRoots
+  :: [[String]] -> [(FilePath, String, [String])]
+  -> Either String [(FilePath, String, [String])]
+matchMhuRoots units rows = dedupe <$> traverse pick targets
+  where
+    targets = [ (mhuUnitIdOfToks toks, tok)
+              | toks <- units, tok <- mhuUnitTargets toks ]
+    dedupe = foldl (\acc r -> if r `elem` acc then acc else acc ++ [r]) []
+    pick (uid, tok) =
+      case [ row | row <- rows
+                 , mhuRowUnit (rowName row) == uid
+                 , rowMatches row ] of
+        [row] -> Right row
+        [] -> Left ("make: MHU unit target " ++ tok ++ " [" ++ uid
+                    ++ "] is not a reported source")
+        (_ : _ : _) -> Left ("make: ambiguous MHU unit target " ++ tok
+                             ++ " [" ++ uid ++ "]")
+      where
+        rowName (_, n, _) = n
+        rowMatches (path, qname, _) =
+          mhuPlainName qname == tok
+          || takeBaseName (dropExtension path)
+             == takeBaseName (dropExtension tok)
+             && pathMatches path tok
+        pathMatches path tok =
+          let norm p = dropDot (dropDot p)
+              dropDot ('.' : '/' : rest) = dropDot rest
+              dropDot p = p
+          in norm path == norm tok
+             || ("/" ++ norm tok) `isSuffixOf` norm path
+
+buildNamedMhu :: [MstgModule] -> Either String (Map.Map String MstgModule)
+buildNamedMhu = go Map.empty
+  where
+    go acc [] = Right acc
+    go acc (mm : more) =
+      case Map.lookup (mhuKeyOf mm) acc of
+        Just _ -> Left ("make: ambiguous captured module " ++ mhuKeyOf mm)
+        Nothing -> go (Map.insert (mhuKeyOf mm) mm acc) more
+
+-- Note [MHU per-root jar stems from qualified module names]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The jar stem of one MHU root is its unit id, ``-``, and its
+-- FULL qualified module name with dots retained (``a-X.Helper``
+-- for unit ``a``, module ``X.Helper``), never a source path or
+-- file basename: distinct modules sharing a basename in one
+-- unit (``x/X/Helper.hs`` / ``y/Y/Helper.hs``) are ordinary
+-- valid Haskell and must publish distinct jars instead of
+-- refusing on the old ``unit-basename`` collision.  Simple
+-- (unqualified) module names keep their existing output names
+-- exactly (unit ``order1``, module ``A`` publishes
+-- ``order1-A.jar``), because for them the qualified name and
+-- the basename coincide.
+--
+-- Both halves are re-validated at this publication point
+-- ('validThisUnitId' for the unit, 'validReexportedModule' for
+-- the dotted module name) and anything else refuses fail-closed
+-- before any destination is built or written: an unqualified
+-- row (no ``unit:`` separator), an empty/invalid unit id, or an
+-- invalid module name (empty, lowercase-led or empty dotted
+-- segments, or any ``-``, ``/``, ``:`` or whitespace).  The grammars
+-- exclude ``-`` from module names, so the ``unit-module`` split
+-- is unambiguous even though unit ids may contain ``-``/``.``,
+-- and no character is rewritten (the old ``/``/``:`` to ``_``
+-- mapping, itself collision-prone, is gone).  Through the
+-- installed route the pinned capture only reports valid names,
+-- so this validator is publication-point defence in depth.
+--
+-- Boot and other publication inspected for equivalent
+-- collisions: MHU ``.hi-boot`` rows publish beside their source
+-- ('bootInterfaceDest' with no -hidir, which this lane refuses
+-- above), so two units' same-named boot modules at distinct
+-- source paths publish at distinct path-qualified
+-- destinations; the shared-``-hidir`` form (destinations by
+-- plain module name, where cross-unit same-named boots would
+-- collide) is unreachable here because -hidir refuses first.
+-- Output identity for this lane is guarded by
+-- 'guardOutputDestinations' in MHU mode (see Note [MHU output
+-- destination guard]): exact and case-fold destination
+-- duplicates, hardlink aliases, boot destinations and
+-- non-regular existing destinations all refuse before any
+-- write, while one read-only source file backing several
+-- units (``multipleHomeUnits_shared``) stays allowed.  The
+-- legacy single-unit lane is unchanged: its basename stems
+-- still refuse same-basename roots via 'guardDistinctOutputs'
+-- (fail-closed, never a silent overwrite).
+mhuJarStemOf :: (FilePath, String, [String]) -> Either String String
+mhuJarStemOf (_, qname, _) = case break (== ':') qname of
+  (uid, ':' : modN)
+    | validThisUnitId uid && validReexportedModule modN ->
+        Right (uid ++ "-" ++ modN)
+  _other ->
+    Left ("make: MHU root has no usable unit-qualified module name "
+          ++ "for a jar stem: " ++ qname)
+
+selectMhuClosure
+  :: Map.Map String MstgModule
+  -> (FilePath, String, [String])
+  -> Either String [MstgModule]
+selectMhuClosure named (_src, qname, deps)
+  | null qname = Left "make: graph report has an empty module name"
+  | qname `notElem` deps =
+      Left ("make: graph module " ++ qname ++ " is missing from its own closure")
+  | Just dup <- duplicateOf deps =
+      Left ("make: duplicate dependency " ++ dup ++ " in closure of " ++ qname)
+  | otherwise = traverse resolve deps
+  where
+    resolve name = case Map.lookup name named of
+      Just mm
+        | mhuKeyOf mm == name -> Right mm
+        | otherwise -> Left ("make: graph module " ++ name
+                             ++ " does not equal captured module " ++ mhuKeyOf mm)
+      Nothing -> Left ("make: graph module " ++ name ++ " is not a captured home module")
+
+publishMhuNoLink
+  :: CompileCfg -> [MultiTarget] -> [[String]] -> [LM.Manifest]
+  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])]
+  -> [(FilePath, String, B.ByteString)] -> IO ()
+publishMhuNoLink cfg targets units ms modules sourcePaths rows boots = do
+  guardHomeSourcePaths (workingDirOfFlags (ccFrontendFlags cfg))
+    "graph source"
+    (sourcePaths ++ map (\(p, _, _) -> p) rows) >>= eitherOrRefuse
+  when (ccHiDir cfg /= Nothing)
+    (refuseBackend "make: MHU compile-only lane takes no -hidir (unit interfaces stay in the pinned scratch session)" >> exitFailure)
+  named <- eitherOrRefuse (buildNamedMhu modules)
+  eitherOrRefuse (sameNameSet rows named)
+  roots <- eitherOrRefuse (matchMhuRoots units rows)
+  planMods <- eitherOrRefuse (traverse (selectMhuClosure named) roots)
+  let plans = zip roots planMods
+      covered = Set.fromList [mhuKeyOf mm | (_, mods) <- plans, mm <- mods]
+  when (covered /= Map.keysSet named)
+    (refuseBackend "make: MHU reported modules are not the exact unit root closures" >> exitFailure)
+  stems <- eitherOrRefuse (traverse mhuJarStemOf roots)
+  let dests = concatMap (\stem -> concatMap (\t -> [compileOnlyPath cfg stem t]
+                                                     ++ [compileOnlyPath cfg stem t ++ dynamicTooSuffix
+                                                         | ccDynamicToo cfg])
+                                           targets)
+                        stems
+      -- Actual boot destinations this lane will write (non-empty
+      -- rows only, exactly the publication condition below), so a
+      -- boot path aliasing a jar, another boot path or a source
+      -- refuses here, before any artifact is built or written.
+      -- See Note [MHU output destination guard].
+      bootDests = [bootInterfaceDest cfg src (mhuPlainName n)
+                  | (src, n, bytes) <- boots, not (B.null bytes)]
+  guardOutputDestinations True (dests ++ bootDests)
+    (sourcePaths ++ map (\(p, _, _) -> p) rows)
+  built <- mapM (\((rootSrc, _, _), mods) -> compileNoLinkJar ms (rootSrc, mods)) plans
+  mapM_ (\(_, jar) -> eitherOrRefuse (verifyArtifact TargetJvmJar jar)) built
+  createCompileOnlyDir cfg
+  emitDumpMstg cfg modules
+  mapM_ (\((_src, jar), stem) -> writeMhuArtifacts cfg targets stem jar) (zip built stems)
+  forM_ boots $ \(src, n, bytes) ->
+    when (not (B.null bytes)) (publishBootInterface cfg (src, mhuPlainName n, bytes))
+  where
+    writeMhuArtifacts cfg' targets' stem jar = do
+      let outs = concatMap (\t -> [compileOnlyPath cfg' stem t]
+                                  ++ [compileOnlyPath cfg' stem t ++ dynamicTooSuffix
+                                      | ccDynamicToo cfg'])
+                 targets'
+      mapM_ (`writeFileChecked` jar) outs
 
 -- | Per-root no-link publication from one already-captured load:
 -- root identity and duplicate guards, exact root closures,
@@ -6637,18 +6927,61 @@ guardDistinctOutputs cfg targets sourcePaths rows srcs boots = do
       bootInterfaces = [bootInterfaceDest cfg src n | (src, n, _b) <- boots]
       paths = concatMap (plannedOutputs cfg targets) srcs
               ++ interfaces ++ bootInterfaces
-  -- See Note [No-link graph report] in GHC.Driver.MstgCapture.
-  -- A boot file has no class, but an output must never replace it.
+  guardOutputDestinations False paths sourcePaths
+
+-- Note [MHU output destination guard]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Shared destination identity guard for per-root no-link
+-- publication.  The single-unit call ('guardDistinctOutputs',
+-- flag @False@) keeps its exact historical semantics: exact
+-- duplicate destinations refuse, and any destination sharing a
+-- canonical path or device/file identity with another
+-- destination or with a graph source refuses.  The MHU call
+-- (flag @True@) adds what the qualified-stem lane needs and
+-- the single-unit lane cannot reach: (1) the caller passes the
+-- actual boot destinations of its non-empty boot rows, so a
+-- boot path aliasing a jar, another boot path or a source
+-- refuses here, before anything is built or written; (2) two
+-- pre-existing destination paths that are hardlinks to one
+-- inode refuse, instead of a later write silently replacing
+-- an earlier artifact; (3) an existing non-regular destination
+-- (directory, symlink, FIFO) refuses, instead of being followed
+-- or failing mid-publication; and (4) destination paths
+-- differing only in case refuse when the destination
+-- directory folds case ('guardCaseFoldDests'), while staying
+-- distinct on a case-sensitive volume.  In MHU mode read-only
+-- graph sources are compared against destinations only, never
+-- against each other, so one source file may back several
+-- units (``multipleHomeUnits_shared``); the single-unit mode
+-- keeps comparing the combined list exactly as before.  See
+-- Note [No-link graph report] in GHC.Driver.MstgCapture: a
+-- boot file has no class, but an output must never replace it.
+guardOutputDestinations :: Bool -> [FilePath] -> [FilePath] -> IO ()
+guardOutputDestinations mhuMode paths sourcePaths = do
   sources <- mapM (\p -> canonFileIdent p >>= eitherOrRefuse) sourcePaths
   dests <- mapM checkDest paths
   case duplicateOf (map fst dests) of
     Just p -> refuseBackend ("make: output collision " ++ p) >> exitFailure
     Nothing -> pure ()
   let existing = [(p, p, st) | (p, Just st) <- dests]
-  case firstSame sameRoot (existing ++ sources) of
-    Just ((p, _, _), (q, _, _)) ->
-      refuseBackend ("make: output collision " ++ p ++ " and " ++ q) >> exitFailure
-    Nothing -> pure ()
+  if mhuMode
+    then do
+      case firstSame sameRoot existing of
+        Just ((p, _, _), (q, _, _)) ->
+          refuseBackend ("make: output collision " ++ p ++ " and " ++ q) >> exitFailure
+        Nothing -> pure ()
+      case [(dp, sp) | d@(dp, _, _) <- existing
+                     , s@(sp, _, _) <- sources
+                     , sameRoot d s] of
+        ((p, q) : _) ->
+          refuseBackend ("make: output collision " ++ p ++ " and " ++ q) >> exitFailure
+        [] -> pure ()
+      guardCaseFoldDests (map fst dests)
+    else
+      case firstSame sameRoot (existing ++ sources) of
+        Just ((p, _, _), (q, _, _)) ->
+          refuseBackend ("make: output collision " ++ p ++ " and " ++ q) >> exitFailure
+        Nothing -> pure ()
   where
     -- A not-yet-created destination (e.g. a nested boot module under
     -- a fresh -hidir) cannot be canonicalized strictly: canonicalize
@@ -6673,6 +7006,52 @@ guardDistinctOutputs cfg targets sourcePaths rows srcs boots = do
                      canon <- canonStrictPath p
                      pure (canon, Just st)
                  | otherwise -> refuseBackend ("make: output is not a regular file " ++ p) >> exitFailure
+
+-- | Refuse destination pairs whose (loose) canonical paths
+-- differ only in case when a destination directory folds
+-- case.  Only case-colliding pairs pay for the probe, and the
+-- probe is a short-lived file in the nearest existing ancestor
+-- directory, removed before this returns, so a case-sensitive
+-- volume keeps the distinct qualified stems.  A directory
+-- whose sensitivity cannot be probed fails closed (treated as
+-- folding).
+guardCaseFoldDests :: [FilePath] -> IO ()
+guardCaseFoldDests = go
+  where
+    go [] = pure ()
+    go (p : ps) = do
+      forM_ [q | q <- ps, q /= p, map Char.toLower q == map Char.toLower p] $ \q -> do
+        foldsP <- dirIsCaseInsensitive (takeDirectory p)
+        foldsQ <- dirIsCaseInsensitive (takeDirectory q)
+        when (foldsP || foldsQ)
+          (refuseBackend ("make: output collision " ++ p ++ " and " ++ q
+                          ++ " (case-insensitive destination directory)") >> exitFailure)
+      go ps
+
+dirIsCaseInsensitive :: FilePath -> IO Bool
+dirIsCaseInsensitive dir = do
+  anc <- nearestExistingDir dir
+  result <- try (bracket (openBinaryTempFile anc ".ghcd-CaseProbe")
+                         (\(probe, h) -> hClose h `finally` removeFile probe)
+                         (\(probe, _) -> doesFileExist
+                             (anc </> swapCase (takeFileName probe))))
+            :: IO (Either IOException Bool)
+  pure (either (const True) id result)
+
+nearestExistingDir :: FilePath -> IO FilePath
+nearestExistingDir dir = go (if null dir then "." else dir)
+  where
+    go cur = do
+      there <- doesDirectoryExist cur
+      let parent = takeDirectory cur
+      if there then pure cur
+      else if null parent || parent == cur then getCurrentDirectory
+      else go parent
+
+swapCase :: String -> String
+swapCase = map (\c -> if isUpper c then Char.toLower c
+                      else if isLower c then Char.toUpper c
+                      else c)
 
 duplicateOf :: Eq a => [a] -> Maybe a
 duplicateOf = go []
@@ -6704,6 +7083,10 @@ publishProductionNoLink
   -> [(FilePath, String, B.ByteString)] -> IO ()
 publishProductionNoLink _cfg _targets _hsInputs _ms _modules _sourcePaths _rows _boots =
   refuseBackend "production per-root no-link publication needs the pinned GHC 9.14 frontend (capture unavailable)"
+    >> exitFailure
+
+publishMhuNoLink _cfg _targets _units _ms _modules _sourcePaths _rows _boots =
+  refuseBackend "MHU compile-only publication needs the pinned GHC 9.14 frontend (capture unavailable)"
     >> exitFailure
 #endif
 

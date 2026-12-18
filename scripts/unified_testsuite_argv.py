@@ -1535,8 +1535,341 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
             recipe, "-outputdir", stem + ".out", *emitted, *_lead_opt, *preserved]
 
 
+# Note [MHU compile-only same-session graph argv]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Private ``_mhu_units`` knob (adapter only): the adapter has
+# already read each ``-unit @<file>``, expanded nested response
+# files and validated duplicate ids / cycles with GHC's exact
+# diagnostics.  This door re-validates every frozen token at the
+# point of translation -- tools, plugins, output paths, response
+# files and private package databases never ride -- and emits ONE
+# compile-only production argv carrying each unit's tokens verbatim
+# between private begin/end markers.  GhcdMain collects the groups
+# and GHC.Driver.MstgCapture freezes them again into its private
+# scratch before calling pinned ``initMulti``: no user unit file is
+# ever opened by the production compiler, and no per-unit
+# invocation (hence no renumbered progress) exists on this lane.
+# ``-package-id`` operands must name a sibling home unit of this
+# lane or a boot package under the renaming grammar above.
+_MHU_BEGIN = "--ghc-jvm-mhu-unit-begin"
+_MHU_END = "--ghc-jvm-mhu-unit-end"
+_MHU_OUTER_PAIR_FLAGS = frozenset({
+    "--target", "--backend", "--boot-jar", "--rts-abi"})
+_MHU_REFUSE_EXACT = frozenset({
+    "-fno-code", "-main-is", "-x", "-package-db", "--package-db",
+    "-clear-package-db", "-package-conf", "-package-env",
+    "-global-package-db", "-no-global-package-db", "-user-package-db",
+    "-no-user-package-db", "--global-package-db", "--user-package-db",
+    "--no-global-package-db", "--no-user-package-db",
+    "-outputdir", "-odir", "--odir", "--out-dir", "--stem",
+    "-hidir", "-stubdir", "-dumpdir", "-tmpdir", "-hiedir",
+    "--entry", "-unit", "-I", "-optP"})
+_MHU_REFUSE_PREFIXES = (
+    "-plugin-package", "-clear-package-db", "-package-conf",
+    "-package-env", "-global-package-db", "-no-global-package-db",
+    "-user-package-db", "-no-user-package-db", "--global-package-db",
+    "--user-package-db", "--no-global-package-db",
+    "--no-user-package-db", "-package-db", "--package-db", "-pgm",
+    "-fplugin", "--plugin", "-unit", "-base-unit-id")
+_MHU_REEXPORT_RE = re.compile(
+    _PACKAGE_MOD + r"( +as +" + _PACKAGE_MOD + r")?\Z")
+_MHU_VERBOSITY_RE = re.compile(r"-v[0-9]+\Z")
+# Conservative bounded unit grammar (see Note [MHU compile-only
+# same-session graph argv]): the ONLY flag spellings a frozen unit
+# may carry into initMulti.  Pair flags take a separate operand or
+# the exact ``flag=value`` form with identical validation; glued
+# no-``=`` pair spellings refuse.  ``-I``/``-optP`` are attached-only
+# (pinned Prefix); bare ``-i`` is the pinned reset (no operand).
+# ``-package-name``/``-base-unit-id``/``-ignore-package``/
+# ``-haddock-opts`` are absent by design: no maintained upstream
+# MHU compile test needs them, and ``-package-name`` would alias
+# home-unit identity outside sibling detection.
+_MHU_UNIT_PAIR_FLAGS = frozenset({
+    "-this-unit-id", "-this-package-name", "-package", "-package-id",
+    "-hide-package", "-trust", "-distrust", "-reexported-module",
+    "-hidden-module", "-working-dir"})
+_MHU_UNIT_NOARG_FLAGS = frozenset({
+    "-i", "-fhide-source-paths", "-hide-all-packages", "-Wall",
+    "-Werror", "-Wmissing-home-modules"})
+_MHU_UNIT_I_REFUSE_PREFIXES = (
+    "-interactive-print", "-ignore-package", "-include-pkg-deps",
+    "-include-cpp-deps", "-ignore-dot-ghci")
+_MHU_MODULE_RE = re.compile(_PACKAGE_MOD + r"\Z")
+# Pinned parsePackageFlag suffixes: ``(with Mod as Mod, ...)`` and
+# the adapter's ``with (Mod as Mod, ...)`` spelling, both exact.
+_MHU_SUFFIX_RE = re.compile(
+    r" *(with +)?\( *(" + _PACKAGE_ITEM + r"( *, *" + _PACKAGE_ITEM
+    + r")*) *\)\Z| *\( *(with +)(" + _PACKAGE_ITEM
+    + r"( *, *" + _PACKAGE_ITEM + r")*) *\)\Z")
+
+
+def _mhu_sibling_ids(units) -> set:
+    # Explicit -this-unit-id spellings (pair or = form); a unit with
+    # none defaults to pinned GHC's "main".  A malformed value is
+    # skipped here only because _mhu_scan refuses that same token
+    # before anything is forwarded -- never a silent ride.
+    ids = set()
+    for toks in units:
+        found = None
+        index = 0
+        while index < len(toks):
+            tok = toks[index]
+            value = None
+            if tok == "-this-unit-id" and index + 1 < len(toks):
+                value = toks[index + 1]; index += 1
+            elif isinstance(tok, str) and tok.startswith("-this-unit-id="):
+                value = tok[len("-this-unit-id="):]
+            if value is not None:
+                try:
+                    found = _unit_id_value(value, tok)
+                except ValueError:
+                    found = None
+            index += 1
+        ids.add(found if found is not None else "main")
+    return ids
+
+
+def _mhu_check_head(value, token, heads, what) -> None:
+    _check_word(value)
+    if "\t" in value or value in heads:
+        if value in heads:
+            return
+        raise _fail(value, what + " value refused")
+    prefix = _PACKAGE_UNIT_PREFIX_RE.match(value)
+    if prefix is not None and prefix.group(0) in heads \
+            and prefix.end() < len(value) \
+            and _MHU_SUFFIX_RE.fullmatch(value[prefix.end():]) is not None:
+        return
+    raise _fail(value, what + " must name a sibling home unit "
+                "or a boot package on the MHU lane")
+
+
+def _mhu_check_package_id(value, token, sibling_ids) -> None:
+    _mhu_check_head(value, token,
+                    set(sibling_ids) | set(_BOOT_PACKAGES), "-package-id")
+
+
+def _mhu_check_package(value, token) -> None:
+    _mhu_check_head(value, token, set(_BOOT_PACKAGES), "-package")
+
+
+def _mhu_unit_operand(flag, value, token, sibling_ids) -> None:
+    if flag == "-this-unit-id":
+        _unit_id_value(value, token)
+    elif flag == "-this-package-name":
+        _this_package_name_value(value, token)
+    elif flag == "-package-id":
+        _mhu_check_package_id(value, token, sibling_ids)
+    elif flag == "-package":
+        _mhu_check_package(value, token)
+    elif flag in ("-hide-package", "-trust", "-distrust"):
+        if _package_name(value, token) not in _BOOT_PACKAGES:
+            raise _fail(value, flag + " value must name a boot package")
+    elif flag == "-reexported-module":
+        if _MHU_REEXPORT_RE.fullmatch(value) is None:
+            raise _fail(value, "unsupported -reexported-module "
+                        "value (need a module or 'Mod as Mod')")
+    elif flag == "-hidden-module":
+        _hidden_module_value(value, token)
+    elif flag == "-working-dir":
+        _working_dir_value(value, token)
+
+
+def _mhu_target_ok(token: str) -> bool:
+    for ext in (".hs-boot", ".lhs", ".hs"):
+        if token.endswith(ext):
+            if token.startswith(("-", "@", "/")) or len(token) <= len(ext):
+                return False
+            parts = token.split("/")
+            return all(p not in ("", "..") for p in parts)
+    return _MHU_MODULE_RE.fullmatch(token) is not None
+
+
+def _mhu_scan_unit(tokens, *, sibling_ids):
+    """Strict bounded grammar for one frozen unit; see constants."""
+    preserved = []
+    targets = 0
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if not isinstance(token, str):
+            raise _fail(token, "non-string argv token")
+        _check_word(token)
+        if token in _MHU_UNIT_NOARG_FLAGS \
+                or _MHU_VERBOSITY_RE.fullmatch(token):
+            preserved.append(token); index += 1; continue
+        if token in _MHU_UNIT_PAIR_FLAGS:
+            index += 1
+            if index >= len(tokens):
+                raise _fail(token, token + " needs a value")
+            value = tokens[index]
+            _check_word(value)
+            if value.startswith("@"):
+                raise _fail(value, "MHU frozen tokens take no "
+                            "response files")
+            _mhu_unit_operand(token, value, token, sibling_ids)
+            preserved.extend([token, value]); index += 1; continue
+        matched_eq = False
+        for flag in _MHU_UNIT_PAIR_FLAGS:
+            if token.startswith(flag + "="):
+                _mhu_unit_operand(flag, token[len(flag) + 1:],
+                                  token, sibling_ids)
+                matched_eq = True
+                break
+        if matched_eq:
+            preserved.append(token); index += 1; continue
+        if token.startswith(_MHU_UNIT_I_REFUSE_PREFIXES):
+            raise _fail(token, "unsupported MHU token (outside the "
+                        "bounded unit grammar)")
+        if len(token) > 5 and token.startswith("-optP") \
+                and token[5] != "=":
+            preserved.append(token); index += 1; continue
+        if len(token) > 2 and token.startswith("-I") \
+                and token[2] != "=" and not token[2:].startswith("@"):
+            preserved.append(token); index += 1; continue
+        if len(token) > 2 and token.startswith("-i") \
+                and token[2] != "=":
+            preserved.append(token); index += 1; continue
+        if token.startswith(("-", "+", "@")):
+            raise _fail(token, "unsupported MHU token (outside the "
+                        "bounded unit grammar; unknown flag spells "
+                        "never reach initMulti)")
+        if not _mhu_target_ok(token):
+            raise _fail(token, "MHU unit target must be a Haskell "
+                        "source (.hs/.lhs/.hs-boot) or module name")
+        targets += 1
+        preserved.append(token); index += 1
+    if targets == 0:
+        raise _fail(tokens, "MHU unit needs at least one Haskell target")
+    return preserved
+
+
+def _mhu_scan(tokens, *, sibling_ids, allow_positional, outer=False):
+    """Validate tokens; return (preserved, saw_verbosity_at_flag_pos).
+
+    Outer tokens ride to the GhcdMain make door (its own parser is
+    the backstop) apart from the dangerous families refused here;
+    unit tokens take the strict grammar above and nothing else
+    reaches initMulti.  Verbosity is counted only at flag position
+    (never inside a pair operand or a +RTS bracket).
+    """
+    if not outer:
+        return _mhu_scan_unit(tokens, sibling_ids=sibling_ids), False
+    preserved = []
+    saw_verbosity = False
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if not isinstance(token, str):
+            raise _fail(token, "non-string argv token")
+        _check_word(token)
+        if token == "+RTS":
+            preserved.append(token); index += 1
+            closed = False
+            while index < len(tokens):
+                word = tokens[index]
+                _check_word(word)
+                if word in ("--RTS", "--"):
+                    raise _fail(word, "RTS terminator inside a +RTS "
+                                "bracket would swallow MHU markers")
+                preserved.append(word); index += 1
+                if word == "-RTS":
+                    closed = True; break
+            if not closed:
+                raise _fail(token, "unclosed +RTS bracket would swallow "
+                            "the MHU unit markers")
+            continue
+        if token == "-RTS":
+            raise _fail(token, "stray -RTS outside a bracket")
+        if token.startswith("@"):
+            raise _fail(token, "MHU frozen tokens take no response files")
+        # Pixel passes this exact flag to the outer session. It disables
+        # the user DB and takes no operand. Keep every DB selector and
+        # every suffixed spelling out of the frozen unit grammar.
+        if token == "-no-user-package-db":
+            preserved.append(token)
+            index += 1
+            continue
+        if token.startswith(_MHU_REFUSE_PREFIXES) \
+                or token in _MHU_REFUSE_EXACT \
+                or any(token.startswith(p + "=")
+                       for p in _MHU_REFUSE_EXACT) \
+                or (len(token) > 2 and token.startswith("-o")
+                    and not token.startswith("-opt")):
+            raise _fail(token, "unsupported MHU token (output paths, "
+                        "tools, plugins, entry selection and package "
+                        "databases refuse)")
+        if _MHU_VERBOSITY_RE.fullmatch(token):
+            saw_verbosity = True
+        if token in _MHU_UNIT_PAIR_FLAGS:
+            index += 1
+            if index >= len(tokens):
+                raise _fail(token, token + " needs a value")
+            value = tokens[index]
+            _check_word(value)
+            if value.startswith("@"):
+                raise _fail(value, "MHU frozen tokens take no "
+                            "response files")
+            _mhu_unit_operand(token, value, token, sibling_ids)
+            preserved.extend([token, value]); index += 1; continue
+        eq_flag = next((f for f in _MHU_UNIT_PAIR_FLAGS
+                        if token.startswith(f + "=")), None)
+        if eq_flag is not None:
+            _mhu_unit_operand(eq_flag, token[len(eq_flag) + 1:],
+                              token, sibling_ids)
+            preserved.append(token); index += 1; continue
+        if len(token) > 2 and token.startswith("-I") \
+                and token[2] != "=":
+            preserved.append(token); index += 1; continue
+        if not token.startswith("-") and not allow_positional:
+            raise _fail(token, "MHU outer argv takes no positional "
+                        "sources (units define their own roots)")
+        preserved.append(token); index += 1
+    return preserved, saw_verbosity
+
+
+
+def _production_mhu_argv(outer, boot, units) -> list[str]:
+    """One compile-only production argv for a validated MHU lane."""
+    if not isinstance(units, (list, tuple)) or len(units) < 2:
+        raise _fail(units, "MHU lane needs at least two units")
+    frozen = []
+    for toks in units:
+        if not isinstance(toks, (list, tuple)) or not toks:
+            raise _fail(toks, "MHU unit needs at least one frozen token")
+        frozen.append(list(toks))
+    sibling_ids = _mhu_sibling_ids(frozen)
+    # Outer door tokens this lane re-emits itself never ride twice.
+    stripped = []
+    index = 0
+    while index < len(outer):
+        tok = outer[index]
+        if tok in _MHU_OUTER_PAIR_FLAGS:
+            index += 2; continue
+        if tok.startswith(("--target=", "--backend=", "--boot-jar=",
+                           "--rts-abi=")):
+            index += 1; continue
+        if tok in ("--make", "-c"):
+            index += 1; continue
+        stripped.append(tok); index += 1
+    preserved, saw_verbosity = _mhu_scan(
+        stripped, sibling_ids=sibling_ids,
+        allow_positional=False, outer=True)
+    result = ["--make", "-c", "--target=jvm", "--rts-abi=production",
+              "--boot-jar", str(boot)]
+    if not saw_verbosity:
+        result.append("-v1")
+    result += preserved
+    for toks in frozen:
+        checked, _ = _mhu_scan(toks, sibling_ids=sibling_ids,
+                               allow_positional=True)
+        result += [_MHU_BEGIN, *checked, _MHU_END]
+    return result
+
+
 def production_argv(forwarded: list[str], boot_jar: Path, *,
-                    _mhug_cwd_first: bool = False) -> list[str]:
+                    _mhug_cwd_first: bool = False,
+                    _mhu_units=None) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
     Link mode (an explicit ``-o``, ``--entry`` or ``-main-is``
@@ -1597,6 +1930,11 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             raise _fail(boot, "installed boot.jar does not match the "
                         "validated prefix layout")
     argv = list(forwarded)
+    if _mhu_units is not None:
+        # See Note [MHU compile-only same-session graph argv] above:
+        # the boot archive was validated exactly as on every other
+        # production lane; the frozen units ride as marker groups.
+        return _production_mhu_argv(argv, boot, _mhu_units)
     # See Note [Back121 Backpack typecheck-only production argv]: the
     # backpack lane re-homes onto its own door, never --make.  A
     # ``--backpack`` word inside an RTS bracket is payload for the
