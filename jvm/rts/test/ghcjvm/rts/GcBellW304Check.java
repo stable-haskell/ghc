@@ -148,21 +148,23 @@ public final class GcBellW304Check {
   }
 
   /**
-   * Malformed {@code -Bfoo} refuses fail-closed at parse (no state
+   * Attached arguments, including a second B, refuse at parse (no state
    * change, no service, no bell); a later real service under the
    * unchanged flags still rings nothing.
    */
   private static void scenarioMalformed() {
     RtsFlags.resetForTest();
-    String refused = null;
-    try {
-      RtsFlags.parse(List.of("+RTS", "-Bfoo", "-RTS"));
-    } catch (IllegalStateException e) {
-      refused = e.getMessage();
+    for (String bad : List.of("-Bfoo", "-BB", "-BBB")) {
+      String refused = null;
+      try {
+        RtsFlags.parse(List.of("+RTS", bad, "-RTS"));
+      } catch (IllegalStateException e) {
+        refused = e.getMessage();
+      }
+      check("malformed-refused",
+          refused != null && refused.startsWith("REFUSED:"), bad + ": " + refused);
+      check("malformed-flag-off", !RtsFlags.ringBell(), bad + " set the flag");
     }
-    check("malformed-refused",
-        refused != null && refused.startsWith("REFUSED:"), String.valueOf(refused));
-    check("malformed-flag-off", !RtsFlags.ringBell(), "malformed -Bfoo set the flag");
     checkPublished("malformed", serviceOnce(collectingScheduler()));
   }
 

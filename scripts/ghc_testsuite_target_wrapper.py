@@ -69,6 +69,7 @@ backtraces, and ``-po PATH`` routes the report (all mapped onto
 counter reset in the dispatcher on each allocation-limit trip;
 pinned ``decodeSize`` attached form only, bytes in
 ``[BLOCK_SIZE, HS_INT_MAX]`` rounded down to a 4096-byte block);
+repeated ``-B`` tokens set ``-Dghcjvm.rts.ringBell=true`` once.
 ``-N2`` is
 acknowledged (SMP is inherent to the scheduler) and dropped, as are
 the GC tuning hints
@@ -1107,7 +1108,8 @@ def translate_rts_args(args: Sequence[str], *,
     (``_XQ_SIZE_RE``; decoded bytes in ``[4096, 2**63 - 1]`` rounded
     down to a 4096-byte block, exactly the pinned
     ``decodeSize(..., BLOCK_SIZE, HS_INT_MAX) / BLOCK_SIZE`` grace;
-    at most one ``-xq`` per invocation), and ``-N2``
+    at most one ``-xq`` per invocation). Repeated ``-B`` tokens set
+    the GC bell once. ``-N2``
     is acknowledged-and-dropped (SMP is inherent to the scheduler), as
     are the GC tuning hints ``-G<n>``/``-A<size>`` (HotSpot owns
     collection; see the ``_GC_GENERATIONS_RE``/``_GC_ALLOC_AREA_RE``
@@ -1137,6 +1139,7 @@ def translate_rts_args(args: Sequence[str], *,
     i, n = 0, len(argv)
     seen_k = False
     seen_xq = False
+    seen_bell = False
     while i < n:
         tok = argv[i]
         i += 1
@@ -1203,11 +1206,15 @@ def translate_rts_args(args: Sequence[str], *,
                     raise RtsUsageError(f"bad value for -{r[1]}")
                 raise Refused(f"effective {r} control is unsupported "
                               "by the packaged runtime")
-            elif r.startswith("-T") and len(r) > 2:
-                # Pinned check_rest (#9839, T9839_01): -T takes no
-                # argument; attached junk is a native usage error.
+            elif r == "-B":
+                if not seen_bell:
+                    seen_bell = True
+                    jvm_opts.append("-Dghcjvm.rts.ringBell=true")
+            elif r.startswith(("-T", "-B")) and len(r) > 2:
+                # Pinned check_rest (#9839) rejects attached arguments,
+                # including -BB. Separate -B tokens are idempotent.
                 raise RtsUsageError(
-                    "flag -T given an argument when none was expected: "
+                    f"flag {r[:2]} given an argument when none was expected: "
                     f"{r}")
             elif r.startswith("--eventlog-flush-interval="):
                 match = _EVENTLOG_FLUSH_RE.fullmatch(r)

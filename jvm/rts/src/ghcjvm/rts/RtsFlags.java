@@ -833,11 +833,10 @@ public final class RtsFlags {
     if (tok.startsWith("-G")) {
       generations = parseGenerations(tok.substring(2), tok);
     } else if (tok.startsWith("-B")) {
-      // Pinned case 'B' (ringBell): rest, if any, must repeat 'B' only.
-      for (int k = 2; k < tok.length(); k++) {
-        if (tok.charAt(k) != 'B') {
-          throw refuse("bad ring-bell flag " + tok);
-        }
+      // Pinned RtsFlags.c case 'B' advances one byte then checks
+      // for the end of the token. Repetitions must be separate flags.
+      if (!tok.equals("-B")) {
+        throw refuse("bad ring-bell flag " + tok);
       }
       setFlag(FLAG_RING_BELL, true);
     } else if (tok.startsWith("-c")) {

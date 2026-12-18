@@ -259,5 +259,45 @@ class T12870ProductionTriad(unittest.TestCase):
         self.assertEqual(seen, {})
 
 
+class W314BellTriad(unittest.TestCase):
+    def harness(self, policy="all"):
+        h = LinkedHarness([marker(policy)])
+        self.addCleanup(h.cleanup)
+        return h
+
+    def test_regression_three_bells_set_one_launch_property(self):
+        h = self.harness()
+        rc, err, seen, _ = h.run_main(["+RTS", "-B", "-B", "-B", "-RTS"],
+                                      h.prod_env)
+        self.assertEqual((rc, err), ("exec", ""))
+        self.assertEqual(h.rts_props(seen), ["-Dghcjvm.rts.ringBell=true"])
+        self.assertEqual(h.after_jar(seen), [])
+
+    def test_positive_ghcrts_brackets_and_program_arguments(self):
+        h = self.harness()
+        args = ["+RTS", "-B", "-RTS", "x", "+RTS", "-B", "--RTS", "-BB"]
+        rc, err, seen, _ = h.run_main(args, {**h.prod_env, "GHCRTS": "-B"})
+        self.assertEqual((rc, err), ("exec", ""))
+        self.assertEqual(h.rts_props(seen), ["-Dghcjvm.rts.ringBell=true"])
+        self.assertEqual(h.after_jar(seen), ["x", "--RTS", "-BB"])
+
+    def test_negative_attached_argument_is_a_native_usage_error(self):
+        h = self.harness()
+        for bad in ("-BB", "-Bfoo"):
+            with self.subTest(bad=bad):
+                rc, err, seen, _ = h.run_main(["+RTS", "-B", bad], h.prod_env)
+                self.assertEqual((rc, seen), (1, {}))
+                self.assertEqual(err, "T12870: flag -B given an argument "
+                                 f"when none was expected: {bad}\n")
+
+    def test_negative_restricted_link_keeps_policy_enforcement_in_jar(self):
+        h = self.harness("some")
+        args = ["+RTS", "-B", "-RTS"]
+        rc, err, seen, _ = h.run_main(args, h.prod_env)
+        self.assertEqual((rc, err), ("exec", ""))
+        self.assertEqual(h.rts_props(seen), [])
+        self.assertEqual(h.after_jar(seen), args)
+
+
 if __name__ == "__main__":
     unittest.main()
