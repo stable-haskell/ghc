@@ -1,9 +1,30 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## Bounded transfers, partial applications and checked C (2026-12-19)
+
+- Local master `5567cebb3` has the production code tested at `920728754`. Only two Haskell check modules and the Nix manifest test differ. The unified stage1 build and ghcd self-check passed. Boot rebuilt from 207 modules plus Panic. The closure archive accepted 478/478 modules. Three installed recursive-join checks passed on each of Temurin and GraalVM. Scratch root for this batch is `/private/var/tmp/astra70-f69a7022a`.
+- `63769a50f` integrates the two W314 pinned C definitions and schedules exact safe nullary void imports through the safe I/O worker. The real ten-library manifest, grammar and fixture tests passed 14/14. Both JVMs passed 12/12 safe worker cases. All ten installed C and working-directory checks passed. Temurin normal recovered `T7040` and retained `T22012`. The adapter still finds no approved staged fixture for `t25150`. Keep the driver refusal for checked C with `-working-dir` until it authenticates the same file the frontend resolves.
+- The resident `scripts/pixel.sh` replay with six threads passed all 72 selected normal cases, including all 70 previously green cases from `hot/delta102` and `hot/delta103`, with zero framework failures and 59 resident responses. See `hot/delta105` and `hot/delta106` for JUnit and summaries. The three-Mac Cockpit totals below still refer to `8dc641ac9`. GraalVM Pixel remains paused.
+- `595f41260` uses flat PAP factories and transfers freshly filled wide captures. `5567cebb3` links eligible saturated workers and post-pop word continuations under the bounded tail budget. The installed tak class links four continuations to b0. The separate recursive-group candidate `db97b9108` passed 32 focused cases but left the profiled Bignum.Backend.Native class byte-identical. It remains off master.
+
+Linux-9 ran compiled JARs only. The table gives warm time after / before for the combined change relative to `e4167d8d3` (the `e2f7ea35d` tree). Each cell is the geometric mean of two reversed-order ratios of medians, four for tail-sum. The paired blocks lasted 15.7–40.0 seconds each. SHA-256 checks, changed-seed canaries with `-Xverify:all`, native result vectors and stdout all matched.
+
+| Suite cell | Temurin | GraalVM |
+| --- | ---: | ---: |
+| higher-order-pap / opaque-pap | 0.7898 | 0.8612 |
+| tail-sum / int64 | 0.9205 | 1.0710 |
+| tak / default | 0.9179 | 0.9239 |
+| bignum-arith-show / show | 0.9364 | 0.9192 |
+| bytearray-compare-copy / eq | 0.9373 | 0.9563 |
+| Five-cell geometric mean | 0.8985 | 0.9438 |
+
+- See `five/ab51/inputs.json`, `five/ab51/with-tail-repeat.json` and `five/profile53.json`. Separate JFR runs sampled about 36% less allocation weight on higher-order-pap on each VM. Dispatcher.runInner self samples on tak fell from 42.7% to 20.0% on Temurin and 28.7% to 27.4% on GraalVM. GraalVM tail-sum slowed in all four timed pairs. Its post-change profile attributes 39.4% of selected self samples to b13, 37.2% to mayHavePendingAsync and 11.2% to resolveCap. These shares do not establish the cause. Isolate the two changes before altering the polling or scheduling paths.
+- The earlier `five/ab46/pinned-ratios.json` compares the prior integrated build against the Snapshot #70 JARs on Linux. Tail-sum sped up 4.24× and 6.50×, bignum show 1.52× and 1.55×, and byte-array comparison 1.32× and 1.36× (Temurin then GraalVM). Keep these development comparisons separate from the official suite and native ratios. Snapshot #70 remains current.
+
 ## Temurin normal sweep (2026-12-19)
 
 - Cockpit `38f40cf98` serves the completed three-Mac run at `8dc641ac9`. All three receipts, the 10,773 registrations and 8,116 JUnit rows reconciled with zero unmatched rows. Runtests counted 7,744 expected passes, 363 unexpected failures, 5 unexpected passes and zero framework failures. Against `d2a87dbb2`, 31 tests turned green and 27 stopped passing. In the 8,860 stock-pass subset, the matrix counted 7,747 green including unexpected passes, 361 failures and 752 absent. See `.build/pixel-temurin-normal-8dc641ac9/{summary.txt,transitions.json,coverage.json}`.
-- The new integrated tree `e2f7ea35d` passed all 27 lost cases in the six-thread replay (31 resident responses, zero framework failures). The disjoint 367- and 27-case selections in `/private/var/tmp/astra70-f69a7022a/hot/delta{102,103}` cover all 363 new failures and all 31 gains. Of those 363, 39 passed and 324 still failed. All 31 gains held. Keep those focused results out of the full-run totals. Use the 324 remaining failures for the next delta. GraalVM Pixel stays paused.
+- The new integrated tree `e2f7ea35d` passed all 27 lost cases in the six-thread replay (31 resident responses, zero framework failures). The disjoint 367- and 27-case selections in `/private/var/tmp/astra70-f69a7022a/hot/delta{102,103}` cover all 363 new failures and all 31 gains. Of those 363, 39 passed and 324 still failed. All 31 gains held. Keep those focused results out of the full-run totals. The later checked-C replay recovered T7040 from those 324 failures. GraalVM Pixel stays paused.
 - Snapshot #70 remains the official warm and cold comparison. The bounded-loop, recursive-join and carry A/B runs below are local to individual workloads. The suite-wide target below 3× remains unverified. Next compare the integrated tree on the same warm cells and profile the largest remaining contributors on both JVMs.
 
 ## Unified performance and Pixel (2026-12-18)
