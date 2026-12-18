@@ -23,6 +23,7 @@ import qualified Data.Map as Map
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, removePathForcibly, renameFile)
 import System.Environment (getProgName, lookupEnv)
+import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>), isAbsolute, splitExtension, takeDirectory)
 import System.Posix.Files
   ( FileStatus, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus
@@ -140,8 +141,8 @@ import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
 import GHC.Driver.Config.Logger (initLogFlags)
 import GHC.Driver.Errors (printOrThrowDiagnostics)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
-import GHC.Types.Error (MessageClass (MCDump), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
-import GHC.Utils.Logger (defaultLogActionWithHandles, setLogFlags)
+import GHC.Types.Error (MessageClass (MCDiagnostic, MCDump), Severity (SevError), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Utils.Logger (defaultLogActionWithHandles, pushLogHook, setLogFlags)
 import System.IO (stderr)
 import System.IO.Error (isDoesNotExistError)
 import GHC.Types.SourceError (throwErrors)
@@ -668,6 +669,9 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
   -- See Note [Flag-parse GhcExceptions are reported, not refused].
   case outcome of
+    -- See Note [One-shot diagnostics before ghcExit].
+    Left ex | Just ReportedOneShotFailure <- fromException ex ->
+      onLoadFailure Nothing
     -- See Note [Bare -c literate ProgramError transport].
     Left ex | Just (BareUnlitProgramError msg) <- fromException ex ->
       onLoadFailure (Just msg)
@@ -1916,6 +1920,39 @@ compileMissingBootRoots bareBootRoots graph = do
               then BS.null <$> readBootInterface ms
               else pure False
 
+-- Note [One-shot diagnostics before ghcExit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Core Lint calls ghcExit after reporting an error. Stock one-shot GHC
+-- lets that exit reach the top level. Here it would instead become a
+-- second diagnostic from finishCapture. Track only errors delivered by
+-- this compileOne' call, without examining rendered text. The marker
+-- lets the caller run its failure action outside the capture exception
+-- handler. Unreported exits retain the ordinary refusal path. Make.load'
+-- has its own reporting semantics and never uses this wrapper.
+data ReportedOneShotFailure = ReportedOneShotFailure
+  deriving (Show)
+
+instance Exception ReportedOneShotFailure
+
+compileOneShotRoot :: G.HscEnv -> ModSummary -> Int -> IO ()
+compileOneShotRoot env ms idx = do
+  reported <- newIORef False
+  let observe previous opts cls span' doc = do
+        previous opts cls span' doc
+        case cls of
+          MCDiagnostic SevError _ _ -> writeIORef reported True
+          _ -> pure ()
+      localEnv = env { hsc_logger = pushLogHook observe (hsc_logger env) }
+  result <- try (compileOne' Nothing localEnv ms idx 1 Nothing
+                   emptyHomeModInfoLinkable)
+  case result of
+    Right _ -> pure ()
+    Left code -> do
+      seenError <- readIORef reported
+      if seenError && code == ExitFailure 1
+        then throwIO ReportedOneShotFailure
+        else throwIO code
+
 -- Note [Stock one-shot for bare boot-only roots]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Stock bare @-c X.hs-boot@ is a one-shot compile: GHC summarises
@@ -2056,9 +2093,8 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
               summaries = [ scratchMs
                               { ms_hspp_opts = hsDflags (ms_hspp_opts scratchMs) } ]
           flip mapM_ (zip [(1 :: Int) ..] summaries) $ \(idx, ms) -> do
-            _hmi <- liftIO (compileOne' Nothing hsEnv ms idx 1 Nothing
-                              emptyHomeModInfoLinkable)
-            pure ()
+            -- See Note [One-shot diagnostics before ghcExit].
+            liftIO (compileOneShotRoot hsEnv ms idx)
           pure (Just (summaries ++ deps))
     -- True iff every textual import of the root is a package module:
     -- no SOURCE import, no self-import, and no home source or
