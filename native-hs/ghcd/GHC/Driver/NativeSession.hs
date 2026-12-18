@@ -30,7 +30,12 @@ import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
 import Data.Maybe (isJust)
 import qualified GHC.Data.EnumSet as EnumSet
 import qualified GHC.LanguageExtensions as LangExt
+import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
+import GHC.Driver.Config.Logger (initLogFlags)
+import GHC.Driver.Errors (printOrThrowDiagnostics)
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Driver.Flags (GeneralFlag (..))
+import GHC.Utils.Logger (setLogFlags)
 import GHC.Settings (ToolSettings (..))
 import qualified GHC as G
 -- The home GHC.Driver.Backend is the target registry. DynFlags
@@ -64,7 +69,7 @@ import GHC.Unit.Types (IsBootInterface (NotBoot))
 import GHC.Utils.Binary (openBinMem, put_)
 import GHC.Driver.Ppr (showPpr)
 import GHC.Utils.Outputable (text)
-import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.SrcLoc (mkGeneralLocated, noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 
 -- Note [NativeSession mode dispatch]
@@ -962,7 +967,18 @@ nativeSessionCore label forceNoCode libdir args
     session = do
       env0 <- getSession
       df0 <- G.getSessionDynFlags
-      (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc args)
+      -- Pinned ghc/Main.hs locates every argv token "on the
+      -- commandline" before 'parseDynamicFlags' and reports the
+      -- returned dynamic-flag warnings exactly once via
+      -- 'printOrThrowDiagnostics' (see Note [Dynamic flag warnings
+      -- are printed once, never synthesized] in MstgCapture): a
+      -- deprecated flag warns at that location, and its -Werror
+      -- form throws a 'SourceError' through 'handleSourceError'
+      -- above instead of being silently dropped.  The parsed
+      -- flags stand as-is (no wholesale default or optimisation
+      -- reset); recipe tokens apply verbatim on top of df0.
+      (df1, files, dynWarns) <- G.parseDynamicFlags (hsc_logger env0) df0
+                                   (map (mkGeneralLocated "on the commandline") args)
       ex <- either (liftIO . failWith) pure (extractModeTokens (map unLoc files))
       when (null (exTargets ex)) $ liftIO (failWith "no target files")
       let mode | exDepend ex = MkDepend
@@ -978,6 +994,9 @@ nativeSessionCore label forceNoCode libdir args
       when (null sources && null objects) $ liftIO (failWith "no input files")
       _ <- G.setSessionDynFlags df3
       liftIO $ initUniqSupply (initialUnique df3) (uniqueIncrement df3)
+      liftIO $ printOrThrowDiagnostics
+        (setLogFlags (hsc_logger env0) (initLogFlags df3))
+        (initPrintConfig df3) (initDiagOpts df3) (GhcDriverMessage <$> dynWarns)
       when (exAbiHash ex && (mode /= OneShot || exCompileOnly ex || not (null objects))) $
         liftIO (failWith "--abi-hash requires module names only")
       case mode of
