@@ -109,7 +109,48 @@ final class CheckedCompanion {
       throw refuse(
           "void checked companion invocation rejects non-void result signature: " + signature);
     }
+    invokeVoidValidated(sha256, symbol, signature, args);
+  }
 
+  /**
+   * The canonical nullary {@code void->void} request, validated exactly:
+   * well-formed sha256/symbol/signature/args, then the parsed shape must
+   * be zero parameters with a {@code void} result and the signature text
+   * must be exactly {@code "void->void"}. Every other void-grammar shape
+   * (1..8 signed parameters) and every value-grammar shape refuses here
+   * before any manifest or image is touched. Shared by the fiber
+   * submission boundary and the safe worker before lookup.
+   */
+  static void checkNullaryVoidRequest(String sha256, String symbol, String signature, long[] args) {
+    ParsedSignature parsed = requireWellFormedRequest(sha256, symbol, signature, args);
+    if (!parsed.result().equals("void") || !parsed.params().isEmpty()
+        || !"void->void".equals(signature)) {
+      throw refuse(
+          "nullary void checked companion invocation requires exactly void->void: "
+              + signature);
+    }
+  }
+
+  /**
+   * Validate exactly the canonical nullary {@code void->void} request
+   * (see {@link #checkNullaryVoidRequest}), then invoke the void export
+   * on the calling (worker) thread. This is the worker leg of the safe
+   * door only; the synchronous {@link #invoke} door is unchanged and
+   * still admits the wider void grammar. The errno session is the
+   * shared downcall session: the pre-call value is published into the
+   * capture segment, a failed downcall restores it and refuses, and on
+   * success the captured post-call errno is published on this thread's
+   * device cell (the safe lane's completion protocol decides whether
+   * that cell is ever delivered; see {@code MallocOps}).
+   */
+  static void invokeNullaryVoid(String sha256, String symbol, String signature, long[] args) {
+    checkNullaryVoidRequest(sha256, symbol, signature, args);
+    invokeVoidValidated(sha256, symbol, signature, args);
+  }
+
+  /** Manifest/image validation and the void downcall, request already checked. */
+  private static void invokeVoidValidated(
+      String sha256, String symbol, String signature, long[] args) {
     Path manifest = pinnedManifestPath();
     requireRegularReadOnly(manifest, "pinned manifest", false);
     requireRegularReadOnly(manifest.getParent(), "manifest directory", true);

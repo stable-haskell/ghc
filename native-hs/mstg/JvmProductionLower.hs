@@ -1593,6 +1593,15 @@ lowerProductionArchiveWith archive modules =
 -- GHC @wordN@ lanes). Such a call is admitted only as @ccall safe@
 -- (see Note [Checked C value calls are safe terminal transfers]);
 -- the old void\/unsafe path never routes through it.
+--
+-- One further carve-out inside the old void grammar, without
+-- altering it: the canonical nullary @void->void@ binding under
+-- @ccall safe@ (the Haskell default safety) is admitted only as a
+-- safe terminal transfer (see Note [Checked C nullary void calls
+-- are safe terminal transfers]); under @ccall unsafe@ it keeps the
+-- synchronous path above unchanged, and every non-nullary void
+-- shape under @safe@ keeps the generic refusal. Safety is never
+-- rewritten across the two doors.
 data CheckedCBinding = CheckedCBinding
   { ccbSha256 :: String
   , ccbSymbol :: String
@@ -1687,6 +1696,14 @@ checkedCValueResultToken binding = case checkedCSignatureResult (ccbSignature bi
         == ccbSignature binding
     -> Just resultToken
   _ -> Nothing
+
+-- | True exactly for the canonical nullary void binding: signature
+-- text exactly @void->void@ with zero recorded parameters. A forged
+-- binding pairing that text with parameters (or any other void
+-- grammar, including its 1..8 parameter shapes) is not this shape.
+checkedCNullaryVoidBinding :: CheckedCBinding -> Bool
+checkedCNullaryVoidBinding binding =
+  ccbSignature binding == "void->void" && null (ccbParams binding)
 
 -- | Strict parser for the checked-C binding wire value
 -- @<64 lowercase hex image sha256>:<C identifier>:<signature>@.
@@ -14701,6 +14718,10 @@ primTransfer ctx env rawOp args reps =
     -- transfers]): every existing recognizer above keeps its
     -- family, so a supplied companion can never preempt one.
     <|> lowerCheckedCValueTransfer ctx env op args reps
+    -- Nullary void safe transfers (see Note [Checked C nullary void
+    -- calls are safe terminal transfers]) dispatch latch-last among
+    -- the checked families, after the value transfer.
+    <|> lowerCheckedCNullaryVoidTransfer ctx env op args reps
     <|> fmap (fmap (++ [CPushInt 2, CIReturn]))
           (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps
             <|> lowerDecodeDouble2 ctx env op args reps
@@ -17842,6 +17863,130 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
           ++ " operand " ++ show idx ++ " is not a numeric operand"
           ++ ": want " ++ want)
 
+-- Note [Checked C nullary void calls are safe terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly a canonical nullary void binding (@void->void@,
+-- zero parameters; 'checkedCNullaryVoidBinding') matched by symbol
+-- on a @ccall safe@ static function -- the Haskell default safety,
+-- so a bare @foreign import ccall "printx"@ (T7040) or
+-- @foreign import ccall "hello"@ (t25150) lands here. The physical
+-- result reps are empty (void filtered), the sole argument is the
+-- erased state token, and there are no operands to check or widen.
+--
+-- This is a suspended transfer, never a synchronous call and never a
+-- direct JVM worker invocation: the sequence mirrors
+-- Note [Checked C value calls are safe terminal transfers] exactly --
+-- 'clearResultBank', install @ContinueResume.frame()@ into
+-- @Fiber.next@ BEFORE the call, then
+-- @MallocOps.invokeCheckedCNullaryVoidSafe(Fiber,String,String,String,[J)I@
+-- with an empty @long[]@. The @int@ it returns is only the RTS
+-- suspension status: the current leg returns only @BLOCK@ (3) and
+-- @FAULT@ (9), both returned unchanged under 'CIReturn' (@BLOCK@
+-- parks on the installed resume frame; @FAULT@ faults). The
+-- @CONTINUE@ (0) arm is defensive only, never taken by the current
+-- leg; there it clears the bank again and returns @RETURN@ (2) to
+-- the explicit continuation the wiring caller pushed. No value lane
+-- exists for a void call, so the worker word the completion stages
+-- in @f.w[0]@ is never consumed. Dispatched from 'primTransfer'
+-- after the value transfer, so no existing recognizer there is
+-- preempted; the special RTS families dispatched outside
+-- 'primTransfer' are refused by this function's own guards through
+-- their shared recognizers, exactly as the value guard does.
+--
+-- Safety is never rewritten: @ccall unsafe@ nullary void stays on
+-- the unchanged synchronous 'lowerCheckedCCall' path (T22012), and
+-- this function returns 'Nothing' for it so that path owns it. Every
+-- other convention\/safety\/function shape naming the bound symbol
+-- (@capi@, a non-function import, any non-@safe@ safety) refuses
+-- here with no fall-through. Non-nullary void bindings never enter:
+-- a @safe@ call naming one keeps the generic checked refusal, and
+-- value bindings are owned by 'lowerCheckedCValueTransfer' ahead of
+-- this function. All checks run before 'markCheckedCUsed' or any
+-- emission, so a malformed call mutates no lowering state.
+
+-- | Lower one checked-C nullary void call as a safe terminal
+-- transfer (see Note [Checked C nullary void calls are safe
+-- terminal transfers]). 'Nothing' means the op is outside the
+-- family (including every @ccall unsafe@ nullary void call, owned
+-- by the synchronous path); a malformed in-family call is
+-- @Just (refuseGen ...@).
+lowerCheckedCNullaryVoidTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                                 -> Maybe (GenM [COp])
+lowerCheckedCNullaryVoidTransfer ctx env op args reps = case op of
+  MForeignStatic "ccall" "safe" label True
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , checkedCNullaryVoidBinding binding
+    -> Just $ do
+         when (label `elem` foreignTableSymbols) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing RTS builtin: refusing checked path")
+         -- Same shared-recognizer guards as the value transfer.
+         when (label `elem` ccMathLabels) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing ccmath RTS family: refusing checked path")
+         case forkProcessClass (forkEnvOf env) op args reps of
+           Just _ -> refuseGen ("checked C call " ++ label
+             ++ " names an existing forkProcess family: refusing checked path")
+           Nothing -> pure ()
+         when (isCreateAdjustorCall op) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing createAdjustor family: refusing checked path")
+         case lowerArrayMemcpy ctx env op args reps of
+           Just _ -> refuseGen ("checked C call " ++ label
+             ++ " names an existing array-memcpy family: refusing checked path")
+           Nothing -> pure ()
+         _ <- liftEither (if null physical
+           then Right ()
+           else Left ("production-rts: checked C call " ++ label
+             ++ " result reps " ++ show physical ++ ": want void"))
+         case reverse args of
+           token : rest | primStateToken env token -> case rest of
+             [] -> do
+               markCheckedCUsed
+               slot <- freshSlot SInt
+               lCont <- freshLabel "checkedCNullaryVoid"
+               pure (clearBank ++ installFrame
+                 ++ [CLoadRef 1
+                   , CPushString (ccbSha256 binding)
+                   , CPushString (ccbSymbol binding)
+                   , CPushString (ccbSignature binding)
+                   , CPushInt 0, CNewLongArray
+                   , CInvokeStatic "ghcjvm/rts/MallocOps"
+                       "invokeCheckedCNullaryVoidSafe"
+                       "(Lghcjvm/rts/Fiber;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[J)I"
+                   , CStoreInt slot, CLoadInt slot, CIfEq lCont
+                   , CLoadInt slot, CIReturn
+                   , CLabel lCont ]
+                 ++ clearBank ++ [CPushInt 2, CIReturn])
+             _ -> refuseGen ("checked C call " ++ label
+                    ++ " arity " ++ show (length rest)
+                    ++ ": want 0 operands behind the state token")
+           _ -> refuseGen ("checked C call " ++ label
+                  ++ " missing state token")
+  MForeignStatic "ccall" "unsafe" label True
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , checkedCNullaryVoidBinding binding
+    -> Nothing
+  MForeignStatic _conv _safety label _isFn
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , checkedCNullaryVoidBinding binding
+    -> Just (refuseGen ("checked C call " ++ label
+         ++ " is not a ccall safe static function"))
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+
 -- Note [ccmath ccall sin and sqrt]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The only admitted shapes are the observed bare labels:
@@ -18148,6 +18293,15 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
                    , Just _resultToken <- checkedCValueResultToken binding ->
         refuseGen ("checked C value call " ++ label
           ++ " reached synchronous lowering: want ccall safe terminal transfer")
+      -- See Note [Checked C nullary void calls are safe terminal
+      -- transfers]: a @ccall safe@ nullary void binding is owned by
+      -- the terminal transfer in 'primTransfer'; it must never be
+      -- lowered synchronously here as if it were @unsafe@.
+      Just binding | label == ccbSymbol binding
+                   , checkedCNullaryVoidBinding binding
+                   , conv == "ccall", safety == "safe" ->
+        refuseGen ("checked C call " ++ label
+          ++ " reached synchronous lowering: want ccall safe terminal transfer")
       Just binding | label == ccbSymbol binding
                    , conv == "ccall", safety == "unsafe" ->
         if label `elem` foreignTableSymbols
@@ -18253,6 +18407,9 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
 -- See Note [Checked C companion binding]: the exact supplied symbol
 -- in any non-function (or otherwise non-static-function) shape is a
 -- malformed in-family call, never a silent fall-through.
+lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
+  | Just binding <- mcCheckedC ctx, label == ccbSymbol binding
+  , checkedCNullaryVoidBinding binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall safe static function"))
 lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
   | Just binding <- mcCheckedC ctx, label == ccbSymbol binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall unsafe static function"))
 lowerRtsCall _ _ _ _ _ = Nothing

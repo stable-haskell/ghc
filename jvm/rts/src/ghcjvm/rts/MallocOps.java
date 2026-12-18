@@ -11703,4 +11703,82 @@ public final class MallocOps {
     return SafeIoOps.submitNative(
         f, new CheckedValueJob(sha256, symbol, signature, snapshot, f.deviceErrno));
   }
+
+  // Note [Checked C nullary void safe scheduling]
+  // The default-safe door for exactly one shape: the canonical nullary
+  // `void->void` checked call (zero parameters, void result) under
+  // `ccall safe` -- the Haskell default safety, e.g. T7040 `printx` and
+  // t25150 `hello`. It rides the identical safe machinery as the value
+  // door above (boundary validation in memory only, snapshot, one
+  // `SafeIoOps` native job, park, owner apply through
+  // `MessageSafeIoComplete`) and never runs C inline. It is NOT the
+  // synchronous `invokeCheckedC` door: that door stays `ccall unsafe`
+  // only, unchanged, and this door never accepts its wider 1..8
+  // parameter void grammar or any value shape.
+  //
+  // Return/errno protocol (fixed, tested): `run()` returns `0` on
+  // success and never returns `-1`; a companion refusal throws and the
+  // lane completes with failure text, faulting the owner (result and
+  // errno ignored). Because the job never returns `-1`, the completion
+  // errno is the lane's untouched `0` and owner apply never writes the
+  // fiber's device-errno cell: the caller's cell is preserved exactly
+  // on success, exactly like every other successful safe-io call. The
+  // downcall's captured post-call errno is published on the worker
+  // thread's own cell by the companion and deliberately not delivered
+  // (a void result carries no error channel; the Haskell errno cell is
+  // only ever written by the explicit errno FFI legs, which this door
+  // does not touch). `w[0]` receives `0` at owner apply and the resumed
+  // continuation ignores it: no value lane exists for a void call.
+  // Cancellation, pool death, capacity, and park failure inherit the
+  // lane rules unchanged. Every refusal is a deterministic `FAULT`
+  // before any park, lease, or worker leg, and no input is mutated:
+  // the caller's array is cloned before validation and the snapshot is
+  // the only array the job can ever see or wipe.
+
+  /** One queued nullary-void checked call: coordinates only, no operands. */
+  private record CheckedNullaryVoidJob(String sha256, String symbol, String signature, long[] args)
+      implements SafeIoOps.NativeJob {
+    @Override
+    public long run() {
+      // Worker leg (never the capability): re-validate the exact
+      // nullary shape and provenance against the pinned manifest.
+      CheckedCompanion.invokeNullaryVoid(sha256, symbol, signature, args.clone());
+      return 0L;
+    }
+
+    @Override
+    public void release() {
+      java.util.Arrays.fill(args, 0L);
+    }
+  }
+
+  /**
+   * Checked C companion nullary-void entry (safe scheduling only): queue
+   * the single allowlisted {@code void->void} companion call on the
+   * safe-io lane and park {@code f}. Returns {@link Abi#BLOCK} (parked;
+   * {@code w[0]} receives {@code 0} at owner apply and the caller's
+   * device-errno cell is preserved exactly), or {@link Abi#FAULT}
+   * (loud deterministic refusal before any park: null or non-empty
+   * argument array, or any signature other than the exact canonical
+   * {@code void->void}, including the wider void grammar and every
+   * value shape). See Note [Checked C nullary void safe scheduling]
+   * for the full return/errno protocol.
+   */
+  public static int invokeCheckedCNullaryVoidSafe(
+      Fiber f, String sha256, String symbol, String signature, long[] args) {
+    if (f == null) {
+      throw new NullPointerException("MallocOps fiber");
+    }
+    if (args == null || args.length != 0) {
+      return f.fault("REFUSED: checked companion: nullary void safe call requires an empty argument array");
+    }
+    long[] snapshot = args.clone();
+    try {
+      CheckedCompanion.checkNullaryVoidRequest(sha256, symbol, signature, snapshot);
+    } catch (IllegalStateException e) {
+      return f.fault(e.getMessage());
+    }
+    return SafeIoOps.submitNative(
+        f, new CheckedNullaryVoidJob(sha256, symbol, signature, snapshot));
+  }
 }

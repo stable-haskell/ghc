@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# eight, in this order: the T23034 ccall companion first, then the
+# ten, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
-# all.T order).  Inputs are only the flake-pinned
+# all.T order, then the two w314 headerful/headerless void->void
+# companions T7040_c and t25150_c).  Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -53,8 +54,10 @@
 # binds the declared function to an exactly-typed function pointer
 # under -Werror=incompatible-pointer-types.  A platform or header whose
 # declaration ABI differs therefore refuses to build, fail-closed.
-# The sole ``void->void`` shape has no header to include (T22012 carries
-# none), so its probe instead includes the hash-verified staged ``.c``
+# The sole ``void->void`` shape always probes through the definition
+# (T22012 and t25150 carry no header; T7040's header declaration is
+# unprototyped ``void printx();``), so its probe includes the
+# hash-verified staged ``.c``
 # itself and binds the actual definition to ``void (*)(void)``; the
 # probe is compile-only (``-fsyntax-only``), never linked or run, so a
 # symbol that is not exactly ``void test(void)`` refuses fail-closed.
@@ -165,6 +168,35 @@ let
       };
       symbols = {
         "add_all_word32" = "uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32->uint32";
+      };
+    }
+    # w314: exact pinned inputs for rts:T7040 (foreign import ccall
+    # "global.h printx" :: IO ()) and driver:t25150 (foreign import
+    # ccall "hello" :: IO () in dir/Main.hs, linked via -working-dir).
+    # Both definitions are the sole symbol with the legacy
+    # ``void->void`` shape.  Fixtures whose signatures leave the
+    # integral grammar (T10904lib int*, T16514_c double, T25252_c
+    # Stg* via <Rts.h>, hs_try_putmvar002 HsStablePtr) deliberately
+    # stay undeclared and refuse fail-closed.
+    {
+      imageStem = "T7040_c";
+      dir = "testsuite/tests/rts";
+      sources = {
+        "T7040_c.c" = "8430570cea7731ef7d801a1da89b3a24115ea30177bb33df7481582bfeb85e15";
+        "T7040_c.h" = "997e78e34ff9e3ee7e6ce3ba75fed2582318ae03262ffc0b3565b25e3c137171";
+      };
+      symbols = {
+        "printx" = "void->void";
+      };
+    }
+    {
+      imageStem = "t25150_c";
+      dir = "testsuite/tests/driver/t25150/dir";
+      sources = {
+        "a.c" = "16ad2a0bcd308d509166310acd7daa4e1963b5a972f61e0e1c1366e008c8ad17";
+      };
+      symbols = {
+        "hello" = "void->void";
       };
     }
   ];

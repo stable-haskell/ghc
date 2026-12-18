@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Pinned Nix fixture hashes, signatures and canonical encoding for Pixel C companions (legacy pair plus the six PrimFFI value-returning companions)."""
+"""Pinned Nix fixture hashes, signatures and canonical encoding for Pixel C companions."""
 from __future__ import annotations
 import copy, hashlib, json, os, re, tempfile, unittest
 from pathlib import Path
@@ -28,6 +28,16 @@ PRIMFFI = [
     ("PrimFFIWord32_c", "PrimFFIWord32_c.c", "faa935fe9c660f06c5dda2fe3a72f6d101b4be7194e2f352a76207516d5a5671", "add_all_word32", "uint32"),
 ]
 PRIM_DIR = "testsuite/tests/ffi/should_run"
+# Independently hashed from the pinned GHC 9.14.1 source tree.
+NULLARY = [
+    ("T7040_c", "testsuite/tests/rts", {
+        "T7040_c.c": "8430570cea7731ef7d801a1da89b3a24115ea30177bb33df7481582bfeb85e15",
+        "T7040_c.h": "997e78e34ff9e3ee7e6ce3ba75fed2582318ae03262ffc0b3565b25e3c137171",
+    }, {"printx": "void->void"}),
+    ("t25150_c", "testsuite/tests/driver/t25150/dir", {
+        "a.c": "16ad2a0bcd308d509166310acd7daa4e1963b5a972f61e0e1c1366e008c8ad17",
+    }, {"hello": "void->void"}),
+]
 SUFFIX = "-ghc-jvm-pixel-c-companions"
 
 
@@ -44,6 +54,7 @@ def validate(data: object, base: Path | None) -> dict:
     if data["version"] != 1 or not isinstance(data["libraries"], list) or not data["libraries"]:
         raise ValueError("version/libraries")
     pins = [(EXPECT_SOURCES, EXPECT_SYMBOLS), (EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [_prim(s, d, y, t) for _, s, d, y, t in PRIMFFI]
+    pins.extend((sources, symbols) for _, _, sources, symbols in NULLARY)
     for lib, (sources, symbols) in zip(data["libraries"], pins[:len(data["libraries"])], strict=True):
         if lib.get("sources") != sources or lib.get("symbols") != symbols:
             raise ValueError("changed pinned inputs")
@@ -72,6 +83,13 @@ def find_manifest() -> Path | None:
     if env:
         return Path(env)
     cands = sorted(Path("/nix/store").glob(f"*{SUFFIX}/manifest.json")) if Path("/nix/store").is_dir() else []
+    # A Nix store may also contain the legacy two- and eight-image
+    # outputs. Store hash order does not identify the current derivation.
+    # Select by image presence only, leaving all manifest checks below.
+    for path in reversed(cands):
+        if all(any((path.parent / (stem + suffix)).is_file() for suffix in (".so", ".dylib"))
+               for stem, _, _, _ in NULLARY):
+            return path
     return cands[-1] if cands else None
 
 class WiringTest(unittest.TestCase):
@@ -128,9 +146,10 @@ class ManifestTest(unittest.TestCase):
     def test_positive_manifest_at_actual_nix_path(self):
         self.assertRegex(self.manifest.parent.name, r"^[0-9a-z]{32}-ghc-jvm-pixel-c-companions$")
         data = validate(json.loads(self.manifest.read_text()), self.manifest.parent)
-        self.assertEqual(len(data["libraries"]), 8)
+        self.assertEqual(len(data["libraries"]), 10)
         expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [
             (stem, {s: d}, {y: ",".join([t] * 10) + "->" + t}) for stem, s, d, y, t in PRIMFFI]
+        expected.extend((stem, sources, symbols) for stem, _, sources, symbols in NULLARY)
         for lib, (stem, sources, symbols) in zip(data["libraries"], expected, strict=True):
             self.assertEqual(lib["sources"], sources)
             self.assertEqual(lib["symbols"], symbols)
@@ -141,6 +160,10 @@ class ManifestTest(unittest.TestCase):
             for name, digest in EXPECT_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / "testsuite/tests/codeGen/should_run" / name), digest, name)
             for name, digest in EXPECT2_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / EXPECT2_DIR / name), digest, name)
             for _, name, digest, _, _ in PRIMFFI: self.assertEqual(sha256(Path(src_root) / PRIM_DIR / name), digest, name)
+
+            for _, directory, sources, _ in NULLARY:
+                for name, digest in sources.items():
+                    self.assertEqual(sha256(Path(src_root) / directory / name), digest, name)
 
     def test_negative_tampered_manifests_refused(self):
         good = json.loads(self.manifest.read_text())
@@ -168,6 +191,15 @@ class ManifestTest(unittest.TestCase):
         mutated3(lambda l: l["symbols"].update(add_all_int8="uint8->void"))
         mutated3(lambda l: l["symbols"].update(add_all_int8=",".join(["int8"] * 10) + "->int64"))
         mutated3(lambda l: l["symbols"].update(add_all_int8=",".join(["int8"] * 10) + " ->int8"))
+        for index, (_, _, sources, symbols) in enumerate(NULLARY, start=8):
+            for filename in sources:
+                data = copy.deepcopy(good)
+                data["libraries"][index]["sources"][filename] = "0" * 64
+                cases.append(data)
+            for symbol in symbols:
+                data = copy.deepcopy(good)
+                data["libraries"][index]["symbols"][symbol] = "int8->void"
+                cases.append(data)
         with tempfile.TemporaryDirectory(prefix="nix132-") as td:
             base = Path(td)
             validate(good, self.manifest.parent)
