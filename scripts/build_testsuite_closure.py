@@ -471,6 +471,12 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("base-4.22.0.0_Data.List.jstg.json", '"name":"compareLength"'),
         ("Data.List.NonEmpty.jstg.json", '"name":"compareLength"'),
         ("base-4.22.0.0_Data.Semigroup.jstg.json", "$fSemigroupFirst_$csconcat"),
+        # SystemInfoTest: the refused `fullCompilerVersion`
+        # binder itself (`System/Info.hs`); the quoted-binder marker
+        # cannot be met by `$wfullCompilerVersion` or the
+        # `__GLASGOW_HASKELL_FULL_VERSION__` macro text alone, so a
+        # stale/partial System.Info document trips the base rebuild.
+        ("System.Info.jstg.json", '"name":"fullCompilerVersion"'),
     ],
     # `ghc-internal`: `CgStaticPointers`/`DsStaticPointers`/
     # `GcStaticPointers`/`ListStaticPointers` reach
@@ -2062,6 +2068,13 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("System.Mem.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Mem"),
     ("System.Console.GetOpt.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Console.GetOpt"),
     ("System.Timeout.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Timeout"),
+    # System.Info: `SystemInfoTest` refused `unknown callee
+    # fullCompilerVersion` -- no closure document defined the base
+    # `fullCompilerVersion` CAF (`libraries/base/src/System/Info.hs`,
+    # CPP over `__GLASGOW_HASKELL_FULL_VERSION__` + `ghcplatform.h`,
+    # both expanded by the pinned frontend from its LANGUAGE CPP
+    # pragma against the pinned libdir, measured with the oracle).
+    ("System.Info.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Info"),
     ("Text.Printf.jstg.json", "base-4.22.0.0", "libraries/base/src", "Text.Printf"),
     # deepseq-1.5.1.0
     ("Control.DeepSeq.jstg.json", "deepseq-1.5.1.0", "libraries/deepseq", "Control.DeepSeq"),
