@@ -54,9 +54,9 @@ import GHC.Data.OsPath (unsafeEncodeUtf)
 import GHC.Driver.Config.Finder (initFinderOpts)
 import GHC.Driver.Env
   ( hsc_FC, hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger
-  , hscSetActiveUnitId, hscSetFlags, mainModIs )
+  , hscSetActiveUnitId, hscSetFlags, mainModIs, setModuleGraph )
 import GHC.Data.Graph.Directed (SCC (..))
-import GHC.Driver.Downsweep (summariseFile)
+import GHC.Driver.Downsweep (downsweepThunk, summariseFile)
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Iface.Recomp (CompileReason (MustCompile), RecompileRequired (NeedsRecompile))
@@ -1942,7 +1942,10 @@ compileOneShotRoot env ms idx = do
         case cls of
           MCDiagnostic SevError _ _ -> writeIORef reported True
           _ -> pure ()
-      localEnv = env { hsc_logger = pushLogHook observe (hsc_logger env) }
+      loggedEnv = env { hsc_logger = pushLogHook observe (hsc_logger env) }
+  -- See Note [Plain one-shot and stage-persistence levels].
+  mg <- downsweepThunk loggedEnv ms
+  let localEnv = setModuleGraph mg loggedEnv
   result <- try (compileOne' Nothing localEnv ms idx 1 Nothing
                    emptyHomeModInfoLinkable)
   case result of
@@ -2204,6 +2207,26 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
 -- @--make@ passes no bare roots and is never routed here.  Boot
 -- roots keep Note [Stock one-shot for bare boot-only roots] and
 -- the sibling lane above, untouched.
+--
+-- Note [Plain one-shot and stage-persistence levels]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- With @ImplicitStagePersistence@ off (@ExplicitLevelImports@, or
+-- @NoImplicitStagePersistence@), the pinned solver computes the
+-- levels at which an imported instance is visible by querying
+-- @hsc_mod_graph@ (@mgQueryZero@ in @GHC.Tc.Solver.Monad@).  Stock
+-- one-shot (@runHscPhase@ in @GHC.Driver.Pipeline.Execute@) therefore
+-- installs the real graph before compiling: a lazy
+-- @downsweepThunk@ over the single root summary, then
+-- @setModuleGraph@ under the env that compiles it.  'compileOne''
+-- alone installed nothing here, so every query answered
+-- @levels {}@ (SI26/SI29/LiftErrMsg).  'compileOneShotRoot' now does
+-- exactly the stock pair, under this lane's already-isolated env --
+-- OneShot opts, fresh finder cache, scratch-only finder tree -- so
+-- the downsweep resolves through the same restricted paths as the
+-- compile itself and a level-sensitive root keeps the one-shot
+-- lane (and its session-flag diagnostics) instead of demoting to
+-- the guarded graph load.  The thunk is forced only if the solver
+-- actually queries the graph, as upstream.
 hasBootSibling :: FilePath -> IO Bool
 hasBootSibling src = do
   r <- try (listDirectory (takeDirectory src)) :: IO (Either IOException [FilePath])

@@ -246,8 +246,11 @@ class BareCBootSiblingSourcePin(unittest.TestCase):
     # back to the root is never verified as a private-.hi dependency.
     def test_positive_verify_seeds_root_and_precedes_compile(self):
         lane = self.hs_lane()
-        self.assertLess(lane.index("verifyPrivateHiDeps"),
-                        lane.index("compileOne'"))
+        self.assertLess(lane.index("verifyPrivateHiDeps cfg"),
+                        lane.index("compileOneShotRoot hsEnv ms idx"))
+        helper = self.cap.split("compileOneShotRoot env ms idx = do", 1)[1]
+        helper = helper.split("compileBootOnlyRoots ::", 1)[0]
+        self.assertIn("compileOne' Nothing localEnv ms idx", helper)
         self.assertIn("ms_mod_name rootMs", self.cap)
 
     def test_regression_capture_one_shot_gate_and_verification(self):
