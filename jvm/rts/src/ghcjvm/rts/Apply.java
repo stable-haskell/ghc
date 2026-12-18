@@ -70,7 +70,7 @@ public final class Apply {
         && !f.allocLimitEnabled
         && !f.skipAsyncPoll
         && f.deferredAsync == null
-        && !f.hasPendingAsync();
+        && !RtsSwitchPoints.mayHavePendingAsync(f);
   }
 
   /**

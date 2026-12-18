@@ -545,6 +545,23 @@ public final class RtsSwitchPoints {
   }
 
   /**
+   * Raw-volatile pending-async probe for {@code Apply.directGateOpen}:
+   * {@code !noAsyncThrow && f.hasPendingAsync()}. Reads the raw volatile
+   * flag, never the folded {@link #isNoAsyncThrow} MCS guard: two
+   * concurrent invalidators can race MCS publication, so a folded guard
+   * may lag the flag, while the volatile write lands before the queue
+   * mutation on every production path ({@code Fiber.enqueueAsync}
+   * invalidates before {@code addFirst}; the masked-slot install in
+   * {@code Scheduler.tryMaskedFastThrowToLocked} runs only inside
+   * {@code Scheduler.throwTo}, after its entry invalidation). While the
+   * flag still reads true the queue was empty at this read's
+   * linearization point, so the lock-backed probe is skipped entirely.
+   */
+  static boolean mayHavePendingAsync(Fiber f) {
+    return !noAsyncThrow && f.hasPendingAsync();
+  }
+
+  /**
    * True while the single-fiber unbounded fast path holds: the dedicated
    * flag is still set <em>and</em> both composed speculations still hold.
    * The flag itself is invalidated eagerly at every composing transition
