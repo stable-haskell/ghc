@@ -316,8 +316,10 @@ lookupVarInfo (TmSt env _ _) x = fromMaybe (emptyVarInfo x) (lookupUSDFM env x)
 -- See also Note [Coverage checking Newtype matches] in GHC.HsToCore.Pmc.Solver.
 lookupVarInfoNT :: TmState -> Id -> (Id, VarInfo)
 lookupVarInfoNT ts x = case lookupVarInfo ts x of
-  VI{ vi_pos = as_newtype -> Just y } -> lookupVarInfoNT ts y
-  res                                 -> (x, res)
+  -- MicroHs does not parse view patterns.
+  vi@VI{ vi_pos = pos }
+    | Just y <- as_newtype pos -> lookupVarInfoNT ts y
+    | otherwise                -> (x, vi)
   where
     as_newtype = listToMaybe . mapMaybe go
     go PACA{paca_con = PmAltConLike (RealDataCon dc), paca_ids = [y]}

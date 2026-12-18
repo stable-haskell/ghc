@@ -28,7 +28,7 @@ import GHC.Internal.List (elem)
 -- See alexGetByte in GHC.Parser.Lexer
 okSymChar :: Char -> Bool
 okSymChar c
-  | c `elem` "(),;[]`{}_\"'"
+  | c `elem` ("(),;[]`{}_\"'" :: String)
   = False
   | otherwise
   = case generalCategory c of
@@ -42,7 +42,7 @@ okSymChar c
       _                    -> False
 
 startsVarSym, startsVarId, startsConSym, startsConId :: Char -> Bool
-startsVarSym c = okSymChar c && c /= ':' -- Infix Ids
+startsVarSym c = okSymChar c && c /= ':' -- Infix Ids
 startsConSym c = c == ':'                -- Infix data constructors
 startsVarId c  = c == '_' || case generalCategory c of  -- Ordinary Ids
   LowercaseLetter -> True
@@ -51,7 +51,7 @@ startsVarId c  = c == '_' || case generalCategory c of  -- Ordinary Ids
 startsConId c  = isUpper c || c == '('  -- Ordinary type constructors and data constructors
 
 startsVarSymASCII :: Char -> Bool
-startsVarSymASCII c = c `elem` "!#$%&*+./<=>?@\\^|~-"
+startsVarSymASCII c = c `elem` ("!#$%&*+./<=>?@\\^|~-" :: String)
 
 isVarSymChar :: Char -> Bool
 isVarSymChar c = c == ':' || startsVarSym c

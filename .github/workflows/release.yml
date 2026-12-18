@@ -3,10 +3,7 @@ name: Build and release
 on:
   push:
     tags: ['*']
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
-    branches:
-      - stable-ghc-9.14
+  # Temporarily disabled on PR #207 while iterating on the MicroHs build
   schedule:
     - cron: '0 0 * * *'
   workflow_dispatch:

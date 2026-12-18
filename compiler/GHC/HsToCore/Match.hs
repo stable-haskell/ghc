@@ -1,4 +1,5 @@
 
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MonadComprehensions #-}
 {-# LANGUAGE OverloadedLists #-}
@@ -25,7 +26,7 @@ where
 import GHC.Prelude
 import GHC.Platform
 
-import {-#SOURCE#-} GHC.HsToCore.Expr (dsExpr)
+import {-# SOURCE #-} GHC.HsToCore.Expr (dsExpr)
 
 import GHC.Types.Basic
 
@@ -258,7 +259,7 @@ match (v:vs) ty eqns    -- Eqns can be empty, but each equation is nonempty
 matchEmpty :: MatchId -> Type -> DsM (NonEmpty (MatchResult CoreExpr))
 -- See Note [Empty case alternatives]
 matchEmpty var res_ty
-  = return [MR_Fallible mk_seq]
+  = return (MR_Fallible mk_seq :| [])
   where
     mk_seq fail = return $ mkWildCase (Var var) (idScaledType var) res_ty
                                       [Alt DEFAULT [] fail]
@@ -320,7 +321,9 @@ getViewPat _                 = panic "getViewPat"
 -- | Use this pattern synonym to match on a 'ViewPat'.
 --
 -- N.B.: View patterns can occur inside HsExpansions.
-pattern TcViewPat :: HsExpr GhcTc -> Pat GhcTc -> Pat GhcTc
+pattern TcViewPat :: HsExpr (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
 pattern TcViewPat viewExpr pat <- (getTcViewPat -> (viewExpr, pat))
 
 getTcViewPat :: Pat GhcTc -> (HsExpr GhcTc, Pat GhcTc)
@@ -529,7 +532,7 @@ tidy1 _ _ (OrPat ty lpats)
     hs_var :: Var -> LHsExpr GhcTc
     hs_var v = noLocA $ mkHsVar (noLocA v)
     single_grhs :: LHsExpr GhcTc -> GRHSs GhcTc (LHsExpr GhcTc)
-    single_grhs e = GRHSs emptyComments [noLocA $ GRHS noAnn [] e] (EmptyLocalBinds noExtField)
+    single_grhs e = GRHSs emptyComments ((noLocA $ GRHS noAnn [] e) :| []) (EmptyLocalBinds noExtField)
 
 -- Everything else goes through unchanged...
 tidy1 _ _ non_interesting_pat
@@ -1076,7 +1079,7 @@ subGroup elems empty lookup insert group
     accumulate pg_map (pg, eqn)
       = case lookup pg pg_map of
           Just eqns -> insert pg (NE.cons eqn eqns) pg_map
-          Nothing   -> insert pg [eqn] pg_map
+          Nothing   -> insert pg (eqn :| []) pg_map
     -- pg_map :: Map a [EquationInfo]
     -- Equations seen so far in reverse order of appearance
 

@@ -27,6 +27,13 @@ module GHC.Prelude.Basic
   , head, tail, unzip
 
   , strictGenericLength
+#if defined(__MHS__)
+  , (<$!>)
+  , default Num
+  , default IsString
+  , default Foldable
+  , default Traversable
+#endif
   ) where
 
 
@@ -62,7 +69,16 @@ import qualified Prelude
 import Prelude as X hiding ((<>), Applicative(..), Foldable(..), head, tail, unzip)
 import Control.Applicative (Applicative(..))
 import Data.Foldable as X (Foldable (elem, foldMap, foldl, foldl', foldr, length, null, product, sum))
+#if defined(__MHS__)
+import Prelude as X (Foldable (maximum, minimum, foldl1, foldr1))
+import Data.Foldable1 as X hiding (head, last, maximum, minimum, foldl1, foldr1)
+import Control.Monad ((<$!>))
+import qualified Data.Data as DData
+import qualified Data.ByteString as DBS
+import qualified Data.ByteString.Short as DSBS
+#else
 import Data.Foldable1 as X hiding (head, last)
+#endif
 import qualified Data.List as List
 import qualified GHC.Data.List.NonEmpty as NE
 import GHC.Stack.Types (HasCallStack)
@@ -154,3 +170,36 @@ unzip = \ xs -> (fmap fst xs, fmap snd xs)
 {-# NOINLINE [1] unzip #-}
 {-# RULES "unzip/List" unzip = List.unzip #-}
 {-# RULES "unzip/NonEmpty" unzip = NE.unzip #-}
+
+#if defined(__MHS__)
+default Foldable ([])
+default Traversable ([])
+
+instance DData.Data DBS.ByteString where
+  gfoldl f z bs = z DBS.pack `f` DBS.unpack bs
+  toConstr _    = bsPackConstr
+  gunfold k z c = case DData.constrIndex c of
+    1 -> k (z DBS.pack)
+    _ -> Prelude.error "Data.ByteString.ByteString.gunfold"
+  dataTypeOf _  = bsDataType
+
+bsPackConstr :: DData.Constr
+bsPackConstr = DData.mkConstr bsDataType "pack" [] DData.Prefix
+
+bsDataType :: DData.DataType
+bsDataType = DData.mkDataType "Data.ByteString.ByteString" [bsPackConstr]
+
+instance DData.Data DSBS.ShortByteString where
+  gfoldl f z sbs = z DSBS.pack `f` DSBS.unpack sbs
+  toConstr _     = sbsPackConstr
+  gunfold k z c  = case DData.constrIndex c of
+    1 -> k (z DSBS.pack)
+    _ -> Prelude.error "Data.ByteString.Short.ShortByteString.gunfold"
+  dataTypeOf _   = sbsDataType
+
+sbsPackConstr :: DData.Constr
+sbsPackConstr = DData.mkConstr sbsDataType "pack" [] DData.Prefix
+
+sbsDataType :: DData.DataType
+sbsDataType = DData.mkDataType "Data.ByteString.Short.ShortByteString" [sbsPackConstr]
+#endif

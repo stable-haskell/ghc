@@ -5,8 +5,10 @@
 -}
 
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE LambdaCase #-}
 
@@ -98,6 +100,10 @@ import Control.Monad
 import Data.Tuple
 import GHC.Data.Maybe
 import Data.List( mapAccumL )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+import GHC.Unit.Module.Warnings ( WarningTxt )
+#endif
 
 
 {-
@@ -556,7 +562,14 @@ tcClsInstDecl (L loc (ClsInstDecl { cid_ext = lwarn
         ; dfun_name <- newDFunName clas inst_tys (getLocA hs_ty)
                 -- Dfun location is that of instance *header*
 
+#if defined(__MHS__)
+        -- XCClsInstDecl is keyed on the GhcRn synonym. MicroHs looks the
+        -- family up at GhcPass 'Renamed and leaves it stuck, so fmap cannot
+        -- see Maybe (LocatedP WarningTxt).
+        ; let warn = fmap unLoc (unsafeCoerce lwarn :: Maybe (LocatedP (WarningTxt GhcRn)))
+#else
         ; let warn = fmap unLoc lwarn
+#endif
         ; ispec <- newClsInst (fmap unLoc overlap_mode) dfun_name
                               tyvars theta clas inst_tys warn
 
@@ -2041,7 +2054,11 @@ tcMethodBody is_vanilla_dm clas tyvars dfun_ev_vars inst_tys
                                             mkMethIds clas tyvars dfun_ev_vars
                                                       inst_tys sel_id
 
-       ; let lm_bind = meth_bind { fun_id = L (noAnnSrcSpan bndr_loc)
+       ; let
+#if defined(__MHS__)
+             lm_bind :: HsBind GhcRn
+#endif
+             lm_bind = meth_bind { fun_id = L (noAnnSrcSpan bndr_loc)
                                               (idName local_meth_id) }
                        -- Substitute the local_meth_name for the binder
                        -- NB: the binding is always a FunBind
@@ -2658,7 +2675,8 @@ tcSpecInstPrags :: DFunId -> InstBindings GhcRn
                 -> TcM ([LTcSpecPrag], TcPragEnv)
 tcSpecInstPrags dfun_id (InstBindings { ib_binds = binds, ib_pragmas = uprags })
   = do { spec_inst_prags <- mapM (wrapLocM (tcSpecInst dfun_id)) $
-                            filter isSpecInstLSig uprags
+                            -- isSpecInstLSig needs a concrete pass before UnXRec search.
+                            filter (isSpecInstLSig @GhcRn) uprags
              -- The filter removes the pragmas for methods
        ; return (spec_inst_prags, mkPragEnv uprags binds) }
 

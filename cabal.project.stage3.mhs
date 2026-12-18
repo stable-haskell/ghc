@@ -1,0 +1,8 @@
+-- cabal.project.stage3.mhs — Stage 3 overlay for the 3-stage MicroHs bootstrap.
+--
+-- Imports cabal.project.stage2.mhs and restores optimization: 1 (-O1) for all
+-- Stage 3 packages, built by the fast native -O0 Stage 2 GHC.
+import: cabal.project.stage2.mhs
+
+package *
+  optimization: 1

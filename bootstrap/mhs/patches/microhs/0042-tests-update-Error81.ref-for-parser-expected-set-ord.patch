@@ -1,0 +1,24 @@
+From 33a7900e6af291d71ad72234842813964e6c2489 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sat, 12 Dec 2026 10:08:16 +0900
+Subject: [PATCH 42/42] tests: update Error81.ref for parser expected-set order
+
+The TypeFamilies parser patch tries a type-family declaration
+before data/newtype at the top level, so the expected-token set in
+the unclosed-comment syntax error lists type first.
+---
+ tests/Error81.ref | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tests/Error81.ref b/tests/Error81.ref
+index dc9977b2..9a9a4d25 100644
+--- a/tests/Error81.ref
++++ b/tests/Error81.ref
+@@ -1,3 +1,3 @@
+ ./Error81.hs:3:1: error: syntax
+     found:    Unclosed {- comment
+-    expected: ; LIdent ( UQIdent [ QualString literal ~ ! (# infixl infixr infix - data newtype type import foreign class instance default pattern deriving eof
++    expected: ; LIdent ( UQIdent [ QualString literal ~ ! (# infixl infixr infix - type data newtype import foreign class instance default pattern deriving eof
+-- 
+2.56.1
+

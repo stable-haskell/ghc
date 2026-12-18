@@ -13,7 +13,12 @@ rnLHsDoc :: LHsDoc GhcPs -> RnM (LHsDoc GhcRn)
 rnLHsDoc = traverse rnHsDoc
 
 rnLDocDecl :: LDocDecl GhcPs -> RnM (LDocDecl GhcRn)
-rnLDocDecl = traverse rnDocDecl
+-- LDocDecl is XRec (GhcPass 'Parsed). MicroHs has no Traversable instance
+-- for that type family. Anno (DocDecl (GhcPass p)) is SrcSpanAnnA on every
+-- pass, so the location is reused as traverse would reuse it.
+rnLDocDecl (L l d) = do
+  d' <- rnDocDecl d
+  pure (L l d')
 
 rnDocDecl :: DocDecl GhcPs -> RnM (DocDecl GhcRn)
 rnDocDecl (DocCommentNext doc) = do

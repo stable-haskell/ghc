@@ -1,5 +1,3 @@
-{-# LANGUAGE MagicHash #-}
-
 {- |
 This module defines the types and functions necessary for an Alex-generated
 lexer.
@@ -21,7 +19,7 @@ import GHC.Prelude
 import Data.Char (GeneralCategory (..), generalCategory, ord)
 import Data.Word (Word8)
 import GHC.Data.StringBuffer (StringBuffer, atEnd, nextChar, prevChar)
-import GHC.Exts
+import GHC.Base (unsafeChr)
 import GHC.Types.SrcLoc (PsLoc, advancePsLoc)
 
 data AlexInput = AI !PsLoc !StringBuffer deriving (Show)
@@ -51,9 +49,6 @@ alexGetChar inp = case alexGetByte inp of
                     Nothing    -> Nothing
                     Just (b,i) -> c `seq` Just (c,i)
                        where c = unsafeChr $ fromIntegral b
-
-unsafeChr :: Int -> Char
-unsafeChr (I# c) = GHC.Exts.C# (GHC.Exts.chr# c)
 
 {-
 Note [Unicode in Alex]

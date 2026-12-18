@@ -50,7 +50,11 @@
 --
 module GHC.Unit.Database
    ( GenericUnitInfo(..)
+#if defined(__MHS__)
+   , DbUnitInfo
+#else
    , type DbUnitInfo
+#endif
    , DbModule (..)
    , DbInstUnitId (..)
    , mapGenericUnitInfo
@@ -87,16 +91,22 @@ import Data.List (intersperse)
 import Control.Exception as Exception
 import Control.Monad (when)
 import System.FilePath as FilePath
-#if !defined(mingw32_HOST_OS)
+#if !defined(mingw32_HOST_OS) && !defined(__MHS__)
 import Data.Bits ((.|.))
 import System.Posix.Files
 import System.Posix.Types (FileMode)
 #endif
 import System.IO
 import System.IO.Error
+#if !defined(__MHS__)
 import GHC.IO.Exception (IOErrorType(InappropriateType))
+#endif
 import qualified GHC.Data.ShortText as ST
+#if !defined(__MHS__)
 import GHC.IO.Handle.Lock
+#else
+import Control.Exception (Exception)
+#endif
 import System.Directory
 
 -- | @ghc-boot@'s UnitInfo, serialized to the database.
@@ -317,6 +327,22 @@ data DbInstUnitId
 newtype PackageDbLock = PackageDbLock Handle
 
 -- | Acquire an exclusive lock related to package DB under given location.
+#if defined(__MHS__)
+-- MicroHs has no flock(2) binding in base.  Package-db updates are
+-- single-threaded during the bootstrap, which is the case GHC already
+-- accepts when FileLockingNotSupported is caught.
+data LockMode = SharedLock | ExclusiveLock
+data FileLockingNotSupported = FileLockingNotSupported
+  deriving (Show)
+instance Exception FileLockingNotSupported
+
+hLock :: Handle -> LockMode -> IO ()
+hLock _ _ = return ()
+
+hUnlock :: Handle -> IO ()
+hUnlock _ = return ()
+#endif
+
 lockPackageDb :: FilePath -> IO PackageDbLock
 
 -- | Release the lock related to package DB.
@@ -379,9 +405,14 @@ data DbOpenMode (mode :: DbMode) t where
   DbOpenReadOnly  ::      DbOpenMode 'DbReadOnly t
   DbOpenReadWrite :: t -> DbOpenMode 'DbReadWrite t
 
+#if !defined(__MHS__)
+-- MicroHs rejects derived Functor for a GADT whose constructors refine
+-- the mode parameter (expected a, actual b).  Nothing in this package
+-- folds or traverses a DbOpenMode; ghc-pkg matches the constructors.
 deriving instance Functor (DbOpenMode mode)
 deriving instance F.Foldable (DbOpenMode mode)
 deriving instance F.Traversable (DbOpenMode mode)
+#endif
 
 isDbOpenReadMode :: DbOpenMode mode t -> Bool
 isDbOpenReadMode = \case
@@ -431,7 +462,7 @@ readPackageDbForGhcPkg file mode =
 writePackageDb :: Binary pkgs => FilePath -> [DbUnitInfo] -> pkgs -> IO ()
 writePackageDb file ghcPkgs ghcPkgPart = do
   writeFileAtomic file (runPut putDbForGhcPkg)
-#if !defined(mingw32_HOST_OS)
+#if !defined(mingw32_HOST_OS) && !defined(__MHS__)
   addFileMode file 0o444
   --  ^ In case the current umask is too restrictive force all read bits to
   --  allow access.
@@ -448,7 +479,7 @@ writePackageDb file ghcPkgs ghcPkgPart = do
         ghcPartLen = fromIntegral (BS.Lazy.length ghcPart)
         ghcPart    = encode ghcPkgs
 
-#if !defined(mingw32_HOST_OS)
+#if !defined(mingw32_HOST_OS) && !defined(__MHS__)
 addFileMode :: FilePath -> FileMode -> IO ()
 addFileMode file m = do
   o <- fileMode <$> getFileStatus file
@@ -520,6 +551,12 @@ decodeFromFile file mode decoder = case mode of
     bracketOnError (lockPackageDb file) unlockPackageDb $ \lock -> do
       (, DbOpenReadWrite lock) <$> decodeFileContents
   where
+#if defined(__MHS__)
+    -- binary-mhs has runGet, not the incremental Decoder (Partial/Done/Fail).
+    decodeFileContents = do
+      bs <- BS.readFile file
+      return (Bin.runGet decoder (BS.Lazy.fromStrict bs))
+#else
     decodeFileContents = withBinaryFile file ReadMode $ \hnd ->
       feed hnd (runGetIncremental decoder)
 
@@ -533,6 +570,8 @@ decodeFromFile file mode decoder = case mode of
         err = mkIOError InappropriateType loc Nothing (Just file)
               `ioeSetErrorString` msg
         loc = "GHC.Unit.Database.readPackageDb"
+#endif
+
 
 -- Copied from Cabal's Distribution.Simple.Utils.
 writeFileAtomic :: FilePath -> BS.Lazy.ByteString -> IO ()
@@ -545,6 +584,17 @@ writeFileAtomic targetPath content = do
         BS.Lazy.hPut handle content
         hClose handle
         renameFile tmpPath targetPath)
+
+#if defined(__MHS__)
+-- binary-mhs does not ship a Binary Version.  The fields are the branch
+-- numbers, then the tags, which is what GHC's binary instance writes.
+instance Binary Version where
+  put (Version branch tags) = put branch >> put tags
+  get = do
+    branch <- get
+    tags <- get
+    return (Version branch tags)
+#endif
 
 instance Binary DbUnitInfo where
   put (GenericUnitInfo

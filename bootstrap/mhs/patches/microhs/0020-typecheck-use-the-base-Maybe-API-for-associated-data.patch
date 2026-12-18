@@ -1,0 +1,26 @@
+From 9e1f00b9697014d51db84d2ea07e71009caa950f Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:06:40 +0900
+Subject: [PATCH 20/42] typecheck: use the base Maybe API for associated data
+ instances
+
+---
+ src/MicroHs/TypeCheck.hs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index fadc835f..dd9fc12a 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -2611,7 +2611,7 @@ tcDataInst heads isNew vksDecl i pats cs ds = do
+       tcError (getSLoc pats) $ "quantified variable not used in left-hand side: " ++
+         unwords (map showIdent unused)
+     return (allDecl', pats'', cs')
+-  forM_ heads $ \ hs -> checkAssocInst hs qfam fi pats'
++  maybe (pure ()) (\ hs -> checkAssocInst hs qfam fi pats') heads
+   syn <- newIdent (getSLoc i) (unIdent (unQualIdent qfam) ++ "$DInst")
+   mn <- gets moduleName
+   -- Register the family equation D pats ~> D$DInst$N args (with overlap
+-- 
+2.56.1
+

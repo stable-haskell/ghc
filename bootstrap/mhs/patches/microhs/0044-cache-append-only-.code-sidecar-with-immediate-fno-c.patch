@@ -1,0 +1,947 @@
+From 5fc9f39d8b801c7fffee985aecbf462115554cff Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sun, 13 Dec 2026 19:31:07 +0900
+Subject: [PATCH 44/44] cache: append-only .code sidecar with immediate -fno-code
+ eviction
+
+cacheFormat 4 kept every newly compiled module's combinator bindings
+in Cache.cache for the whole -fno-code invocation (stripCacheForSave
+only stripped on save), and saveCache deserialized the entire old
+code section back into RAM just to append new modules.  On the
+~300-module prelude build that pinned RSS just under the heap
+ceiling for hours.
+
+cacheFormat 6 moves combinator code to <cache>.code, an append-only
+sequence of length-framed (module, bindings) records: saveCache
+never reads it back, it only appends records for modules whose code
+exists solely in the heap (link-run fresh/package modules, which
+checkpoint saves may append more than once; last record wins) and
+then writes the small interface file atomically.  Under -fno-code
+with a writable cache each compiled module's bindings are appended
+and evicted (marked pending, instance names preserved in the cache
+entry) before it enters the cache, and package modules are evicted
+the same way at loadPkg time, so long -fno-code builds retain
+interfaces only.  attachPendingCode streams the sidecar at link
+time, last record per module wins, and fails loudly on a missing
+sidecar or missing record.  A missing/rejected interface cache, or
+a sidecar with a foreign header while modules are pending, rejects
+the cache and removes the stale sidecar so old records never
+accumulate into a fresh cache.
+
+Review polish: Cache records sidecarLen, the exact committed byte
+size of <cache>.code at save time (0 = no sidecar).  Loading rejects
+any size mismatch (uncommitted trailing records from an interrupted
+append are removed with the rejected cache, never mixed in), and
+attachPendingCode reads at most sidecarLen bytes, failing cleanly
+on EOF before it.  attachCodeSection attaches only pending modules,
+never overwriting freshly compiled ones.  addPackage forces each
+PkgMdl's instIdsOf list and stripPkgBindings/stripPkg force the
+stripped structures, so lazy strip thunks cannot retain the original
+package combinator graphs.
+
+Verified: AllOfLib -fno-code under +RTS -H150M -g90M peaks at
+~6.0M cells used, tests/cache-sidecar.sh covers create/append/
+last-wins/missing-sidecar-rebuild/trailing-uncommitted-bytes,
+cache-instance still passes, buildPkg under -fno-code still produces
+a working package, and all.tests passes against the sidecar cache
+under -H100M -g60M.  Self-compile (stage1 C == stage2 C) is exact.
+---
+ Makefile                    |  10 +-
+ src/MicroHs/Compile.hs      |  49 +++-
+ src/MicroHs/CompileCache.hs | 484 ++++++++++++++++++++++++------------
+ tests/Makefile              |  11 +-
+ tests/cache-sidecar.sh      |  70 ++++++
+ 5 files changed, 454 insertions(+), 170 deletions(-)
+ create mode 100644 tests/cache-sidecar.sh
+
+diff --git a/Makefile b/Makefile
+index b0601c90..b2a9e10d 100644
+--- a/Makefile
++++ b/Makefile
+@@ -251,7 +251,7 @@ timecompile: bin/mhs
+ 
+ #
+ timecachecompile: bin/mhs
+-	@-rm -f .mhscache
++	@-rm -f .mhscache .mhscache.code
+ 	$(TIME) bin/mhs +RTS -v -RTS -CW AllOfLib
+ 	$(TIME) bin/mhs +RTS -v -RTS -CR -s $(MHSINC) $(MAINMODULE)
+ 
+@@ -273,12 +273,12 @@ timeghccompile:
+ 
+ #
+ cachelib:
+-	@-rm -f .mhscache
++	@-rm -f .mhscache .mhscache.code
+ 	bin/mhs -CW AllOfLib
+ 
+ #
+ clean:
+-	rm -rf src/*/*.hi src/*/*.o *.comb *.js *.tmp *~ bin/* libexec/* a.out $(GHCOUTDIR) Tools/*.o Tools/*.hi dist-newstyle generated/*-stage* .mhscache .mhscache dist-mcabal Interactive.hs .mhsi lib/*.pkg lib/dist-mcabal mhs.conf *.gcda *.gcno *.profraw
++	rm -rf src/*/*.hi src/*/*.o *.comb *.js *.tmp *~ bin/* libexec/* a.out $(GHCOUTDIR) Tools/*.o Tools/*.hi dist-newstyle generated/*-stage* .mhscache .mhscache.code dist-mcabal Interactive.hs .mhsi lib/*.pkg lib/dist-mcabal mhs.conf *.gcda *.gcno *.profraw
+ 	cd tests; $(MAKE) clean
+ 	-cabal clean
+ 	-git submodule deinit cpphssrc/malcolm-wallace-universe
+@@ -321,11 +321,11 @@ info:	bin/mhs
+ 	bin/mhs -r -itests Info
+ 
+ cachetest:	bin/mhs libexec/cpphs bin/mhseval Example.hs
+-	rm -f .mhscache
++	rm -f .mhscache .mhscache.code
+ 	bin/mhs -CW AllOfLib
+ 	bin/mhs -CR Example && bin/mhseval
+ 	bin/mhs +RTS -v -RTS $(MHSINC) -CR $(MAINMODULE)
+-	rm -f .mhscache
++	rm -f .mhscache .mhscache.code
+ 
+ nfibtest: bin/mhs bin/mhseval
+ 	bin/mhs -itests Nfib && bin/mhseval
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index fcca47d2..b606470b 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -258,6 +258,28 @@ compileModule flags impt mn pathfn file = do
+   cmdl <- liftIO $ evaluate $ compileToCombinators dmdl
+   t5 <- liftIO getTimeMilli
+ 
++  -- Under -fno-code with a writable cache, evict this module's
++  -- combinator bindings to the code sidecar at once and continue
++  -- with the stripped module, so a long -fno-code build (hundreds
++  -- of modules in one invocation) does not retain every module's
++  -- bindings in the cache until the final save.  Nothing else here
++  -- needs the bindings under -fno-code: syms and imported are names
++  -- only, and the returned module is used as an import interface.
++  -- The module is marked pending below, so attachCacheCode loads
++  -- its code back from the sidecar at link time.
++  let evictCode = impt == ImpNormal && noCode flags && writeCache flags
++      insts = [ i | (i, _) <- tBindingsOf cmdl, isInstId i ]
++  -- Force the instance-name list now: left lazy in the cache entry,
++  -- its thunk would keep cmdl's whole bindings list alive.
++  _ <- liftIO $ evaluate (length insts)
++  cmdl' <-
++    if evictCode then do
++      liftIO $ appendCodeRecord mhsVersion (applicativeDo flags) (cacheName flags)
++                   (tModuleName cmdl, tBindingsOf cmdl)
++      return (setBindings cmdl [])
++     else
++      return cmdl
++
+   let tParse = t2 - t1
+       tAbstract = t5 - t4
+       tThis = tParse + tTCDesug + tAbstract
+@@ -273,7 +295,9 @@ compileModule flags impt mn pathfn file = do
+   case impt of
+     ImpNormal -> do
+       hadBoots <- not . null <$> gets getBoots
+-      modify $ workToDone (cmdl, map snd imported, chksum)
++      modify $ workToDoneWithInsts insts (cmdl', map snd imported, chksum)
++      when evictCode $
++        modify $ markPending (tModuleName cmdl')
+       -- Checkpoint the cache mid-build so long .hs-boot builds keep
+       -- their progress if interrupted. saveCache is atomic, so a
+       -- crash can never leave a truncated cache behind.
+@@ -281,13 +305,13 @@ compileModule flags impt mn pathfn file = do
+       when (writeCache flags && null (getBoots c') &&
+             (hadBoots || length (cachedNonPkgModuleNames c') `rem` 120 == 0)) $
+         liftIO $ saveCache mhsVersion (applicativeDo flags) (cacheName flags) (clearWorking c')
+-    ImpBoot   -> modify $ addBoot cmdl
++    ImpBoot   -> modify $ addBoot cmdl'
+   -- It is possible to do a GC with reductions (System.Mem.performGCWithReduction)
+   -- here, after the first module has been compiled.  By then many CAFs and partial
+   -- applications in the compiler have been evaluated, and the GC simplifies them.
+   -- In a self-compile it saves about 0.5% of the instructions, which is too little
+   -- to bother.
+-  return (cmdl, syms, tThis + tImp)
++  return (cmdl', syms, tThis + tImp)
+ 
+ compileModuleP :: Flags -> ImpType -> EModule -> CM ((TModule [LDef], Symbols, [(ImpType, IdentModule)], Time, Time), TCState)
+ compileModuleP = compileModuleWithHeader Nothing
+@@ -700,21 +724,32 @@ loadPkg flags fn = do
+   when (loading flags || verbosityGT flags 0) $
+     liftIO $ putStrLn $ "Loading package " ++ fn
+   pkg <- liftIO $ readSerialized fn
+-  loadPkg' (Just fn) pkg
++  loadPkg' flags (Just fn) pkg
+ 
+-loadPkg' :: Maybe FilePath -> Package -> CM ()
+-loadPkg' mfn pkg = do
++loadPkg' :: Flags -> Maybe FilePath -> Package -> CM ()
++loadPkg' flags mfn pkg = do
+   when (pkgCompiler pkg /= mhsVersion) $
+     mhsError $ "Package compiler version mismatch: file=" ++ fromMaybe (show $ pkgName pkg) mfn ++
+                ", package=" ++ pkgCompiler pkg ++ ", compiler=" ++ mhsVersion
+   modify $ addPackage mfn pkg
++  -- Under -fno-code with a writable cache, evict the package
++  -- modules' bindings to the code sidecar too (all of them, even
++  -- empty ones, so attachPendingCode finds a record for every
++  -- pending module), and strip them from the in-memory cache.
++  -- In a link run they stay in the heap and saveCache appends
++  -- them to the sidecar when the cache is saved.
++  when (noCode flags && writeCache flags) $ do
++    let pmdls = pkgExported pkg ++ pkgOther pkg
++    liftIO $ mapM_ (appendCodeRecord mhsVersion (applicativeDo flags) (cacheName flags))
++                   [ (tModuleName t, tBindingsOf t) | t <- pmdls ]
++    modify $ stripPkgBindings (map tModuleName pmdls)
+ 
+ loadEmbedPkg :: Flags -> BS.ByteString -> CM ()
+ loadEmbedPkg flags bs = do
+   pkg <- liftIO $ readSerializedBS bs
+   when (loading flags || verbosityGT flags 0) $
+     liftIO $ putStrLn $ "Loading embedded package " ++ showIdent (pkgName pkg)
+-  loadPkg' Nothing pkg
++  loadPkg' flags Nothing pkg
+ 
+ -- XXX add function to find&load package from package name
+ 
+diff --git a/src/MicroHs/CompileCache.hs b/src/MicroHs/CompileCache.hs
+index 166d1da3..d82d5a4e 100644
+--- a/src/MicroHs/CompileCache.hs
++++ b/src/MicroHs/CompileCache.hs
+@@ -1,17 +1,18 @@
+ module MicroHs.CompileCache(
+   CModule,
+-  Cache, addWorking, clearWorking, getWorking, emptyCache, deleteFromCache, workToDone, addBoot, getBoots, lookupBoot,
++  Cache, addWorking, clearWorking, getWorking, emptyCache, deleteFromCache, workToDone, workToDoneWithInsts, markPending, addBoot, getBoots, lookupBoot,
+   cachedModules, cachedModuleNames, cachedNonPkgModuleNames,
+   lookupCache, lookupCacheChksum, getImportDeps,
+-  addPackage, getCompMdls, getPathPkgs, getPkgs, getEmbedPkgs,
++  addPackage, stripPkgBindings, getCompMdls, getPathPkgs, getPkgs, getEmbedPkgs,
+   getCacheTables, setCacheTables,
+   saveCache, loadCached, loadCachedIface, attachPendingCode, LoadedCache(..),
++  codeSidecarPath, appendCodeRecord,
+   ) where
+ import qualified Prelude(); import MHSPrelude
+ import qualified Data.ByteString.Char8 as BS
+ import Control.Exception(bracket)
+ import Data.List(foldl')
+-import Data.Maybe(fromMaybe, isJust)
++import Data.Maybe(isJust, isNothing)
+ import MicroHs.Desugar(LDef)
+ import MicroHs.Error(mhsError, mhsErrorLoc)
+ import MicroHs.Expr(IdentModule, getSLoc)
+@@ -19,7 +20,7 @@ import MicroHs.Ident(Ident, showIdent)
+ import qualified MicroHs.IdentMap as M
+ import MicroHs.Package
+ import MicroHs.TypeCheck(TModule(..), GlobTables, emptyGlobTables, mergeGlobTables, deleteModuleGlobTables, isInstId, setBindings)
+-import System.Directory(renameFile)
++import System.Directory(renameFile, removeFile, doesFileExist, getFileSize)
+ import System.IO
+ import System.IO.Serialize
+ import System.IO.MD5(MD5CheckSum)
+@@ -67,13 +68,17 @@ data Cache = Cache {
+   others  :: [TModule [LDef]],          -- invisible package modules
+   pkgs    :: [(Maybe FilePath, Package)], -- loaded packages, no filename for embedded
+   tables  :: GlobTables,                -- glbals, e.g., instances
+-  pending :: [IdentModule]              -- modules loaded from disk whose combinator
++  pending :: [IdentModule],             -- modules loaded from disk whose combinator
+                                       -- code is not yet in the heap (see cacheFormat)
++  sidecarLen :: Int                     -- committed byte size of <cache>.code when
++                                      -- this cache was saved (0 = no sidecar);
++                                      -- bytes past it are uncommitted appends
++                                      -- from an interrupted run and are never read
+   }
+ --  deriving (Show)
+ 
+ instance NFData Cache where
+-  rnf (Cache a b c d e f g) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e `seq` rnf f `seq` rnf g
++  rnf (Cache a b c d e f g h) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e `seq` rnf f `seq` rnf g `seq` rnf h
+ 
+ forceCache :: Cache -> Cache
+ forceCache c = force c
+@@ -86,7 +91,7 @@ setCacheTables ct c = c{ tables = ct }
+ 
+ emptyCache :: Cache
+ emptyCache =
+-  Cache { working = [], boots = [], cache = M.empty, others = [], pkgs = [], tables = emptyGlobTables, pending = [] }
++  Cache { working = [], boots = [], cache = M.empty, others = [], pkgs = [], tables = emptyGlobTables, pending = [], sidecarLen = 0 }
+ 
+ -- Remove a module from the cache, and what it added to the global tables,
+ -- so that, e.g., its instances are not used by the modules compiled after it.
+@@ -125,13 +130,25 @@ addWorking mn c =
+         c{ working = mn : ws }
+ 
+ workToDone :: CModule -> Cache -> Cache
+-workToDone (t, i, k) c@(Cache{ working = _mn:ws, boots = bs, cache = m }) =
+-  c{ working = ws, boots = filter ((/= mn) . fst) bs, cache = M.insert mn (CompMdl t i k (instIdsOf t)) m
++workToDone cm@(t, _, _) c = workToDoneWithInsts (instIdsOf t) cm c
++
++-- workToDone with caller-supplied instance binding names.  Needed when
++-- the module's bindings have been evicted to the code sidecar before
++-- insertion (see Compile.hs): the stripped module no longer carries
++-- the instance names instIdsOf would recover from its bindings.
++workToDoneWithInsts :: [Ident] -> CModule -> Cache -> Cache
++workToDoneWithInsts insts (t, i, k) c@(Cache{ working = _mn:ws, boots = bs, cache = m }) =
++  c{ working = ws, boots = filter ((/= mn) . fst) bs, cache = M.insert mn (CompMdl t i k insts) m
+    , pending = filter (/= mn) (pending c) }
+   -- The identifier in _mn is from the place of use (=import), but we want the cache
+   -- to contain the identifier from the place of definition.
+   where mn = tModuleName t
+-workToDone _ _ = undefined
++workToDoneWithInsts _ _ _ = undefined
++
++-- Mark a module's code as not in the heap: its bindings live only in
++-- the code sidecar (appendCodeRecord) until attachPendingCode runs.
++markPending :: IdentModule -> Cache -> Cache
++markPending mn c = c{ pending = if mn `elem` pending c then pending c else mn : pending c }
+ 
+ cachedModules :: Cache -> [TModule [LDef]]
+ cachedModules c = others c ++ (map tModuleOf . M.elems . cache) c
+@@ -163,6 +180,9 @@ getPkgs = map snd . pkgs
+ getEmbedPkgs :: Cache -> [Package]
+ getEmbedPkgs ch = [ p | (Nothing, p) <- pkgs ch ]
+ 
++-- Force each PkgMdl's instIdsOf list here: left lazy, the thunk keeps
++-- the package module's full bindings graph alive even after the module
++-- is stripped/evicted (stripPkgBindings).
+ addPackage :: Maybe FilePath -> Package -> Cache -> Cache
+ addPackage mf p c = c{
+   pkgs = (mf, p) : pkgs c,
+@@ -172,38 +192,60 @@ addPackage mf p c = c{
+   pending = [ mn | mn <- pending c, not (isJust (M.lookup mn pkgSet)) ]
+   }
+   where
+-    ins t = M.insert (tModuleName t) (PkgMdl t (instIdsOf t))
++    ins t = M.insert (tModuleName t) (PkgMdl t (force (instIdsOf t)))
+     pkgSet = M.fromList [ (mn, ()) | mn <- packageModules p ]
+ 
+ -- The cache file starts with a line that says which compiler wrote it,
+--- followed by two serialized sections.  Deserializing does no type checking,
+--- so a cache written by another compiler, where the types can differ,
+--- must not be read.
++-- followed by the length of, and then, the serialized interface cache.
++-- Deserializing does no type checking, so a cache written by another
++-- compiler, where the types can differ, must not be read.
+ -- Change cacheFormat when the layout of the cache changes.
+ --
+--- Section 1 is the interface cache: every TModule with its combinator
+--- bindings stripped to [], including the copies inside Package records
+--- (which previously duplicated every package module's code on disk).
+--- Section 2 is the code section: [(module name, combinator bindings)]
+--- for every cached module, exactly once.
++-- The interface cache contains every TModule with its combinator
++-- bindings stripped to [], including the copies inside Package
++-- records.  The combinator code itself lives in a sidecar file,
++-- <cache>.code (codeSidecarPath): an append-only sequence of framed
++-- records, one per module compilation,
++--   <len>\n<serialized (module name, combinator bindings)>
++-- preceded by a one-line header naming the compiler, its "A"/"M"
++-- (ApplicativeDo or not) flavour, and the cache format.  A later
++-- record for a module supersedes earlier ones, so recompiled
++-- (invalidated) modules need no rewriting of the sidecar.
++--
++-- Loading a cache deserializes the interface section only.  The
++-- modules it contains are recorded in the pending field, and their
++-- code is streamed from the sidecar (attachPendingCode) only when
++-- code is actually needed, at link/gather time.  In particular a
++-- -fno-code run never deserializes any combinator code into the
++-- typechecker heap.
++--
++-- During a -fno-code run each freshly compiled module's bindings are
++-- appended to the sidecar and evicted from the in-memory cache at
++-- once (Compile.hs), marked pending, so the heap does not retain
++-- every module compiled in the session.  Saving the cache therefore
++-- never reads the sidecar back: it appends records for modules whose
++-- code is only in the heap (fresh/package modules of a link run),
++-- then writes the small interface file atomically.  Pending modules'
++-- records stay in the sidecar untouched, so a checkpoint save during
++-- a -fno-code run cannot discard code that only exists on disk.
+ --
+--- Loading a cache deserializes section 1 only.  The modules it contains
+--- are recorded in the pending field, and their code is read from
+--- section 2 (attachPendingCode) only when code is actually needed, at
+--- link/gather time.  In particular a -fno-code run never deserializes
+--- any combinator code into the typechecker heap, which is what used
+--- to keep the whole (hundreds of MB) cache graph live for the process.
+--- A final link run (no -fno-code) attaches the code after type
+--- checking, before the bindings are gathered for linking, and does
+--- not recompile any module whose interface was loaded.
++-- If the interface file is missing or was written by another
++-- compiler, or the sidecar is missing/has the wrong header while
++-- modules are pending, the cache is rejected (OtherCompiler) and
++-- any stale sidecar is removed, so stale records from an old
++-- compiler version never accumulate into a fresh cache.
+ --
+--- When saving, modules still pending (loaded from disk, code not in
+--- the heap) take their bindings from the previous file's code section,
+--- so a checkpoint save during a -fno-code run cannot discard code
+--- that only exists on disk.  Freshly compiled modules are never
+--- pending, so their new bindings always win.
++-- The Cache's sidecarLen field (format 6) records the exact byte
++-- size of <cache>.code at the moment saveCache committed the
++-- interface file (0 when there is no sidecar).  Appends made during
++-- a run only become committed when a later saveCache succeeds, so
++-- an interrupted run can leave uncommitted trailing records past
++-- sidecarLen.  Loading rejects any cache whose sidecar size differs
++-- from sidecarLen (OtherCompiler, sidecar removed, rebuilt from
++-- source), and attachPendingCode reads at most sidecarLen bytes, so
++-- uncommitted records are never mixed into a later cache.
+ cacheFormat :: Int
+-cacheFormat = 4
++cacheFormat = 6
+ 
+ -- The first line of the cache file, for a compiler version and CLI default.
+ cacheHeaderString :: String -> Bool -> String
+@@ -214,7 +256,35 @@ cacheHeaderString version appDo =
+ cacheHeader :: String -> Bool -> BS.ByteString
+ cacheHeader version appDo = BS.pack (cacheHeaderString version appDo ++ "\n")
+ 
+-type CodeSection = [(IdentModule, [LDef])]
++-- The combinator-code sidecar of a cache file.
++codeSidecarPath :: FilePath -> FilePath
++codeSidecarPath fn = fn ++ ".code"
++
++-- The first line of the sidecar file.
++codeHeaderString :: String -> Bool -> String
++codeHeaderString version appDo =
++  version ++ (if appDo then "A" else "M") ++ show cacheFormat
++
++codeHeader :: String -> Bool -> BS.ByteString
++codeHeader version appDo = BS.pack (codeHeaderString version appDo ++ "\n")
++
++isDigit09 :: Char -> Bool
++isDigit09 c = c >= '0' && c <= '9'
++
++-- Parse a decimal length line (digits then newline), rejecting empty,
++-- non-digit, unterminated, and overflowing values.
++parseLenLine :: String -> Maybe Int
++parseLenLine [] = Nothing
++parseLenLine ds
++  | last ds /= '\n' = Nothing
++  | null digs = Nothing
++  | not (all isDigit09 digs) = Nothing
++  | otherwise = foldl' step (Just 0) digs
++  where
++    digs = init ds
++    step acc c = acc >>= \ a ->
++      let d = fromEnum c - fromEnum '0'
++      in  if a <= (maxBound - d) `quot` 10 then Just (a * 10 + d) else Nothing
+ 
+ stripTm :: TModule [LDef] -> TModule [LDef]
+ stripTm tm = setBindings tm []
+@@ -223,19 +293,22 @@ stripEntry :: CacheEntry -> CacheEntry
+ stripEntry (CompMdl t i k is) = CompMdl (stripTm t) i k is
+ stripEntry (PkgMdl t is) = PkgMdl (stripTm t) is
+ 
++-- Force the stripped package: left lazy, the map stripTm thunks
++-- keep the original package combinator graphs alive in the cache.
+ stripPkg :: Package -> Package
+-stripPkg p = p{ pkgExported = map stripTm (pkgExported p), pkgOther = map stripTm (pkgOther p) }
++stripPkg p = force p{ pkgExported = map stripTm (pkgExported p), pkgOther = map stripTm (pkgOther p) }
+ 
+-stripCacheForSave :: Cache -> Cache
+-stripCacheForSave c = c{
++stripCacheForSave :: Int -> Cache -> Cache
++stripCacheForSave slen c = c{
+   cache = M.fromList [ (k, stripEntry e) | (k, e) <- M.toList (cache c) ],
+   others = map stripTm (others c),
+   pkgs = [ (mf, stripPkg p) | (mf, p) <- pkgs c ],
+-  pending = []
++  pending = [],
++  sidecarLen = slen
+   }
+ 
+ -- Names of all modules in a stripped cache loaded from disk: their
+--- code lives only in the code section until attachPendingCode runs.
++-- code lives only in the code sidecar until attachPendingCode runs.
+ -- Package module names can duplicate cache keys, so go through a set.
+ pendingNames :: Cache -> [IdentModule]
+ pendingNames c =
+@@ -245,32 +318,89 @@ pendingNames c =
+       M.keys (cache c) ++ map tModuleName (others c) ++
+       concatMap packageModules (map snd (pkgs c))
+ 
+--- The code section to write for a cache: in-heap bindings for modules
+--- that have them, preserved on-disk bindings for pending modules.
+-codeSectionFor :: Cache -> CodeSection -> CodeSection
+-codeSectionFor c oldCodes =
+-  let old = M.fromList oldCodes
+-      pendSet = M.fromList [ (mn, ()) | mn <- pending c ]
+-      one tm =
+-        let mn = tModuleName tm
+-        in  (mn, case tBindingsOf tm of
+-                   defs@(_:_) -> defs
+-                   [] | isJust (M.lookup mn pendSet) -> fromMaybe [] (M.lookup mn old)
+-                      | otherwise -> [])
+-      ins m tm =
+-        let (mn, defs) = one tm
+-        in  M.insertWith (\ _new old -> old) mn defs m
+-  in  M.toList (foldl' ins M.empty (cachedModules c))
++-- Evict the named package modules' bindings from the in-memory
++-- cache (their code must already have been appended to the sidecar
++-- with appendCodeRecord), marking them pending like cache-loaded
++-- modules.  Instance names stay in the CacheEntry, so the modules
++-- can still be invalidated correctly while stripped.
++stripPkgBindings :: [IdentModule] -> Cache -> Cache
++stripPkgBindings mns c =
++  force strippedCache `seq`
++  force strippedOthers `seq`
++  force strippedPkgs `seq`
++  c{ cache = strippedCache,
++     others = strippedOthers,
++     pkgs = strippedPkgs,
++     pending = foldl' insPending (pending c) mns
++   }
++  where
++    -- Forcing the stripped structures above (rather than storing lazy
++    -- map stripTm/stripNamed thunks) severs the original package
++    -- combinator graphs: the stripped copies reference no bindings.
++    strippedCache = foldl' insEntry (cache c) mns
++    strippedOthers = map stripTm (others c)
++    strippedPkgs = [ (mf, force p{ pkgExported = map stripNamed (pkgExported p)
++                                  , pkgOther = map stripNamed (pkgOther p) })
++                   | (mf, p) <- pkgs c ]
++    nameSet = M.fromList [ (mn, ()) | mn <- mns ]
++    stripNamed tm = if isJust (M.lookup (tModuleName tm) nameSet) then stripTm tm else tm
++    insEntry m mn = case M.lookup mn m of
++                      Just (PkgMdl t is) -> M.insert mn (force (PkgMdl (stripTm t) (force is))) m
++                      _ -> m
++    insPending ps mn = if mn `elem` ps then ps else mn : ps
++
++-- Remove a cache's sidecar file, quietly.  Used when an interface
++-- cache is missing or rejected, so no stale records survive into a
++-- cache written by a different compiler.
++removeSidecarQuiet :: FilePath -> IO ()
++removeSidecarQuiet fn =
++  catch (do exists <- doesFileExist (codeSidecarPath fn)
++            if exists then removeFile (codeSidecarPath fn) else return ())
++        (\ (_ :: SomeException) -> return ())
++
++-- Does the sidecar of this cache start with our header line?
++checkSidecarHeader :: String -> Bool -> FilePath -> IO Bool
++checkSidecarHeader version appDo fn =
++  catch (bracket (openBinaryFile (codeSidecarPath fn) ReadMode) hClose $ \ h -> do
++           line <- takeLineChars (length expect + 1) h
++           return (line == expect ++ "\n"))
++        (\ (_ :: SomeException) -> return False)
++  where
++    expect = codeHeaderString version appDo
++
++-- Byte size of the cache's sidecar, Nothing when it does not exist.
++sidecarSize :: FilePath -> IO (Maybe Integer)
++sidecarSize fn =
++  catch (Just <$> getFileSize (codeSidecarPath fn))
++        (\ (_ :: SomeException) -> return Nothing)
++
++-- Append one module's bindings to the cache's code sidecar,
++-- creating the file with its header when it is missing or does not
++-- start with our header (a stale sidecar of another compiler is
++-- rewritten from scratch).  The handle is always closed, including
++-- on exceptions.  One module's bindings are a few MB at most, so
++-- serializing a single record to a ByteString to frame its length
++-- is cheap.
++appendCodeRecord :: String -> Bool -> FilePath -> (IdentModule, [LDef]) -> IO ()
++appendCodeRecord version appDo fn rec = do
++  bs <- writeSerializedBS (force rec)
++  ok <- checkSidecarHeader version appDo fn
++  bracket (openBinaryFile (codeSidecarPath fn) (if ok then AppendMode else WriteMode)) hClose $ \ h -> do
++    if ok then return () else BS.hPut h (codeHeader version appDo)
++    BS.hPut h (BS.pack (show (BS.length bs) ++ "\n"))
++    BS.hPut h bs
+ 
+ -- Attach on-disk code to the pending modules of a cache.
+-attachCodeSection :: CodeSection -> Cache -> Cache
+-attachCodeSection codes c =
++attachCodeSection :: M.Map [LDef] -> Cache -> Cache
++attachCodeSection cmap0 c =
+   let pendSet = M.fromList [ (mn, ()) | mn <- pending c ]
+-      wanted = [ (mn, defs) | (mn, defs) <- codes, isJust (M.lookup mn pendSet) ]
++      wanted = [ (mn, defs) | (mn, defs) <- M.toList cmap0, isJust (M.lookup mn pendSet) ]
+       cmap = M.fromList wanted
+-      attachTm tm = case M.lookup (tModuleName tm) cmap of
+-                      Just defs -> setBindings tm defs
+-                      Nothing -> tm
++      attachTm tm
++        | isNothing (M.lookup (tModuleName tm) pendSet) = tm
++        | otherwise = case M.lookup (tModuleName tm) cmap of
++                        Just defs -> setBindings tm defs
++                        Nothing -> tm
+       insEntry (mn, defs) m = case M.lookup mn m of
+         Just (CompMdl t i k is) -> M.insert mn (CompMdl (setBindings t defs) i k is) m
+         Just (PkgMdl t is) -> M.insert mn (PkgMdl (setBindings t defs) is) m
+@@ -302,90 +432,102 @@ readHeaderAndLen version appDo h =
+              return Nothing
+             else do
+              lenLine <- takeLineChars 32 h
+-             return (parseLen lenLine))
++             return (parseLenLine lenLine))
+         (\ (_ :: SomeException) -> return Nothing)
+   where
+     expect = cacheHeaderString version appDo
+-    isDigit09 c = c >= '0' && c <= '9'
+-    fromChar09 c = fromEnum c - fromEnum '0'
+-    parseLen [] = Nothing
+-    parseLen ds
+-      | last ds /= '\n' = Nothing
+-      | null digs = Nothing
+-      | not (all isDigit09 digs) = Nothing
+-      | otherwise = foldl' step (Just 0) digs
+-      where
+-        digs = init ds
+-        step acc c = acc >>= \ a ->
+-          let d = fromChar09 c
+-          in  if a <= (maxBound - d) `quot` 10 then Just (a * 10 + d) else Nothing
+-
+--- Skip n bytes in small chunks, without allocating the whole
+--- section in RAM just to discard it.  (MicroHs's System.IO has no
+--- hSeek, so chunked skipping is the portable way to pass over the
+--- interface section.)  Stops early at EOF.
+-skipBytes :: Handle -> Int -> IO ()
+-skipBytes _ 0 = return ()
+-skipBytes hin n = do
+-  chunk <- BS.hGet hin (min 65536 n)
+-  if BS.length chunk == 0 then
+-    return ()
+-  else
+-    skipBytes hin (n - BS.length chunk)
+-
+--- Read only the code section of a cache file, skipping over the
+--- interface section bytes without deserializing them into the heap.
+--- Nothing when there is no file or the header does not match.
+--- The handle is always closed, including on exceptions.
+-readCodeSection :: String -> Bool -> FilePath -> IO (Maybe CodeSection)
+-readCodeSection version appDo fn =
+-  catch (bracket (openBinaryFile fn ReadMode) hClose $ \ hin -> do
+-           mlen <- readHeaderAndLen version appDo hin
+-           case mlen of
+-             Nothing ->
+-               return Nothing
+-             Just len -> do
+-               skipBytes hin len
+-               bs <- BS.hGetContents hin   -- reads to EOF and closes the handle
+-               catch (Just <$> readSerializedBS bs)
+-                     (\ (_ :: SomeException) -> return Nothing))
+-        (\ (_ :: SomeException) -> return Nothing)
+ 
+--- Write the cache atomically: fully write a temporary file, then
+--- rename it over the destination, so an interrupt or crash can never
+--- leave a truncated cache behind.  Each section is one self-contained
+--- serialized blob (the serializer reads exactly one value per stream,
+--- so two values cannot share a handle); the header line is followed
+--- by the interface blob length as a decimal line, then the interface
+--- blob, then the code blob to end of file.
++-- Read one line (including its newline); Nothing at a clean EOF
++-- before any character.  A partial line at EOF is returned without
++-- the newline, which parseLenLine then rejects.
++readLineOrEOF :: Handle -> IO (Maybe String)
++readLineOrEOF h = go []
++  where
++    go acc =
++      catch (do c <- hGetChar h
++                if c == '\n' then return (Just (reverse ('\n' : acc))) else go (c : acc))
++            (\ (_ :: SomeException) -> return (if null acc then Nothing else Just (reverse acc)))
++
++-- Stream the code sidecar of a cache: validate the header, then
++-- read framed records one at a time under bracket, keeping only the
++-- last record per module in the map.  At most limit bytes are read
++-- (the committed sidecarLen recorded in the cache at save time):
++-- trailing uncommitted records appended by an interrupted run past
++-- limit are never read, and EOF before limit bytes are consumed
++-- fails cleanly.  Nothing when the file is missing, the header does
++-- not match, a length line is malformed, a record is truncated, or
++-- a record does not deserialize.  The handle is always closed,
++-- including on exceptions.
++readSidecarCodes :: String -> Bool -> Int -> FilePath -> IO (Maybe (M.Map [LDef]))
++readSidecarCodes version appDo limit fn =
++  catch (bracket (openBinaryFile (codeSidecarPath fn) ReadMode) hClose $ \ h -> do
++           line <- takeLineChars (length expect + 1) h
++           if line /= expect ++ "\n" then
++             return Nothing
++            else
++             loop h (limit - length line) M.empty)
++        (\ (_ :: SomeException) -> return Nothing)
++  where
++    expect = codeHeaderString version appDo
++    loop _ 0 m = return (Just m)
++    loop _ n _ | n < 0 = return Nothing
++    loop h n m = do
++      ml <- readLineOrEOF h
++      case ml of
++        Nothing -> return Nothing
++        Just l
++          | length l > n -> return Nothing
++          | otherwise ->
++            case parseLenLine l of
++              Nothing -> return Nothing
++              Just len
++                | len > n - length l -> return Nothing
++                | otherwise -> do
++                  bs <- BS.hGet h len
++                  if BS.length bs /= len then
++                    return Nothing
++                   else do
++                    mrec <- catch (Just <$> readSerializedBS bs)
++                                  (\ (_ :: SomeException) -> return Nothing)
++                    case mrec of
++                      Nothing -> return Nothing
++                      Just (mn, defs) -> loop h (n - length l - len) (M.insert mn defs m)
++
++-- Save the cache.  Modules whose code exists only in the heap
++-- (freshly compiled or package modules of a link run: not pending)
++-- have their bindings appended to the code sidecar first, so the
++-- stripped interface written afterwards never loses code.  Pending
++-- modules' records are already in the sidecar and are left
++-- untouched: saveCache never reads, decodes, or rewrites the
++-- sidecar (appendCodeRecord only ever appends).  Note that a
++-- checkpoint save during a link run re-appends the still-in-heap
++-- modules; duplicate records are harmless, last one wins.
++--
++-- The interface file is written atomically: fully write a temporary
++-- file, then rename it over the destination, so an interrupt or
++-- crash can never leave a truncated cache behind.  It holds the
++-- header line, the interface blob length as a decimal line, then
++-- the interface blob to end of file.
+ saveCache :: String -> Bool -> FilePath -> Cache -> IO ()
+ saveCache version appDo fn cash = do
+-  oldCodes <-
+-    if null (pending cash) then
+-      return []
+-    else do
+-      mold <- readCodeSection version appDo fn
+-      case mold of
+-        Just codes -> return codes
+-        Nothing ->   -- pending modules have no code anywhere else; losing
+-                     -- it silently would corrupt every later link run
+-          mhsError $ "cache code section missing or unreadable in " ++ fn ++
+-                     " while saving cache with pending modules" ++
+-                     " (cache file deleted or replaced since it was loaded)"
+-  let tmp = fn ++ ".tmp"
+-      codes = codeSectionFor cash oldCodes
+-  ifaceBS <- writeSerializedBS (forceCache (stripCacheForSave cash))
++  let pendSet = M.fromList [ (mn, ()) | mn <- pending cash ]
++      fresh = [ (tModuleName tm, tBindingsOf tm)
++              | tm <- cachedModules cash
++              , isNothing (M.lookup (tModuleName tm) pendSet) ]
++  mapM_ (appendCodeRecord version appDo fn) fresh
++  -- Record the exact committed sidecar size in the interface being
++  -- written: appends above (and any eviction appends during the run
++  -- that this save now commits) are included, nothing past it is.
++  msz <- sidecarSize fn
++  let slen = case msz of
++               Just sz | sz <= toInteger (maxBound :: Int) -> fromInteger sz
++               _ -> 0
++      tmp = fn ++ ".tmp"
++  ifaceBS <- writeSerializedBS (forceCache (stripCacheForSave slen cash))
+   bracket (openBinaryFile tmp WriteMode) hClose $ \ h -> do
+     BS.hPut h (cacheHeader version appDo)
+     BS.hPut h (BS.pack (show (BS.length ifaceBS) ++ "\n"))
+     BS.hPut h ifaceBS
+-    -- Force the code section before serializing (writeSerializedBS /
+-    -- hSerialize do not force their argument): serializing the raw
+-    -- thunk would capture the whole unstripped cache graph, including
+-    -- unforced bindings and cyclic combinator knots, and hang or blow
+-    -- up the cache.  Streaming straight to h also avoids holding both
+-    -- blobs in RAM at once.
+-    hSerialize h (force codes)
+   renameFile tmp fn
+ 
+ data LoadedCache
+@@ -400,22 +542,48 @@ loadCachedIface :: String -> Bool -> FilePath -> IO LoadedCache
+ loadCachedIface version appDo fn = do
+   mhin <- openBinaryFileM fn ReadMode
+   case mhin of
+-    Nothing -> return NoCacheFile
++    Nothing -> do
++      removeSidecarQuiet fn
++      return NoCacheFile
+     Just hin ->
+       catch (bracket (return hin) hClose $ \ h -> do
+                mlen <- readHeaderAndLen version appDo h
+                case mlen of
+-                 Nothing -> return OtherCompiler
++                 Nothing -> do
++                   removeSidecarQuiet fn
++                   return OtherCompiler
+                  Just len -> do
+                    bs <- BS.hGet h len
+-                   if BS.length bs /= len then
++                   if BS.length bs /= len then do
++                     removeSidecarQuiet fn
+                      return OtherCompiler
+                     else do
+                      c <- readSerializedBS bs
+-                     return (LoadedCache c{ pending = pendingNames c }))
+-            (\ (_ :: SomeException) -> return OtherCompiler)
+-
+--- Load a cache and attach its code section immediately.
++                     let pend = pendingNames c
++                     msz <- sidecarSize fn
++                     -- The sidecar must be exactly the committed size
++                     -- recorded at save time: a larger file holds
++                     -- uncommitted records from an interrupted run
++                     -- (never mix them in), a missing/shorter one is
++                     -- truncated.  Either way reject and remove it.
++                     if not (sidecarLen c >= 0) ||
++                        msz /= (if sidecarLen c == 0 then Nothing else Just (toInteger (sidecarLen c))) then do
++                       removeSidecarQuiet fn
++                       return OtherCompiler
++                      else if null pend then
++                       return (LoadedCache c)
++                      else do
++                       ok <- checkSidecarHeader version appDo fn
++                       if ok then
++                         return (LoadedCache c{ pending = pend })
++                        else do
++                         removeSidecarQuiet fn
++                         return OtherCompiler)
++            (\ (_ :: SomeException) -> do
++               removeSidecarQuiet fn
++               return OtherCompiler)
++
++-- Load a cache and attach its code sidecar immediately.
+ loadCached :: String -> Bool -> FilePath -> IO LoadedCache
+ loadCached version appDo fn = do
+   lc <- loadCachedIface version appDo fn
+@@ -423,19 +591,27 @@ loadCached version appDo fn = do
+     LoadedCache c -> LoadedCache <$> attachPendingCode version appDo fn c
+     other -> return other
+ 
+--- Read the code section of the cache file and attach the bindings of
+--- all pending modules to the cache.  A no-op when nothing is pending.
+--- It is an error if a cache with pending modules has no readable
+--- code section: linking with missing combinators must fail loudly
+--- rather than silently produce an incomplete program.
++-- Stream the code sidecar of the cache file and attach the bindings
++-- of all pending modules to the cache.  A no-op when nothing is
++-- pending.  It is an error if a cache with pending modules has no
++-- readable sidecar, or no record for some pending module: linking
++-- with missing combinators must fail loudly rather than silently
++-- produce an incomplete program.
+ attachPendingCode :: String -> Bool -> FilePath -> Cache -> IO Cache
+ attachPendingCode version appDo fn c
+   | null (pending c) = return c
+   | otherwise = do
+-      mcodes <- readCodeSection version appDo fn
+-      case mcodes of
++      mcmap <- readSidecarCodes version appDo (sidecarLen c) fn
++      case mcmap of
+         Nothing ->
+-          mhsError $ "cache code section missing or unreadable in " ++ fn ++
+-                     " (truncated cache, or cache file copied without its code section)"
+-        Just codes ->
+-          return (attachCodeSection codes c)
++          mhsError $ "cache code sidecar missing or unreadable in " ++ codeSidecarPath fn ++
++                     " (truncated cache, or cache file copied without its code sidecar)"
++        Just cmap ->
++          let missing = [ mn | mn <- pending c, isNothing (M.lookup mn cmap) ]
++          in  if null missing then
++                return (attachCodeSection cmap c)
++               else
++                mhsError $ "cache code sidecar " ++ codeSidecarPath fn ++
++                           " has no code record for pending module(s) " ++
++                           show (map showIdent missing) ++
++                           " (cache file copied without its code sidecar, or sidecar truncated)"
+diff --git a/tests/Makefile b/tests/Makefile
+index 53c37d31..26158550 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -5,12 +5,12 @@ TMHS=$(MHS) $(MHSTARGET) $(MHSOUTPUT)
+ EVAL=../bin/mhseval +RTS -H1M -RTS
+ TESTER=../bin/tester
+ .PHONY: test nfib clean errtest alltest cache info
+-.PHONY: testpreprocessorpaths testcpphost testcacheinstance
++.PHONY: testpreprocessorpaths testcpphost testcacheinstance testcachesidecar
+ 
+-alltest: info cache test errtest testforimp testfordynamic testforimpforall testffiname testforexp testforimpexp testapplysp testpipenonblockio testpreprocessorpaths testcpphost testcacheinstance
++alltest: info cache test errtest testforimp testfordynamic testforimpforall testffiname testforexp testforimpexp testapplysp testpipenonblockio testpreprocessorpaths testcpphost testcacheinstance testcachesidecar
+ 
+ cache:
+-	rm -f .mhscache
++	rm -f .mhscache .mhscache.code
+ 	MHSDIR=.. $(TMHS) -CW AllOfLib
+ 
+ info:
+@@ -32,6 +32,9 @@ testcpphost:
+ testcacheinstance:
+ 	sh cache-instance.sh $(TMHS)
+ 
++testcachesidecar:
++	sh cache-sidecar.sh $(TMHS)
++
+ testforimp:
+ 	$(TMHS) ForeignC -of.exe && ./f.exe > ForeignC.out && diff ForeignC.ref ForeignC.out
+ 
+@@ -89,4 +92,4 @@ nfib:
+ 
+ clean:
+ 	rm -rf cdtest.tmp
+-	rm -f *.out *.tmp *.js *.exe *.so a.out *_stub.h .mhscache
++	rm -f *.out *.tmp *.js *.exe *.so a.out *_stub.h .mhscache .mhscache.code
+diff --git a/tests/cache-sidecar.sh b/tests/cache-sidecar.sh
+new file mode 100644
+index 00000000..90ea111d
+--- /dev/null
++++ b/tests/cache-sidecar.sh
+@@ -0,0 +1,70 @@
++#!/bin/sh
++# Check the append-only <cache>.code sidecar: a -fno-code run creates
++# it alongside the interface cache, a recompile appends a superseding
++# record (last record wins at link time), a link run against the
++# cache produces a working binary, and a missing sidecar makes the
++# cache be rejected and rebuilt rather than silently losing code.
++# Run from tests, with the compiler (and optional compiler flags) as arguments.
++set -eu
++root=$(cd .. && pwd)
++compiler=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
++shift
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT HUP INT TERM
++cd "$work"
++export MHSDIR="$root"
++cache="$work/sc.mhscache"
++
++cat > Hello.hs <<'EOM'
++module Hello(main) where
++main :: IO ()
++main = putStrLn "hello1"
++EOM
++
++# Step A: -fno-code creates both the interface cache and the sidecar.
++"$compiler" "$@" -fno-code -C"$cache" Hello >/dev/null
++test -s "$cache"
++test -s "$cache.code"
++size1=$(wc -c < "$cache.code")
++
++# Step B: change the module and recompile -fno-code against the same
++# cache.  The sidecar must grow (append-only), not be rewritten.
++cat > Hello.hs <<'EOM'
++module Hello(main) where
++main :: IO ()
++main = putStrLn "hello2"
++EOM
++"$compiler" "$@" -fno-code -C"$cache" Hello >/dev/null
++size2=$(wc -c < "$cache.code")
++test "$size2" -gt "$size1"
++
++# Step C: link against the cache; the last record for Hello wins.
++"$compiler" "$@" -C"$cache" -o "$work/sc-bin" Hello >/dev/null
++out=$("$work/sc-bin")
++test "$out" = "hello2" || { echo "cache-sidecar: expected hello2, got: $out"; exit 1; }
++
++# Step D: without its sidecar the cache is rejected and rebuilt from
++# source, recreating the sidecar, instead of losing code silently.
++rm -f "$cache.code"
++"$compiler" "$@" -fno-code -C"$cache" Hello >/dev/null
++test -s "$cache.code"
++"$compiler" "$@" -C"$cache" -o "$work/sc-bin2" Hello >/dev/null
++out=$("$work/sc-bin2")
++test "$out" = "hello2" || { echo "cache-sidecar: after rebuild expected hello2, got: $out"; exit 1; }
++
++# Step E: uncommitted trailing bytes past the committed sidecarLen
++# (as left by an interrupted append) must never be read or mixed
++# into a later cache: the cache is rejected, the sidecar removed,
++# and the module rebuilt from source.
++printf '999999\nGARBAGE-NOT-A-RECORD' >> "$cache.code"
++cat > Hello.hs <<'EOM'
++module Hello(main) where
++main :: IO ()
++main = putStrLn "hello3"
++EOM
++"$compiler" "$@" -fno-code -C"$cache" Hello >/dev/null
++"$compiler" "$@" -C"$cache" -o "$work/sc-bin3" Hello >/dev/null
++out=$("$work/sc-bin3")
++test "$out" = "hello3" || { echo "cache-sidecar: after trailing-bytes rebuild expected hello3, got: $out"; exit 1; }
++
++echo "cache-sidecar: ok"
+-- 
+2.56.1
+

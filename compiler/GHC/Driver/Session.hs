@@ -657,7 +657,7 @@ setPrelinkArchiveThreshold str d =
   where
     parseSize :: String -> Either String Word64
     parseSize s =
-      let (numStr, suffix) = span (\c -> c `elem` "0123456789") s
+      let (numStr, suffix) = span (\c -> c `elem` ("0123456789" :: String)) s
       in case reads numStr of
            [(n, "")] ->
              case map toLower suffix of
@@ -881,6 +881,7 @@ parseDynamicFilePragma = parseDynamicFlagsFull flagsDynamic False
 
 newtype CmdLineP s a = CmdLineP (forall m. (Monad m) => StateT s m a)
   deriving (Functor)
+
 
 instance Monad (CmdLineP s) where
     CmdLineP k >>= f = CmdLineP (k >>= \x -> case f x of CmdLineP g -> g)
@@ -3206,7 +3207,7 @@ exposePackage' p dflags
 
 parsePackageArg :: ReadP PackageArg
 parsePackageArg =
-    fmap PackageArg (munch1 (\c -> isAlphaNum c || c `elem` ":-_."))
+    fmap PackageArg (munch1 (\c -> isAlphaNum c || c `elem` (":-_." :: String)))
 
 parseUnitArg :: ReadP PackageArg
 parseUnitArg =
@@ -3957,8 +3958,17 @@ decodeSize str
         n      = readRational m
         pred c = isDigit c || c == '.'
 
+#if defined(__MHS__)
+-- MicroHs stage1 links no RTS with heap-size/timing-stats hooks. These are
+-- best-effort driver hints, so plain no-ops preserve behaviour.
+setHeapSize :: Int -> IO ()
+setHeapSize _ = return ()
+enableTimingStats :: IO ()
+enableTimingStats = return ()
+#else
 foreign import ccall unsafe "setHeapSize"       setHeapSize       :: Int -> IO ()
 foreign import ccall unsafe "enableTimingStats" enableTimingStats :: IO ()
+#endif
 
 outputFile :: DynFlags -> Maybe String
 outputFile dflags

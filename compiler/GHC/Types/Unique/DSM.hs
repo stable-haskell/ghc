@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE UnboxedTuples, PatternSynonyms, DerivingVia #-}
 module GHC.Types.Unique.DSM
   (
@@ -165,7 +166,13 @@ instance MonadGetUnique USM.UniqSM where
 -- uniq supply over a Monad. Specifically, it is used in the `Stream` of Cmm
 -- decls.
 newtype UniqDSMT m result = UDSMT' (DUniqSupply -> m (result, DUniqSupply))
+#if defined(__MHS__)
+-- MicroHs cannot derive Functor here: the supply arrow needs Functor m.
+instance Functor m => Functor (UniqDSMT m) where
+  fmap f (UDSMT' g) = UDSMT' $ \s -> fmap (\(a, s') -> (f a, s')) (g s)
+#else
   deriving (Functor)
+#endif
 
 -- Similar to GHC.Utils.Monad.State.Strict, using Note [The one-shot state monad trick]
 -- Using the one-shot trick is necessary for performance.

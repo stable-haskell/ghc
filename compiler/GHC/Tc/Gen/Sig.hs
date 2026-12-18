@@ -5,6 +5,7 @@
 -}
 
 
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
 module GHC.Tc.Gen.Sig(
@@ -258,6 +259,7 @@ lhsSigWcTypeContextSpan (HsWC { hswc_body = sigType }) = lhsSigTypeContextSpan s
 lhsSigTypeContextSpan :: LHsSigType GhcRn -> ReportRedundantConstraints
 lhsSigTypeContextSpan (L _ HsSig { sig_body = sig_ty }) = go sig_ty
   where
+    go :: LHsType GhcRn -> ReportRedundantConstraints
     go (L _ (HsQualTy { hst_ctxt = L span _ })) = WantRRC $ locA span -- Found it!
     go (L _ (HsForAllTy { hst_body = hs_ty })) = go hs_ty  -- Look under foralls
     go (L _ (HsParTy _ hs_ty)) = go hs_ty  -- Look under parens
@@ -272,8 +274,13 @@ completeSigFromId ctxt id
 
 isCompleteHsSig :: LHsSigWcType GhcRn -> Bool
 -- ^ If there are no wildcards, return a LHsSigWcType
-isCompleteHsSig (HsWC { hswc_ext = wcs, hswc_body = hs_sig_ty })
+isCompleteHsSig (HsWC { hswc_ext = wcs_ext, hswc_body = hs_sig_ty })
    = null wcs && no_anon_wc_sig_ty hs_sig_ty
+   where
+     -- XHsWC GhcRn is [Name]. MicroHs does not reduce that family
+     -- before Foldable instance search.
+     wcs :: [Name]
+     wcs = wcs_ext
 
 no_anon_wc_sig_ty :: LHsSigType GhcRn -> Bool
 no_anon_wc_sig_ty (L _ (HsSig{sig_bndrs = outer_bndrs, sig_body = body}))
@@ -954,9 +961,14 @@ tcSpecPrags poly_id prag_sigs
        ; pss <- mapAndRecoverM (wrapLocMA (tcSpecPrag poly_id)) spec_sigs
        ; return $ concatMap (\(L l ps) -> map (L (locA l)) ps) pss }
   where
-    spec_sigs = filter isSpecLSig prag_sigs
+    -- A monomorphic alias of isSpecLSig still wants UnXRec a under
+    -- MicroHs. Visible application instantiates the pass first, as in
+    -- GHC.Rename.Bind.
+    spec_sigs = filter (isSpecLSig @GhcRn) prag_sigs
     bad_sigs  = filter is_bad_sig prag_sigs
-    is_bad_sig s = not (isSpecLSig s || isInlineLSig s || isSCCFunSig s)
+    is_bad_sig s = not ((isSpecLSig @GhcRn) s
+                     || (isInlineLSig @GhcRn) s
+                     || (isSCCFunSig @GhcRn) s)
 
     warn_discarded_sigs bad_sigs_ne
       = let dia = TcRnUnexpectedPragmas poly_id bad_sigs_ne
@@ -1286,11 +1298,18 @@ tcRule (HsRule { rd_ext  = ext
 
        ; emitImplications (lhs_implic `unionBags` rhs_implic)
 
+       -- MicroHs keeps the pass of a record update. rb_tyvs and rb_tmvs
+       -- are NoGhcTc, so they are GhcRn at both passes; only rb_ext
+       -- becomes [Var]. Rebuild the GhcTc binder.
+       ; let tc_bndrs :: RuleBndrs GhcTc
+             tc_bndrs = RuleBndrs { rb_ext  = qtkvs ++ tpl_ids
+                                  , rb_tyvs = rb_tyvs bndrs
+                                  , rb_tmvs = rb_tmvs bndrs }
        ; return $ Just $
          HsRule { rd_ext   = ext
                 , rd_name  = rname
                 , rd_act   = act
-                , rd_bndrs = bndrs { rb_ext = qtkvs ++ tpl_ids }
+                , rd_bndrs = tc_bndrs
                 , rd_lhs   = mkHsDictLet lhs_binds lhs'
                 , rd_rhs   = mkHsDictLet rhs_binds rhs' } } } }
 

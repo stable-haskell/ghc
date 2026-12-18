@@ -108,7 +108,7 @@ import GHC.Utils.Panic
 import GHC.OldList (intersperse)
 
 import Control.DeepSeq
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import qualified Data.Semigroup as S
 import GHC.Types.Basic (Boxity(Boxed, Unboxed))
 import GHC.Builtin.Uniques ( isTupleTyConUnique, isCTupleTyConUnique,

@@ -377,6 +377,7 @@ mkBindsRep dflags gk loc dit@(DerivInstTys{dit_rep_tc = tycon}) = (binds, sigs)
                cons       = length datacons
                max_fields = maximum $ 0 :| map dataConSourceArity datacons
 
+           inline1 :: RdrName -> LSig GhcPs
            inline1 f = L loc'' . InlineSig noAnn (L loc' f)
                      $ alwaysInlinePragma { inl_act = ActiveAfter 1 }
 

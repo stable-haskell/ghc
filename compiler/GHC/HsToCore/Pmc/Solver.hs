@@ -862,7 +862,9 @@ addCoreCt nabla x e = do
     core_expr x (Cast e _co) = core_expr x e
     core_expr x (Tick _t e) = core_expr x e
     core_expr x e
-      | Just (pmLitAsStringLit -> Just s) <- coreExprAsPmLit e
+      -- MicroHs does not parse view patterns.
+      | Just lit <- coreExprAsPmLit e
+      , Just s <- pmLitAsStringLit lit
       , expr_ty `eqType` stringTy
       -- See Note [Representation of Strings in TmState]
       = case unpackFS s of

@@ -1,10 +1,12 @@
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE MultiWayIf #-}
+{-# LANGUAGE TypeApplications #-}
 
 --
 --  (c) The University of Glasgow 2002-2006
@@ -178,6 +180,9 @@ import Data.Char
 import Data.Data       ( dataTypeOf, fromConstr, dataTypeConstrs )
 import Data.Kind       ( Type )
 import Data.List.NonEmpty ( NonEmpty (..) )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 {- **********************************************************************
 
@@ -1018,7 +1023,9 @@ mkRuleBndrs :: HsRuleBndrsAnn -> Maybe [LRuleTyTmVar] -> [LRuleTyTmVar] -> RuleB
 mkRuleBndrs ann tvbs tmbs
   = RuleBndrs { rb_ext = ann
               , rb_tyvs = fmap (fmap (setLHsTyVarBndrNameSpace tvName . cvt_tv)) tvbs
-              , rb_tmvs = fmap (fmap cvt_tm) tmbs }
+              -- MicroHs does not solve Functor (XRec (GhcPass 'Parsed)).
+              -- GenLocated's fmap is L l (f x); spell that out.
+              , rb_tmvs = map (\ (L l t) -> L l (cvt_tm t)) tmbs }
   where
     -- cvt_tm turns RuleTyTmVars into RuleBnrs - this is straightforward
     cvt_tm (RuleTyTmVar ann v Nothing)    = RuleBndr ann v
@@ -1124,13 +1131,29 @@ checkTyClHdr :: Bool               -- True  <=> class header
 checkTyClHdr is_cls ty
   = goL emptyComments ty [] [] [] Prefix
   where
+    -- Pin the pass. Without a signature MicroHs generalises `go` and
+    -- leaves XParTy / XAppKindTy stuck on a type variable.
+    goL :: EpAnnComments -> LHsType GhcPs -> [LHsTypeArg GhcPs]
+        -> [EpToken "("] -> [EpToken ")"] -> LexicalFixity
+        -> P (LocatedN RdrName, [LHsTypeArg GhcPs], LexicalFixity,
+              [EpToken "("], [EpToken ")"], EpAnnComments)
     goL cs (L l ty) acc ops cps fix = go cs l ty acc ops cps fix
+
+    go :: EpAnnComments -> SrcSpanAnnA -> HsType GhcPs -> [LHsTypeArg GhcPs]
+       -> [EpToken "("] -> [EpToken ")"] -> LexicalFixity
+       -> P (LocatedN RdrName, [LHsTypeArg GhcPs], LexicalFixity,
+             [EpToken "("], [EpToken ")"], EpAnnComments)
 
     -- workaround to define '*' despite StarIsType
     go cs ll (HsParTy an (L l (HsStarTy _ isUni))) acc ops' cps' fix
       = do { addPsMessage (locA l) PsWarnStarBinder
            ; let name = mkOccNameFS tcClsName (starSym isUni)
+#if defined(__MHS__)
+           -- XParTy does not reduce to the paren-token pair in this match.
+           ; let a' = newAnns ll l (unsafeCoerce an)
+#else
            ; let a' = newAnns ll l an
+#endif
            ; return (L a' (Unqual name), acc, fix
                     , (reverse ops'), cps', cs) }
 
@@ -1140,9 +1163,22 @@ checkTyClHdr is_cls ty
       | isRdrTc tc               = return (ltc, lhs:rhs:acc, Infix, (reverse ops), cps, cs Semi.<> comments l)
       where lhs = HsValArg noExtField t1
             rhs = HsValArg noExtField t2
+#if defined(__MHS__)
+    go cs l (HsParTy anns ty) acc ops cps fix =
+      let (o, c) = unsafeCoerce anns :: (EpToken "(", EpToken ")")
+      in goL (cs Semi.<> comments l) ty acc (o:ops) (c:cps) fix
+#else
     go cs l (HsParTy (o,c) ty)    acc ops cps fix = goL (cs Semi.<> comments l) ty acc (o:ops) (c:cps) fix
+#endif
     go cs l (HsAppTy _ t1 t2) acc ops cps fix = goL (cs Semi.<> comments l) t1 (HsValArg noExtField t2:acc) ops cps fix
+#if defined(__MHS__)
+    -- XAppKindTy does not reduce to EpToken "@" in this match. HsTypeArg's
+    -- GhcPs instance does; both are that token.
+    go cs l (HsAppKindTy at ty ki) acc ops cps fix =
+      goL (cs Semi.<> comments l) ty (HsTypeArg (unsafeCoerce at) ki:acc) ops cps fix
+#else
     go cs l (HsAppKindTy at ty ki) acc ops cps fix = goL (cs Semi.<> comments l) ty (HsTypeArg at ki:acc) ops cps fix
+#endif
     go cs l (HsTupleTy _ HsBoxedOrConstraintTuple ts) [] ops cps fix
       = return (L (l2l l) (nameRdrName tup_name)
                , map (HsValArg noExtField) ts, fix, (reverse ops), cps, cs Semi.<> comments l)
@@ -1710,6 +1746,21 @@ instance DisambInfixOp RdrName where
   mkHsVarOpPV (L l v) = return $ L l v
   mkHsInfixHolePV (L l _) = addFatalError $ mkPlainErrorMsgEnvelope (getHasLoc l) $ PsErrInvalidInfixHole
 
+#if defined(__MHS__)
+-- MicroHs cannot bridge the (definitional) EpAnnCO /(EpAnn NoEpAnns) gap
+-- when discharging this equality against unguardedGRHSs/unguardedRHS (whose
+-- signatures state the EpAnn NoEpAnns form); stating it directly in the
+-- EpAnn NoEpAnns form lets MicroHs match given against wanted.
+-- EpAnnCO is a synonym for (EpAnn NoEpAnns), so this is identical for GHC.
+type AnnoBody b
+  = ( Anno (GRHS GhcPs (LocatedA (Body b GhcPs))) ~ EpAnn NoEpAnns
+    , Anno [LocatedA (Match GhcPs (LocatedA (Body b GhcPs)))] ~ SrcSpanAnnLW
+    , Anno (Match GhcPs (LocatedA (Body b GhcPs))) ~ SrcSpanAnnA
+    , Anno (StmtLR GhcPs GhcPs (LocatedA (Body (Body b GhcPs) GhcPs))) ~ SrcSpanAnnA
+    , Anno [LocatedA (StmtLR GhcPs GhcPs
+                       (LocatedA (Body (Body (Body b GhcPs) GhcPs) GhcPs)))] ~ SrcSpanAnnLW
+    )
+#else
 type AnnoBody b
   = ( Anno (GRHS GhcPs (LocatedA (Body b GhcPs))) ~ EpAnnCO
     , Anno [LocatedA (Match GhcPs (LocatedA (Body b GhcPs)))] ~ SrcSpanAnnLW
@@ -1718,6 +1769,7 @@ type AnnoBody b
     , Anno [LocatedA (StmtLR GhcPs GhcPs
                        (LocatedA (Body (Body (Body b GhcPs) GhcPs) GhcPs)))] ~ SrcSpanAnnLW
     )
+#endif
 
 -- | Disambiguate constructs that may appear when we do not know ahead of time whether we are
 -- parsing an expression, a command, or a pattern.
@@ -1761,7 +1813,15 @@ class (b ~ (Body b) GhcPs, AnnoBody b) => DisambECP b where
   type FunArg b
   -- | Bring superclass constraints on FunArg into scope.
   -- See Note [UndecidableSuperClasses for associated types]
+  -- MicroHs loops on the rank-2 wrapper when b is ECP's rigid variable:
+  -- FunArg b does not reduce, so DisambECP (FunArg b) is an infinite
+  -- superclass chain. The __MHS__ method takes both ECPs and the
+  -- instance helpers instantiate unECP at a ground type.
+#if defined(__MHS__)
+  superFunArg :: ECP -> ECP -> PV (LocatedA b)
+#else
   superFunArg :: (DisambECP (FunArg b) => PV (LocatedA b)) -> PV (LocatedA b)
+#endif
   -- | Disambiguate "f x" (function application)
   mkHsAppPV :: SrcSpanAnnA -> LocatedA b -> LocatedA (FunArg b) -> PV (LocatedA b)
   -- | Disambiguate "f @t" (visible type application)
@@ -1916,7 +1976,11 @@ instance DisambECP (HsCmd GhcPs) where
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (HsCmdCase anns c mg)
 
   type FunArg (HsCmd GhcPs) = HsExpr GhcPs
+#if defined(__MHS__)
+  superFunArg = mhsAppCmd
+#else
   superFunArg m = m
+#endif
   mkHsAppPV l c e = do
     checkCmdBlockArguments c
     checkExpBlockArguments e
@@ -2011,7 +2075,11 @@ instance DisambECP (HsExpr GhcPs) where
     checkLamMatchGroup l lam_variant mg
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (HsLam anns lam_variant mg)
   type FunArg (HsExpr GhcPs) = HsExpr GhcPs
+#if defined(__MHS__)
+  superFunArg = mhsAppExpr
+#else
   superFunArg m = m
+#endif
   mkHsAppPV l e1 e2 = do
     checkExpBlockArguments e1
     checkExpBlockArguments e2
@@ -2047,14 +2115,16 @@ instance DisambECP (HsExpr GhcPs) where
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (ExplicitList anns xs)
   mkHsSplicePV (L l a) = do
     !cs <- getCommentsFor l
-    return $ fmap (HsUntypedSplice NoExtField) (L (EpAnn (spanAsAnchor l) noAnn cs) a)
+    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (HsUntypedSplice NoExtField a)
   mkHsRecordPV opts l lrec a (fbinds, ddLoc) anns = do
     !cs <- getCommentsFor l
     r <- mkRecConstrOrUpdate opts a lrec (fbinds, ddLoc) anns
     checkRecordSyntax (L (EpAnn (spanAsAnchor l) noAnn cs) r)
   mkHsNegAppPV l a anns = do
     !cs <- getCommentsFor l
-    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (NegApp anns a noSyntaxExpr)
+    -- MicroHs instantiates noSyntaxExpr before the expected pass is known.
+    -- Naming Parsed is the same value (noExtField).
+    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (NegApp anns a (noSyntaxExpr @'Parsed))
   mkHsSectionR_PV l op e = do
     !cs <- getCommentsFor l
     return $ L (EpAnn (spanAsAnchor l) noAnn cs) (SectionR noExtField op e)
@@ -2107,7 +2177,11 @@ instance DisambECP (PatBuilder GhcPs) where
 
   mkHsCasePV l _ _ _ = addFatalError $ mkPlainErrorMsgEnvelope l PsErrCaseInPat
   type FunArg (PatBuilder GhcPs) = PatBuilder GhcPs
+#if defined(__MHS__)
+  superFunArg = mhsAppPat
+#else
   superFunArg m = m
+#endif
   mkHsAppPV l p1 p2      = return $ L l (PatBuilderApp p1 p2)
   mkHsAppTypePV l p at t = do
     !cs <- getCommentsFor (locA l)
@@ -2126,7 +2200,7 @@ instance DisambECP (PatBuilder GhcPs) where
     p' <- checkLPat p
     let sig = mkHsPatSigType noAnn t
     sig_pat <- addSigPatP l p' sig anns
-    return $ fmap PatBuilderPat sig_pat
+    return $ case sig_pat of L l p -> L l (PatBuilderPat p)
   mkHsExplicitListPV l xs anns = do
     ps <- traverse checkLPat xs
     !cs <- getCommentsFor l
@@ -2147,7 +2221,8 @@ instance DisambECP (PatBuilder GhcPs) where
       PatBuilderOverLit pos_lit -> return (L (l2l lp) pos_lit)
       _ -> patFail l $ PsErrInPat p PEIP_NegApp
     !cs <- getCommentsFor l
-    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (PatBuilderPat (mkNPat lit (Just noSyntaxExpr) anns))
+    -- Same instantiation as NegApp above.
+    return $ L (EpAnn (spanAsAnchor l) noAnn cs) (PatBuilderPat (mkNPat lit (Just (noSyntaxExpr @'Parsed)) anns))
   mkHsSectionR_PV l op p = patFail l (PsErrParseRightOpSectionInPat (unLoc op) (unLoc p))
   mkHsArrowPV l ArrowIsViewPat a arr b = do
       p <- checkLPat b
@@ -2189,6 +2264,39 @@ instance DisambECP (PatBuilder GhcPs) where
     return $ L (noAnnSrcSpan l) $
       PatBuilderPat (EmbTyPat toktype (mkHsTyPat ty))
   rejectPragmaPV _ = return ()
+
+#if defined(__MHS__)
+-- After the three DisambECP instances so unECP is instantiated at
+-- HsCmd/HsExpr/PatBuilder, not while that instance dictionary is being built.
+-- The span is spanWithComments (comb2 of the two elaborated arguments),
+-- which Parser.y uses for the non-__MHS__ rank-2 action.
+mhsAppAnn :: (HasLoc a, HasLoc b) => a -> b -> PV SrcSpanAnnA
+mhsAppAnn x y = do
+  let loc = getHasLoc x `combineSrcSpans` getHasLoc y
+  !cs <- getCommentsFor loc
+  return (EpAnn (spanAsAnchor loc) noAnn cs)
+
+mhsAppCmd :: ECP -> ECP -> PV (LHsCmd GhcPs)
+mhsAppCmd fun arg = do
+  c <- (unECP fun :: PV (LHsCmd GhcPs))
+  e <- (unECP arg :: PV (LHsExpr GhcPs))
+  l <- mhsAppAnn c e
+  mkHsAppPV l c e
+
+mhsAppExpr :: ECP -> ECP -> PV (LHsExpr GhcPs)
+mhsAppExpr fun arg = do
+  e1 <- (unECP fun :: PV (LHsExpr GhcPs))
+  e2 <- (unECP arg :: PV (LHsExpr GhcPs))
+  l <- mhsAppAnn e1 e2
+  mkHsAppPV l e1 e2
+
+mhsAppPat :: ECP -> ECP -> PV (LocatedA (PatBuilder GhcPs))
+mhsAppPat fun arg = do
+  p1 <- (unECP fun :: PV (LocatedA (PatBuilder GhcPs)))
+  p2 <- (unECP arg :: PV (LocatedA (PatBuilder GhcPs)))
+  l <- mhsAppAnn p1 p2
+  mkHsAppPV l p1 p2
+#endif
 
 -- For reasons of backwards compatibility, we can't simply add the pattern
 -- signature if the inner pattern is a view pattern. Consider:
@@ -2306,7 +2414,13 @@ withArrowParsingMode cont = do
 
 -- Type-restricted variant of `withArrowParsingMode` to aid type inference (#25103)
 withArrowParsingMode' :: DisambECP b => (forall lhs. DisambECP lhs => ArrowParsingMode lhs b -> PV (LocatedA b)) -> PV (LocatedA b)
+#if defined(__MHS__)
+-- MicroHs cannot subsume the higher-rank alias (see #25103 variant);
+-- eta-expansion is semantically identical and checks cleanly.
+withArrowParsingMode' cont = withArrowParsingMode cont
+#else
 withArrowParsingMode' = withArrowParsingMode
+#endif
 
 -- When a forall-type occurs in term syntax, forall-bound variables should
 -- inhabit the term namespace `varName` rather than the usual `tvName`.
@@ -2400,7 +2514,13 @@ class DisambTD b where
 instance DisambTD (HsType GhcPs) where
   mkHsAppTyHeadPV = return
   mkHsAppTyPV t1 t2 = return (mkHsAppTy t1 t2)
+#if defined(__MHS__)
+  -- mkHsAppKindTy wants XAppKindTy (GhcPass p), which does not reduce
+  -- to EpToken "@" (same token as the class method argument).
+  mkHsAppKindTyPV t at ki = return (mkHsAppKindTy (unsafeCoerce at) t ki)
+#else
   mkHsAppKindTyPV t at ki = return (mkHsAppKindTy at t ki)
+#endif
   mkHsOpTyPV prom t1 op t2 = do
     let (L l ty) = mkLHsOpTy prom t1 op t2
     !cs <- getCommentsFor (locA l)
@@ -2976,7 +3096,10 @@ mkRdrRecordUpd overloaded_on exp@(L loc _) fbinds anns = do
   -- of the RecordUpd value we calculate.
   let (fs, ps) = partitionEithers fbinds
       fs' :: [LHsRecUpdField GhcPs GhcPs]
-      fs' = map (fmap mk_rec_upd_field) fs
+      -- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
+      -- The pass has to be written out. A naked variable leaves XRec stuck,
+      -- so the GenLocated result of the GhcPass instance does not match.
+      fs' = map (mapXRec @(GhcPass 'Parsed) mk_rec_upd_field) fs
   case overloaded_on of
     False | not $ null ps ->
       -- A '.' was found in an update and OverloadedRecordUpdate isn't on.
@@ -3085,13 +3208,23 @@ checkNewOrData span name is_type_data = curry $ \ case
     -- namespace rather than the data constructor namespace.
     -- See Note [Type data declarations] in GHC.Rename.Module.
     handle_type_data
-      | is_type_data = map (fmap promote_constructor)
+      | is_type_data = map (mapXRec @(GhcPass 'Parsed) promote_constructor)
       | otherwise = id
 
+#if defined(__MHS__)
+    -- MicroHs cannot discharge Functor (XRec GhcPs) from the stuck
+    -- XRec/Anno families here. Name the Parsed pass so XRec reduces;
+    -- mapXRec is fmap for that pass.
+    promote_constructor (dc@ConDeclGADT { con_names = cons })
+      = dc { con_names = fmap (mapXRec @(GhcPass 'Parsed) promote_name) cons }
+    promote_constructor (dc@ConDeclH98 { con_name = con })
+      = dc { con_name = mapXRec @(GhcPass 'Parsed) promote_name con }
+#else
     promote_constructor (dc@ConDeclGADT { con_names = cons })
       = dc { con_names = fmap (fmap promote_name) cons }
     promote_constructor (dc@ConDeclH98 { con_name = con })
       = dc { con_name = fmap promote_name con }
+#endif
     promote_constructor dc = dc
 
     promote_name name = fromMaybe name (promoteRdrName name)
@@ -3296,7 +3429,7 @@ mkModuleImpExp warning (top, tcp) (L l specname) subs = do
         Just (ExplicitDataNamespace tok) -> IEData tok name
     ieNameFromSpec ImpExpQcWildcard{} = panic "ieNameFromSpec got wildcard"
 
-    wrapped = map (fmap ieNameFromSpec)
+    wrapped = map (\ (L l spec) -> L l (ieNameFromSpec spec))
 
 mkPlainImpExp :: LocatedN RdrName -> ImpExpQcSpec
 mkPlainImpExp name = ImpExpQcName Nothing name

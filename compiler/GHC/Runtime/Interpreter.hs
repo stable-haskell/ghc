@@ -234,6 +234,9 @@ import qualified GHC.Exts.Heap as Heap
 import GHC.Stack.CCS (CostCentre,CostCentreStack)
 import System.Directory
 import System.Process
+#if defined(__MHS__)
+import GHC.SysTools.Process (getProcessExitCode)
+#endif
 import qualified GHC.InfoProv as InfoProv
 
 import GHC.Builtin.Names
@@ -732,6 +735,10 @@ findSystemLibrary interp str = interpCmd interp (FindSystemLibrary str)
 
 -- | Spawn an external interpreter
 spawnIServ :: IServConfig -> IO (ExtInterpInstance ())
+#if defined(__MHS__)
+spawnIServ _ =
+  ioError (userError "spawnIServ: external interpreters are not supported in the MicroHs stage1 build")
+#else
 spawnIServ conf = do
   iservConfTrace conf
   let createProc = fromMaybe (\cp -> do { (_,_,_,ph) <- createProcess cp
@@ -755,6 +762,7 @@ spawnIServ conf = do
         , instExtra             = ()
         }
   pure inst
+#endif
 
 -- | Stop the interpreter
 stopInterp :: Interp -> IO ()

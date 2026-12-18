@@ -785,9 +785,12 @@ newNonTrivialOverloadedLit
                       \_ _ -> return ()
         ; let L _ witness = mkHsSyntaxApps (l2l loc) fi' [nlHsLit hs_lit]
         ; res_ty <- readExpType res_ty
-        ; return (lit { ol_ext = OverLitTc { ol_rebindable = rebindable
-                                           , ol_witness = witness
-                                           , ol_type = res_ty } }) }
+        -- Rebuild: MicroHs record update does not retarget HsOverLit
+        -- from GhcRn to GhcTc.
+        ; return (OverLit { ol_val = val
+                          , ol_ext = OverLitTc { ol_rebindable = rebindable
+                                               , ol_witness = witness
+                                               , ol_type = res_ty } }) }
   where
     orig = LiteralOrigin lit
 

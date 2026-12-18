@@ -166,6 +166,9 @@ import Data.IntMap ( IntMap )
 import qualified Data.IntMap.Strict as IntMap
 import Data.Map ( Map )
 import qualified Data.Map.Strict as Map
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 {-
 ************************************************************************
@@ -346,7 +349,8 @@ mkNPlusKPat :: LocatedN RdrName -> LocatedAn NoEpAnns (HsOverLit GhcPs) -> EpTok
 
 -- NB: The following functions all use noSyntaxExpr: the generated expressions
 --     will not work with rebindable syntax if used after the renamer
-mkLastStmt :: IsPass idR => LocatedA (bodyR (GhcPass idR))
+mkLastStmt :: forall idL idR bodyR. IsPass idR
+           => LocatedA (bodyR (GhcPass idR))
            -> StmtLR (GhcPass idL) (GhcPass idR) (LocatedA (bodyR (GhcPass idR)))
 mkBodyStmt :: LocatedA (bodyR GhcPs)
            -> StmtLR (GhcPass idL) GhcPs (LocatedA (bodyR GhcPs))
@@ -404,11 +408,13 @@ mkHsIf c a b anns = HsIf anns c a b
 -- restricted to GhcPs because other phases might need a SyntaxExpr
 mkHsCmdIf :: LHsExpr GhcPs -> LHsCmd GhcPs -> LHsCmd GhcPs -> AnnsIf
        -> HsCmd GhcPs
-mkHsCmdIf c a b anns = HsCmdIf anns noSyntaxExpr c a b
+-- MicroHs instantiates noSyntaxExpr before the expected pass is known.
+-- The applications below name that pass; same value.
+mkHsCmdIf c a b anns = HsCmdIf anns (noSyntaxExpr @'Parsed) c a b
 
-mkNPat lit neg anns  = NPat anns lit neg noSyntaxExpr
+mkNPat lit neg anns  = NPat anns lit neg (noSyntaxExpr @'Parsed)
 mkNPlusKPat id lit anns
-  = NPlusKPat anns id lit (unLoc lit) noSyntaxExpr noSyntaxExpr
+  = NPlusKPat anns id lit (unLoc lit) (noSyntaxExpr @'Parsed) (noSyntaxExpr @'Parsed)
 
 mkTransformStmt    :: AnnTransStmt -> [ExprLStmt GhcPs] -> LHsExpr GhcPs
                    -> StmtLR GhcPs GhcPs (LHsExpr GhcPs)
@@ -425,19 +431,20 @@ emptyTransStmt anns = TransStmt { trS_ext = anns
                                 , trS_form = panic "emptyTransStmt: form"
                                 , trS_stmts = [], trS_bndrs = []
                                 , trS_by = Nothing, trS_using = noLocA noExpr
-                                , trS_ret = noSyntaxExpr, trS_bind = noSyntaxExpr
+                                , trS_ret = noSyntaxExpr @'Parsed
+                                , trS_bind = noSyntaxExpr @'Parsed
                                 , trS_fmap = noExpr }
 mkTransformStmt    a ss u   = (emptyTransStmt a) { trS_form = ThenForm,  trS_stmts = ss, trS_using = u }
 mkTransformByStmt  a ss u b = (emptyTransStmt a) { trS_form = ThenForm,  trS_stmts = ss, trS_using = u, trS_by = Just b }
 mkGroupUsingStmt   a ss u   = (emptyTransStmt a) { trS_form = GroupForm, trS_stmts = ss, trS_using = u }
 mkGroupByUsingStmt a ss b u = (emptyTransStmt a) { trS_form = GroupForm, trS_stmts = ss, trS_using = u, trS_by = Just b }
 
-mkLastStmt body = LastStmt noExtField body Nothing noSyntaxExpr
+mkLastStmt body = LastStmt noExtField body Nothing (noSyntaxExpr @idR)
 mkBodyStmt body
-  = BodyStmt noExtField body noSyntaxExpr noSyntaxExpr
+  = BodyStmt noExtField body (noSyntaxExpr @'Parsed) (noSyntaxExpr @'Parsed)
 mkPsBindStmt ann pat body = BindStmt ann pat body
-mkRnBindStmt pat body = BindStmt (XBindStmtRn { xbsrn_bindOp = noSyntaxExpr, xbsrn_failOp = Nothing }) pat body
-mkTcBindStmt pat body = BindStmt (XBindStmtTc { xbstc_bindOp = noSyntaxExpr,
+mkRnBindStmt pat body = BindStmt (XBindStmtRn { xbsrn_bindOp = noSyntaxExpr @'Renamed, xbsrn_failOp = Nothing }) pat body
+mkTcBindStmt pat body = BindStmt (XBindStmtTc { xbstc_bindOp = noSyntaxExpr @'Typechecked,
                                                 xbstc_boundResultType = unitTy,
                                                    -- unitTy is a dummy value
                                                    -- can't panic here: it's forced during zonking
@@ -450,12 +457,20 @@ emptyRecStmt' :: forall idL idR body .
               -> StmtLR (GhcPass idL) (GhcPass idR) body
 emptyRecStmt' tyVal =
    RecStmt
+#if defined(__MHS__)
+     -- WrapXRec asks for HasAnnotation (Anno [stmt]). That Anno does not
+     -- reduce while `body` is polymorphic. Statement lists are SrcSpanAnnLW.
+     { recS_stmts = L (unsafeCoerce (noAnnSrcSpan noSrcSpan :: SrcSpanAnnLW)
+                          :: Anno [LStmtLR (GhcPass idL) (GhcPass idR) body])
+                      []
+#else
      { recS_stmts = wrapXRec @(GhcPass idR) []
+#endif
      , recS_later_ids = []
      , recS_rec_ids = []
-     , recS_ret_fn = noSyntaxExpr
-     , recS_mfix_fn = noSyntaxExpr
-     , recS_bind_fn = noSyntaxExpr
+     , recS_ret_fn = noSyntaxExpr @idR
+     , recS_mfix_fn = noSyntaxExpr @idR
+     , recS_bind_fn = noSyntaxExpr @idR
      , recS_ext = tyVal }
 
 unitRecStmtTc :: RecStmtTc
@@ -533,11 +548,19 @@ nlHsApps :: IsSrcSpanAnn p a
          => IdP (GhcPass p) -> [LHsExpr (GhcPass p)] -> LHsExpr (GhcPass p)
 nlHsApps f xs = foldl' nlHsApp (nlHsVar f) xs
 
+#if defined(__MHS__)
+nlHsVarApps :: forall p a. IsSrcSpanAnn p a
+            => IdP (GhcPass p) -> [IdP (GhcPass p)] -> LHsExpr (GhcPass p)
+#else
 nlHsVarApps :: IsSrcSpanAnn p a
             => IdP (GhcPass p) -> [IdP (GhcPass p)] -> LHsExpr (GhcPass p)
+#endif
 nlHsVarApps f xs = noLocA (foldl' mk (mkHsVar (noLocA f))
                                          (map (mkHsVar . noLocA) xs))
                  where
+#if defined(__MHS__)
+                   mk :: HsExpr (GhcPass p) -> HsExpr (GhcPass p) -> HsExpr (GhcPass p)
+#endif
                    mk f a = HsApp noExtField (noLocA f) (noLocA a)
 
 nlConVarPat :: RdrName -> [RdrName] -> LPat GhcPs
@@ -630,10 +653,19 @@ nlHsAppTy f t = noLocA (HsAppTy noExtField f t)
 nlHsTyVar p x = noLocA (HsTyVar noAnn p (noLocA $ noUserRdrP @p x))
 nlHsFunTy a b = noLocA (HsFunTy noExtField (HsUnannotated x) a b)
   where
+#if defined(__MHS__)
+    -- XUnannotated is not exported here, and (GhcPass p) does not reduce
+    -- inside the case. Coerce each concrete payload into that field.
+    x = case ghcPass @p of
+      GhcPs -> unsafeCoerce (EpArrow noAnn)
+      GhcRn -> unsafeCoerce noExtField
+      GhcTc -> unsafeCoerce manyDataConTy
+#else
     x = case ghcPass @p of
       GhcPs -> EpArrow noAnn
       GhcRn -> noExtField
       GhcTc -> manyDataConTy
+#endif
 nlHsParTy t   = noLocA (HsParTy noAnn t)
 
 nlHsTyConApp :: forall p a. IsSrcSpanAnn p a
@@ -657,27 +689,51 @@ nlHsTyConApp prom fixity tycon tys
 -- | Turn an 'IdP' into an 'IdOccP', with no user-written 'RdrName' information.
 noUserRdrP :: forall p. IsPass p => IdP (GhcPass p) -> IdOccP (GhcPass p)
 noUserRdrP =
+#if defined(__MHS__)
+  -- IdP/IdOccP (GhcPass p) do not reduce in the case, so the branches
+  -- (RdrName, WithUserRdr Name, Id) do not unify. Coerce each one.
+  case ghcPass @p of
+    GhcPs -> unsafeCoerce (id :: RdrName -> RdrName)
+    GhcRn -> unsafeCoerce (noUserRdr :: Name -> WithUserRdr Name)
+    GhcTc -> unsafeCoerce (id :: Id -> Id)
+#else
   case ghcPass @p of
     GhcPs -> id
     GhcRn -> noUserRdr
     GhcTc -> id
+#endif
 
 -- | Turn an 'IdOccP' into an 'IdP', discarding the user-written 'RdrName'.
 forgetUserRdr :: forall p. IsPass p => IdOccP (GhcPass p) -> IdP (GhcPass p)
 forgetUserRdr =
+#if defined(__MHS__)
+  case ghcPass @p of
+    GhcPs -> unsafeCoerce (id :: RdrName -> RdrName)
+    GhcRn -> unsafeCoerce ((\ (WithUserRdr _rdr n) -> n) :: WithUserRdr Name -> Name)
+    GhcTc -> unsafeCoerce (id :: Id -> Id)
+#else
   case ghcPass @p of
     GhcPs -> id
     GhcRn -> \ (WithUserRdr _rdr n) -> n
     GhcTc -> id
+#endif
 
 nlHsAppKindTy :: forall p. IsPass p =>
   LHsType (GhcPass p) -> LHsKind (GhcPass p) -> LHsType (GhcPass p)
 nlHsAppKindTy f k = noLocA (HsAppKindTy x f k)
   where
+#if defined(__MHS__)
+    -- As in nlHsFunTy: XAppKindTy (GhcPass p) does not reduce in the case.
+    x = case ghcPass @p of
+      GhcPs -> unsafeCoerce (noAnn :: EpToken "@")
+      GhcRn -> unsafeCoerce noExtField
+      GhcTc -> unsafeCoerce noExtField
+#else
     x = case ghcPass @p of
       GhcPs -> noAnn
       GhcRn -> noExtField
       GhcTc -> noExtField
+#endif
 
 {-
 Tuples.  All these functions are *pre-typechecker* because they lack
@@ -899,7 +955,14 @@ spanHsLocaLBinds (HsValBinds _ (XValBindsLR (NValBinds bs sigs)))
   = foldr combineSrcSpans noSrcSpan (bsSpans ++ sigsSpans)
   where
     bsSpans :: [SrcSpan]
+#if defined(__MHS__)
+    -- MicroHs does not propagate the located-bind type through
+    -- `concatMap snd`, leaving getLocA's location variable ambiguous;
+    -- pin the intermediate list. Same meaning as the unpinned version.
+    bsSpans = map getLocA (concatMap snd bs :: [LHsBind (GhcPass p)])
+#else
     bsSpans = map getLocA $ concatMap snd bs
+#endif
     sigsSpans :: [SrcSpan]
     sigsSpans = map getLocA sigs
 spanHsLocaLBinds (HsIPBinds _ (IPBinds _ bs))
@@ -1047,7 +1110,14 @@ isUnliftedHsBind (VarBind { var_id = var })
   = is_unlifted_id var
 
 isUnliftedHsBind (PatBind { pat_lhs = pat })
+#if defined(__MHS__)
+  -- LPat GhcTc does not instantiate collectPatBinders, and [IdP GhcTc]
+  -- does not reduce to [Id]. Pin the pass, then coerce the binders.
+  = any is_unlifted_id
+      (unsafeCoerce (collectPatBinders @GhcTc CollNoDictBinders pat) :: [Id])
+#else
   = any is_unlifted_id (collectPatBinders CollNoDictBinders pat)
+#endif
     -- If we changed our view on (W3) you could add
     --    || isUnliftedType pat_ty
     -- to this check
@@ -1105,26 +1175,43 @@ collectHsBindBinders :: CollectPass p
 -- ^ Collect both 'Id's and pattern-synonym binders
 collectHsBindBinders flag b = collect_bind False flag b []
 
-collectHsBindsBinders :: CollectPass p
+collectHsBindsBinders :: forall p idR. CollectPass p
                       => CollectFlag p
                       -> LHsBindsLR p idR
                       -> [IdP p]
-collectHsBindsBinders flag binds = collect_binds False flag binds []
+collectHsBindsBinders flag binds =
+#if defined(__MHS__)
+  -- MicroHs will not unify the two idR parameters by itself.
+  collect_binds @p @idR False flag binds []
+#else
+  collect_binds False flag binds []
+#endif
 
 collectHsBindListBinders :: forall p idR. CollectPass p
                          => CollectFlag p
                          -> [LHsBindLR p idR]
                          -> [IdP p]
 -- ^ Same as 'collectHsBindsBinders', but works over a list of bindings
-collectHsBindListBinders flag = foldr (collect_bind False flag . unXRec @p) []
+collectHsBindListBinders flag =
+#if defined(__MHS__)
+  -- unXRec @p does not instantiate the HsBindLR idR parameter.
+  foldr (\x ys -> collect_bind @p @idR False flag (unXRec @p x) ys) []
+#else
+  foldr (collect_bind False flag . unXRec @p) []
+#endif
 
-collect_hs_val_binders :: CollectPass (GhcPass idL)
+collect_hs_val_binders :: forall idL idR. CollectPass (GhcPass idL)
                        => Bool
                        -> CollectFlag (GhcPass idL)
                        -> HsValBindsLR (GhcPass idL) idR
                        -> [IdP (GhcPass idL)]
 collect_hs_val_binders ps flag = \case
-    ValBinds _ binds _              -> collect_binds ps flag binds []
+    ValBinds _ binds _              ->
+#if defined(__MHS__)
+      collect_binds @(GhcPass idL) @idR ps flag binds []
+#else
+      collect_binds ps flag binds []
+#endif
     XValBindsLR (NValBinds binds _) -> collect_out_binds ps flag binds
 
 collect_out_binds :: forall p. CollectPass p
@@ -1132,7 +1219,13 @@ collect_out_binds :: forall p. CollectPass p
                   -> CollectFlag p
                   -> [(RecFlag, LHsBinds p)]
                   -> [IdP p]
-collect_out_binds ps flag = foldr (collect_binds ps flag . snd) []
+collect_out_binds ps flag =
+#if defined(__MHS__)
+  -- LHsBinds p is LHsBindsLR p p.
+  foldr (\(_, bs) acc -> collect_binds @p @p ps flag bs acc) []
+#else
+  foldr (collect_binds ps flag . snd) []
+#endif
 
 collect_binds :: forall p idR. CollectPass p
               => Bool
@@ -1141,7 +1234,14 @@ collect_binds :: forall p idR. CollectPass p
               -> [IdP p]
               -> [IdP p]
 -- ^ Collect 'Id's, or 'Id's + pattern synonyms, depending on boolean flag
-collect_binds ps flag binds acc = foldr (collect_bind ps flag . unXRec @p) acc binds
+collect_binds ps flag binds acc =
+#if defined(__MHS__)
+  -- Composition does not instantiate unXRec's payload. Apply collect_bind
+  -- at this idR so the expected HsBindLR type flows into unXRec.
+  foldr (\x ys -> collect_bind @p @idR ps flag (unXRec @p x) ys) acc binds
+#else
+  foldr (collect_bind ps flag . unXRec @p) acc binds
+#endif
 
 collect_bind :: forall p idR. CollectPass p
              => Bool
@@ -1162,7 +1262,16 @@ collect_bind _ _ (XHsBindsLR b) acc = collectXXHsBindsLR @p @idR b acc
 collectMethodBinders :: forall idL idR. UnXRec idL => LHsBindsLR idL idR -> [LIdP idL]
 -- ^ Used exclusively for the bindings of an instance decl which are all
 -- 'FunBinds'
-collectMethodBinders binds = foldr (get . unXRec @idL) [] binds
+collectMethodBinders binds =
+#if defined(__MHS__)
+  -- LHsBindsLR idL idR shows up as XRec idL (HsBindLR a b). A stuck XRec
+  -- does not decompose, so coercing the list cannot change the element.
+  -- Pin unXRec's payload, as in addPatSynSelector.
+  foldr (\x ys -> get ((unXRec @idL :: XRec idL (HsBindLR idL idR) -> HsBindLR idL idR) x) ys) []
+    binds
+#else
+  foldr (get . unXRec @idL) [] binds
+#endif
   where
     get (FunBind { fun_id = f }) fs = f : fs
     get _                        fs = fs
@@ -1206,8 +1315,14 @@ collectStmtBinders flag = \case
     TransStmt { trS_stmts = stmts } -> collectLStmtsBinders flag stmts
     RecStmt { recS_stmts = L _ ss } -> collectLStmtsBinders flag ss
     XStmtLR x -> case ghcPass :: GhcPass idR of
+#if defined(__MHS__)
+        -- XXStmtLR does not reduce to ApplicativeStmt inside the case.
+        GhcRn -> collectApplicativeStmtBndrs (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcRn)
+        GhcTc -> collectApplicativeStmtBndrs (unsafeCoerce x :: ApplicativeStmt (GhcPass idL) GhcTc)
+#else
         GhcRn -> collectApplicativeStmtBndrs x
         GhcTc -> collectApplicativeStmtBndrs x
+#endif
   where
     collectApplicativeStmtBndrs :: ApplicativeStmt (GhcPass idL) a -> [IdP (GhcPass idL)]
     collectApplicativeStmtBndrs (ApplicativeStmt _ args _) = concatMap (collectArgBinders . snd) args
@@ -1288,7 +1403,13 @@ collect_pat flag pat bndrs = case pat of
   SigPat _ pat sig      -> case flag of
     CollNoDictBinders   -> collect_lpat flag pat bndrs
     CollWithDictBinders -> collect_lpat flag pat bndrs
-    CollVarTyVarBinders -> collect_lpat flag pat bndrs ++ collectPatSigBndrs sig
+    CollVarTyVarBinders -> collect_lpat flag pat bndrs ++
+#if defined(__MHS__)
+      -- [Name] from a GhcRn signature does not reduce to [IdP p].
+      (unsafeCoerce (collectPatSigBndrs (unsafeCoerce sig :: HsPatSigType GhcRn)) :: [IdP p])
+#else
+      collectPatSigBndrs sig
+#endif
   XPat ext              -> collectXXPat @p flag ext bndrs
   SplicePat ext _       -> collectXSplicePat @p flag ext bndrs
   EmbTyPat _ tp         -> collect_ty_pat_bndrs flag tp bndrs
@@ -1298,17 +1419,30 @@ collect_pat flag pat bndrs = case pat of
   ConPat {pat_args=ps}  -> case flag of
     CollNoDictBinders   -> foldr (collect_lpat flag) bndrs (hsConPatArgs ps)
     CollWithDictBinders -> foldr (collect_lpat flag) bndrs (hsConPatArgs ps)
+#if defined(__MHS__)
+                           -- XConPat does not reduce to ConPatTc, and the
+                           -- evidence binders are [Id], not [IdP p].
+                           ++ (unsafeCoerce (collectEvBinders
+                                 (cpt_binds (unsafeCoerce (pat_con_ext pat) :: ConPatTc))) :: [IdP p])
+#else
                            ++ collectEvBinders (cpt_binds (pat_con_ext pat))
+#endif
     CollVarTyVarBinders -> foldr (collect_lpat flag) bndrs (hsConPatArgs ps)
 
 collectEvBinders :: TcEvBinds -> [Id]
 collectEvBinders (EvBinds bs)   = foldr add_ev_bndr [] bs
 collectEvBinders (TcEvBinds {}) = panic "ToDo: collectEvBinders"
 
-collect_ty_pat_bndrs :: CollectFlag p -> HsTyPat (NoGhcTc p) -> [IdP p] -> [IdP p]
+collect_ty_pat_bndrs :: forall p. CollectFlag p -> HsTyPat (NoGhcTc p) -> [IdP p] -> [IdP p]
 collect_ty_pat_bndrs CollNoDictBinders _ bndrs = bndrs
 collect_ty_pat_bndrs CollWithDictBinders _ bndrs = bndrs
-collect_ty_pat_bndrs CollVarTyVarBinders tp bndrs = collectTyPatBndrs tp ++ bndrs
+collect_ty_pat_bndrs CollVarTyVarBinders tp bndrs =
+#if defined(__MHS__)
+  -- NoGhcTc and IdP do not reduce on this GhcRn-only flag.
+  (unsafeCoerce (collectTyPatBndrs (unsafeCoerce tp :: HsTyPat GhcRn)) :: [IdP p]) ++ bndrs
+#else
+  collectTyPatBndrs tp ++ bndrs
+#endif
 
 collectTyPatBndrs :: HsTyPat GhcRn -> [Name]
 collectTyPatBndrs (HsTP (HsTPRn nwcs imp_tvs exp_tvs) _) = nwcs ++ imp_tvs ++ exp_tvs
@@ -1335,6 +1469,16 @@ class UnXRec p => CollectPass p where
 
 instance IsPass p => CollectPass (GhcPass p) where
   collectXXPat flag ext =
+#if defined(__MHS__)
+    -- XXPat (GhcPass p) does not reduce inside the case.
+    case ghcPass @p of
+      GhcPs -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+      GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
+        HsPatExpanded _ pat -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+      GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
+        CoPat _ pat _      -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+        ExpansionPat _ pat -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+#else
     case ghcPass @p of
       GhcPs -> dataConCantHappen ext
       GhcRn
@@ -1343,21 +1487,43 @@ instance IsPass p => CollectPass (GhcPass p) where
       GhcTc -> case ext of
         CoPat _ pat _      -> collect_pat flag pat
         ExpansionPat _ pat -> collect_pat flag pat
+#endif
   collectXXHsBindsLR ext =
+#if defined(__MHS__)
+    case ghcPass @p of
+      GhcPs -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+      GhcRn -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+      GhcTc -> case unsafeCoerce ext :: AbsBinds of
+        AbsBinds { abs_exports = dbinds } ->
+          -- abe_poly is Id. IdP (GhcPass p) does not reduce to Id.
+          unsafeCoerce ((map abe_poly dbinds ++) :: [Id] -> [Id])
+            :: [IdP (GhcPass p)] -> [IdP (GhcPass p)]
+#else
     case ghcPass @p of
       GhcPs -> dataConCantHappen ext
       GhcRn -> dataConCantHappen ext
       GhcTc -> case ext of
         AbsBinds { abs_exports = dbinds } -> (map abe_poly dbinds ++)
+#endif
         -- I don't think we want the binders from the abe_binds
         -- binding (hence see AbsBinds) is in zonking in GHC.Tc.Zonk.Type
 
   collectXSplicePat flag ext =
+#if defined(__MHS__)
+      -- XSplicePat (GhcPass p) does not reduce inside the case.
+      case ghcPass @p of
+        GhcPs -> id
+        GhcRn -> case unsafeCoerce ext :: HsUntypedSpliceResult (Pat GhcRn) of
+          HsUntypedSpliceTop _ pat -> collect_pat flag (unsafeCoerce pat :: Pat (GhcPass p))
+          HsUntypedSpliceNested _  -> id
+        GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+#else
       case ghcPass @p of
         GhcPs -> id
         GhcRn | (HsUntypedSpliceTop _ pat) <- ext -> collect_pat flag pat
         GhcRn | (HsUntypedSpliceNested _)  <- ext -> id
         GhcTc -> dataConCantHappen ext
+#endif
 
 
 {-
@@ -1534,7 +1700,12 @@ hsPatSynSelectors (XValBindsLR (NValBinds binds _))
 
 addPatSynSelector :: forall p. UnXRec p => LHsBind p -> [FieldOcc p] -> [FieldOcc p]
 addPatSynSelector bind sels
-  | PatSynBind _ (PSB { psb_args = RecCon as }) <- unXRec @p bind
+  | PatSynBind _ (PSB { psb_args = RecCon as }) <-
+#if defined(__MHS__)
+      (unXRec @p :: XRec p (HsBindLR p p) -> HsBindLR p p) bind
+#else
+      unXRec @p bind
+#endif
   = map recordPatSynField as ++ sels
   | otherwise = sels
 
@@ -1542,7 +1713,13 @@ getPatSynBinds :: forall id. UnXRec id
                => [(RecFlag, LHsBinds id)] -> [PatSynBind id id]
 getPatSynBinds binds
   = [ psb | (_, lbinds) <- binds
-          , (unXRec @id -> (PatSynBind _ psb)) <- lbinds ]
+          , (
+#if defined(__MHS__)
+              (unXRec @id :: XRec id (HsBindLR id id) -> HsBindLR id id)
+#else
+              unXRec @id
+#endif
+              -> (PatSynBind _ psb)) <- lbinds ]
 
 -------------------
 hsLInstDeclBinders :: (IsPass p, OutputableBndrId p)
@@ -1794,8 +1971,13 @@ lStmtsImplicits = hs_lstmts
             -> [(SrcSpan, [ImplicitFieldBinders])]
     hs_stmt (BindStmt _ pat _) = lPatImplicits pat
     hs_stmt (XStmtLR x) = case ghcPass :: GhcPass idR of
+#if defined(__MHS__)
+        GhcRn -> hs_applicative_stmt (unsafeCoerce x :: ApplicativeStmt GhcRn GhcRn)
+        GhcTc -> hs_applicative_stmt (unsafeCoerce x :: ApplicativeStmt GhcRn GhcTc)
+#else
         GhcRn -> hs_applicative_stmt x
         GhcTc -> hs_applicative_stmt x
+#endif
     hs_stmt (LetStmt _ binds)     = hs_local_binds binds
     hs_stmt (BodyStmt {})         = []
     hs_stmt (LastStmt {})         = []
@@ -1807,6 +1989,8 @@ lStmtsImplicits = hs_lstmts
     hs_local_binds (HsIPBinds {})           = []
     hs_local_binds (EmptyLocalBinds _)      = []
 
+    hs_applicative_stmt :: forall a. ApplicativeStmt GhcRn a
+                        -> [(SrcSpan, [ImplicitFieldBinders])]
     hs_applicative_stmt (ApplicativeStmt _ args _) = concatMap do_arg args
       where do_arg (_, ApplicativeArgOne { app_arg_pattern = pat }) = lPatImplicits pat
             do_arg (_, ApplicativeArgMany { app_stmts = stmts }) = hs_lstmts stmts
@@ -1879,4 +2063,11 @@ rec_field_expl_impl rec_flds (RecFieldsDotDot { .. })
         implicit_field_binders (L _ (HsFieldBind { hfbLHS = L _ fld, hfbRHS = rhs }))
           = ImplicitFieldBinders
               { implFlBndr_field   = unLoc $ foLabel (fld :: FieldOcc GhcRn)
-              , implFlBndr_binders = collectPatBinders CollNoDictBinders rhs }
+              , implFlBndr_binders =
+#if defined(__MHS__)
+                  -- [IdP GhcRn] does not reduce to [Name].
+                  unsafeCoerce (collectPatBinders @GhcRn CollNoDictBinders rhs) :: [Name]
+#else
+                  collectPatBinders CollNoDictBinders rhs
+#endif
+              }

@@ -538,6 +538,18 @@ The Plain STG parameterisation
 
 -}
 
+-- | Used as a data type index for the stgSyn AST
+-- Declared before the synonyms below. MicroHs promotes 'Vanilla
+-- only after it has checked this data declaration.
+data StgPass
+  = Vanilla
+  | LiftLams -- ^ Use internally by the lambda lifting pass
+  | InferTaggedBinders -- ^ Tag inference information on binders.
+                       -- See Note [EPT enforcement] in GHC.Stg.EnforceEpt
+  | InferTagged -- ^ Tag inference information put on relevant StgApp nodes
+                -- See Note [EPT enforcement] in GHC.Stg.EnforceEpt
+  | CodeGen
+
 type StgTopBinding = GenStgTopBinding 'Vanilla
 type StgBinding    = GenStgBinding    'Vanilla
 type StgExpr       = GenStgExpr       'Vanilla
@@ -620,17 +632,6 @@ StgPass data type indexes:
 
   6. The Module Stg.StgToCmm generates Cmm from the CodeGen annotated STG.
 -}
-
-
--- | Used as a data type index for the stgSyn AST
-data StgPass
-  = Vanilla
-  | LiftLams -- ^ Use internally by the lambda lifting pass
-  | InferTaggedBinders -- ^ Tag inference information on binders.
-                       -- See Note [EPT enforcement] in GHC.Stg.EnforceEpt
-  | InferTagged -- ^ Tag inference information put on relevant StgApp nodes
-                -- See Note [EPT enforcement] in GHC.Stg.EnforceEpt
-  | CodeGen
 
 type family BinderP (pass :: StgPass)
 type instance BinderP 'Vanilla            = Id

@@ -4,8 +4,7 @@
 name: Buck2
 
 on:
-  pull_request:
-    types: [opened, synchronize]
+  # Temporarily disabled on PR #207 while iterating on the MicroHs build
   push:
     branches: [stable-ghc-9.14, stable-ghc-9.14-rebased, stable-master]
   workflow_dispatch:

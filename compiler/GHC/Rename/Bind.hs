@@ -1,4 +1,6 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
 {-
@@ -80,8 +82,27 @@ import qualified GHC.LanguageExtensions as LangExt
 import Language.Haskell.Syntax.Basic (FieldLabelString(..))
 
 import Control.Monad
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 import Data.List          ( partition )
 import Data.List.NonEmpty ( NonEmpty(..) )
+
+#if defined(__MHS__)
+-- MicroHs leaves LIdP as a stuck XRec/IdP application. The payload is
+-- already the located RdrName or Name, so pin the pass at each use.
+psLId :: a -> LocatedN RdrName
+psLId = unsafeCoerce
+
+rnLIdP :: a -> LIdP GhcRn
+rnLIdP = unsafeCoerce
+#else
+psLId :: LIdP GhcPs -> LocatedN RdrName
+psLId x = x
+
+rnLIdP :: LIdP GhcRn -> LIdP GhcRn
+rnLIdP x = x
+#endif
 
 {-
 -- ToDo: Put the annotations into the monad, so that they arrive in the proper
@@ -319,7 +340,9 @@ rnValBindsLHS topP (ValBinds x mbinds sigs)
   = do { mbinds' <- mapM (wrapLocMA (rnBindLHS topP doc)) mbinds
        ; return $ ValBinds x mbinds' sigs }
   where
-    bndrs = collectHsBindsBinders CollNoDictBinders mbinds
+    -- LHsBinds GhcPs is a reduced GenLocated list. CollectPass stays
+    -- ambiguous until both pass parameters are concrete.
+    bndrs = collectHsBindsBinders @GhcPs @GhcPs CollNoDictBinders mbinds
     doc   = text "In the binding group for:" <+> pprWithCommas ppr bndrs
 
 rnValBindsLHS _ b = pprPanic "rnValBindsLHSFromDoc" (ppr b)
@@ -343,8 +366,14 @@ rnValBindsRHS ctxt (ValBinds _ mbinds sigs)
     do { binds_w_dus <- mapM (rnLBind (mkScopedTvFn sigs')) mbinds
        ; let !(anal_binds, anal_dus) = depAnalBinds binds_w_dus
 
+#if defined(__MHS__)
+       -- XPSB stays stuck until the pattern-synonym pass is concrete.
+       ; let patsyn_fvs = foldr (unionNameSet . (\psb -> unsafeCoerce (psb_ext psb) :: NameSet)) emptyNameSet $
+                          getPatSynBinds @GhcRn anal_binds
+#else
        ; let patsyn_fvs = foldr (unionNameSet . psb_ext) emptyNameSet $
                           getPatSynBinds anal_binds
+#endif
                 -- The uses in binds_w_dus for PatSynBinds do not include
                 -- variables used in the patsyn builders; see
                 -- Note [Pattern synonym builders don't yield dependencies]
@@ -453,34 +482,60 @@ rnBindLHS :: NameMaker
           -- (i.e., any free variables of the pattern)
           -> RnM (HsBindLR GhcRn GhcPs)
 
-rnBindLHS name_maker _ bind@(PatBind { pat_lhs = pat, pat_mult = pat_mult })
+rnBindLHS name_maker _ (PatBind { pat_lhs = pat, pat_mult = pat_mult, pat_rhs = pat_rhs })
   = do
       -- we don't actually use the FV processing of rnPatsAndThen here
       (pat',pat'_fvs) <- rnBindPat name_maker pat
       (pat_mult', mult'_fvs) <- rnHsMultAnnWith (rnLHsType PatCtx) pat_mult
-      return (bind { pat_lhs = pat', pat_ext = pat'_fvs `plusFV` mult'_fvs, pat_mult = pat_mult' })
+      -- Rebuild rather than update: MicroHs does not retarget the pass
+      -- parameter when a record field changes it.
+      return (PatBind { pat_lhs = pat'
+                      , pat_ext = pat'_fvs `plusFV` mult'_fvs
+                      , pat_mult = pat_mult'
+                      , pat_rhs = pat_rhs })
                 -- We temporarily store the pat's FVs in bind_fvs;
                 -- gets updated to the FVs of the whole bind
                 -- when doing the RHS below
 
-rnBindLHS name_maker _ bind@(FunBind { fun_id = rdr_name })
+rnBindLHS name_maker _ (FunBind { fun_id = rdr_name, fun_matches = fun_matches })
   = do { name <- applyNameMaker name_maker rdr_name
-       ; return (bind { fun_id = name
-                      , fun_ext = noExtField }) }
+       ; return (FunBind { fun_id =
+#if defined(__MHS__)
+                             unsafeCoerce name :: LIdP GhcRn
+#else
+                             name
+#endif
+                         , fun_ext = noExtField
+                         , fun_matches = fun_matches }) }
 
-rnBindLHS name_maker _ (PatSynBind x psb@PSB{ psb_id = rdrname })
+rnBindLHS name_maker _ (PatSynBind _ PSB{ psb_id = rdrname, psb_args = psb_args, psb_def = psb_def, psb_dir = psb_dir })
   | isTopRecNameMaker name_maker
   = do { addLocM checkConName rdrname
        ; name <-
            lookupLocatedTopBndrRnN WL_ConLike rdrname -- Should be in scope already
-       ; return (PatSynBind x psb{ psb_ext = noAnn, psb_id = name }) }
+       ; return (PatSynBind noExtField (PSB { psb_ext = noAnn
+                                            , psb_id = renamed_id name
+                                            , psb_args = psb_args
+                                            , psb_def = psb_def
+                                            , psb_dir = psb_dir })) }
 
   | otherwise  -- Pattern synonym, not at top level
   = do { addErr localPatternSynonymErr  -- Complain, but make up a fake
                                         -- name so that we can carry on
        ; name <- applyNameMaker name_maker rdrname
-       ; return (PatSynBind x psb{ psb_ext = noAnn, psb_id = name }) }
+       ; return (PatSynBind noExtField (PSB { psb_ext = noAnn
+                                            , psb_id = renamed_id name
+                                            , psb_args = psb_args
+                                            , psb_def = psb_def
+                                            , psb_dir = psb_dir })) }
   where
+#if defined(__MHS__)
+    renamed_id :: a -> LIdP GhcRn
+    renamed_id n = unsafeCoerce n
+#else
+    renamed_id :: LIdP GhcRn -> LIdP GhcRn
+    renamed_id n = n
+#endif
     localPatternSynonymErr :: TcRnMessage
     localPatternSynonymErr = TcRnIllegalPatSynDecl rdrname
 
@@ -498,23 +553,31 @@ rnLBind sig_fn (L loc bind)
 rnBind :: (Name -> [Name])        -- Signature tyvar function
        -> HsBindLR GhcRn GhcPs
        -> RnM (HsBind GhcRn, [Name], Uses)
-rnBind _ bind@(PatBind { pat_lhs = pat
-                       , pat_rhs = grhss
-                                   -- pat fvs were stored in bind_fvs
-                                   -- after processing the LHS
-                       , pat_ext = pat_fvs })
+rnBind _ (PatBind { pat_lhs = pat
+                  , pat_rhs = grhss
+                              -- pat fvs were stored in bind_fvs
+                              -- after processing the LHS
+                  , pat_mult = pat_mult
+                  , pat_ext = pat_fvs })
   = do  { mod <- getModule
         ; (grhss', rhs_fvs) <- rnGRHSs PatBindRhs rnLExpr grhss
 
                 -- No scoped type variables for pattern bindings
-        ; let all_fvs = pat_fvs `plusFV` rhs_fvs
+        ; let all_fvs =
+#if defined(__MHS__)
+                      (unsafeCoerce pat_fvs :: NameSet) `plusFV` rhs_fvs
+#else
+                      pat_fvs `plusFV` rhs_fvs
+#endif
               fvs'    = filterNameSet (nameIsLocalOrFrom mod) all_fvs
                 -- Keep locally-defined Names
                 -- As well as dependency analysis, we need these for the
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
-              bndrs = collectPatBinders CollNoDictBinders pat
-              bind' = bind { pat_rhs  = grhss'
-                           , pat_ext = fvs' }
+              bndrs = collectPatBinders @GhcRn CollNoDictBinders pat
+              bind' = PatBind { pat_lhs = pat
+                              , pat_mult = pat_mult
+                              , pat_rhs = grhss'
+                              , pat_ext = fvs' }
 
         -- Warn if the pattern binds no variables
         -- See Note [Pattern bindings that bind no variables]
@@ -525,8 +588,8 @@ rnBind _ bind@(PatBind { pat_lhs = pat
         ; fvs' `seq` -- See Note [Free-variable space leak]
           return (bind', bndrs, all_fvs) }
 
-rnBind sig_fn bind@(FunBind { fun_id = name
-                            , fun_matches = matches })
+rnBind sig_fn (FunBind { fun_id = name
+                       , fun_matches = matches })
        -- invariant: no free vars here when it's a FunBind
   = do  { let plain_name = unLoc name
 
@@ -534,7 +597,8 @@ rnBind sig_fn bind@(FunBind { fun_id = name
                                 -- bindSigTyVars tests for LangExt.ScopedTyVars
                                  rnMatchGroup (mkPrefixFunRhs name noAnn)
                                               rnLExpr matches
-        ; let is_infix = isInfixFunBind bind
+        ; let is_infix = case matches of
+                MG _ ms -> any (isInfixMatch . unLoc) (unLoc ms)
         ; when is_infix $ checkPrecMatch plain_name matches'
 
         ; mod <- getModule
@@ -544,14 +608,20 @@ rnBind sig_fn bind@(FunBind { fun_id = name
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
 
         ; fvs' `seq` -- See Note [Free-variable space leak]
-          return (bind { fun_matches = matches'
-                       , fun_ext     = fvs' },
+          return (FunBind { fun_ext = fvs'
+                          , fun_id =
+#if defined(__MHS__)
+                              unsafeCoerce name :: LIdP GhcRn
+#else
+                              name
+#endif
+                          , fun_matches = matches' },
                   [plain_name], rhs_fvs)
       }
 
-rnBind sig_fn (PatSynBind x bind)
+rnBind sig_fn (PatSynBind _ bind)
   = do  { (bind', name, fvs) <- rnPatSynBind sig_fn bind
-        ; return (PatSynBind x bind', name, fvs) }
+        ; return (PatSynBind noExtField bind', name, fvs) }
 
 rnBind _ (VarBind { var_ext = x }) = dataConCantHappen x
 
@@ -811,7 +881,8 @@ rnPatSynBind sig_fn bind@(PSB { psb_id = L l name
                 -- As well as dependency analysis, we need these for the
                 -- MonoLocalBinds test in GHC.Tc.Gen.Bind.decideGeneralisationPlan
 
-              bind' = bind{ psb_args = details'
+              bind' = PSB { psb_id = L l name
+                          , psb_args = details'
                           , psb_def = pat'
                           , psb_dir = dir'
                           , psb_ext = fvs' }
@@ -927,7 +998,7 @@ rnMethodBinds :: Bool                   -- True <=> is a class declaration
 --   * the default method bindings in a class decl
 --   * the method bindings in an instance decl
 rnMethodBinds is_cls_decl cls ktv_names binds sigs
-  = do { checkDupRdrNames (collectMethodBinders binds)
+  = do { checkDupRdrNames (collectMethodBinders @GhcPs @GhcPs binds)
              -- Check that the same method is not given twice in the
              -- same instance decl      instance C T where
              --                       f x = ...
@@ -945,8 +1016,8 @@ rnMethodBinds is_cls_decl cls ktv_names binds sigs
        -- Annoyingly the type variables /are/ in scope for signatures, but
        -- /are not/ in scope in SPECIALISE and SPECIALISE instance pragmas.
        -- See Note [Type variable scoping in SPECIALISE pragmas].
-       ; let (spec_prags, other_sigs) = partition (isSpecLSig <||> isSpecInstLSig) sigs
-             bound_nms = mkNameSet (collectHsBindsBinders CollNoDictBinders binds')
+       ; let (spec_prags, other_sigs) = partition ((isSpecLSig @GhcPs) <||> (isSpecInstLSig @GhcPs)) sigs
+             bound_nms = mkNameSet (collectHsBindsBinders @GhcRn @GhcPs CollNoDictBinders binds')
              sig_ctxt | is_cls_decl = ClsDeclCtxt cls
                       | otherwise   = InstDeclCtxt (mkOccEnv [ (nameOccName n, n)
                                                              | n <- nonDetEltsUniqSet bound_nms ])
@@ -1015,11 +1086,18 @@ rnMethodBindLHS :: Bool -> Name
                 -> LHsBindLR GhcPs GhcPs
                 -> LHsBindsLR GhcRn GhcPs
                 -> RnM (LHsBindsLR GhcRn GhcPs)
-rnMethodBindLHS _ cls (L loc bind@(FunBind { fun_id = name })) rest
+rnMethodBindLHS _ cls (L loc (FunBind { fun_id = name, fun_matches = fun_matches })) rest
   = setSrcSpanA loc $ do
     do { sel_name <- wrapLocMA (lookupInstDeclBndr cls MethodOfClass) name
                      -- We use the selector name as the binder
-       ; let bind' = bind { fun_id = sel_name, fun_ext = noExtField }
+       ; let bind' = FunBind { fun_id =
+#if defined(__MHS__)
+                                 unsafeCoerce sel_name :: LIdP GhcRn
+#else
+                                 sel_name
+#endif
+                             , fun_ext = noExtField
+                             , fun_matches = fun_matches }
        ; return (L loc bind' : rest ) }
 
 -- Report error for all other forms of bindings
@@ -1070,7 +1148,7 @@ renameSig ctxt sig@(TypeSig _ vs ty)
   = do  { new_vs <- mapM (lookupSigOccRn ctxt sig) vs
         ; let doc = TypeSigCtx vs
         ; (new_ty, fvs) <- rnHsSigWcType doc ty
-        ; return (TypeSig noAnn new_vs new_ty, fvs) }
+        ; return (TypeSig noAnn (map rnLIdP new_vs) new_ty, fvs) }
 
 renameSig ctxt sig@(ClassOpSig _ is_deflt vs ty)
   = do  { defaultSigs_on <- xoptM LangExt.DefaultSignatures
@@ -1078,7 +1156,7 @@ renameSig ctxt sig@(ClassOpSig _ is_deflt vs ty)
           addErr (TcRnUnexpectedDefaultSig sig)
         ; new_v <- mapM (lookupSigOccRn ctxt sig) vs
         ; (new_ty, fvs) <- rnHsSigType ty_ctxt TypeLevel ty
-        ; return (ClassOpSig noAnn is_deflt new_v new_ty, fvs) }
+        ; return (ClassOpSig noAnn is_deflt (map rnLIdP new_v) new_ty, fvs) }
   where
     v1:|_ = expectNonEmpty vs
     ty_ctxt = ClassMethodSigCtx v1
@@ -1105,7 +1183,7 @@ renameSig ctxt sig@(SpecSig _ v tys inl)
                      TopSigCtxt {} -> lookupLocatedOccRn WL_TermVariable v
                      _             -> lookupSigOccRn ctxt sig v
         ; (new_ty, fvs) <- foldM do_one ([],emptyFVs) tys
-        ; return (SpecSig noAnn new_v new_ty inl, fvs) }
+        ; return (SpecSig noAnn (rnLIdP new_v) new_ty inl, fvs) }
   where
     do_one (tys,fvs) ty
       = do { (new_ty, fvs_ty) <- rnHsSigType (SpecialiseSigCtx v) TypeLevel ty
@@ -1120,26 +1198,26 @@ renameSig _ctxt (SpecSigE _ bndrs spec_e inl)
 
 renameSig ctxt sig@(InlineSig _ v s)
   = do  { new_v <- lookupSigOccRn ctxt sig v
-        ; return (InlineSig noAnn new_v s, emptyFVs) }
+        ; return (InlineSig noAnn (rnLIdP new_v) s, emptyFVs) }
 
 renameSig ctxt (FixSig _ fsig)
   = do  { new_fsig <- rnSrcFixityDecl ctxt fsig
         ; return (FixSig noAnn new_fsig, emptyFVs) }
 
 renameSig ctxt sig@(MinimalSig (_, s) (L l bf))
-  = do new_bf <- bfTraverse (lookupSigOccRn ctxt sig) bf
+  = do new_bf <- bfTraverse (\v -> rnLIdP <$> lookupSigOccRn ctxt sig (psLId v)) bf
        return (MinimalSig (noAnn, s) (L l new_bf), emptyFVs)
 
 renameSig ctxt sig@(PatSynSig _ vs ty)
   = do  { new_vs <- mapM (lookupSigOccRn ctxt sig) vs
         ; (ty', fvs) <- rnHsSigType ty_ctxt TypeLevel ty
-        ; return (PatSynSig noAnn new_vs ty', fvs) }
+        ; return (PatSynSig noAnn (map rnLIdP new_vs) ty', fvs) }
   where
     ty_ctxt = PatSynSigCtx vs
 
 renameSig ctxt sig@(SCCFunSig (_, st) v s)
   = do  { new_v <- lookupSigOccRn ctxt sig v
-        ; return (SCCFunSig (noAnn, st) new_v s, emptyFVs) }
+        ; return (SCCFunSig (noAnn, st) (rnLIdP new_v) s, emptyFVs) }
 
 -- COMPLETE Sigs can refer to imported IDs which is why we use
 -- lookupLocatedOccRn rather than lookupSigOccRn
@@ -1148,7 +1226,7 @@ renameSig _ctxt (CompleteMatchSig (_, s) bf mty)
        new_mty  <- traverse (lookupLocatedOccRn WL_TyCon) mty
 
        this_mod <- fmap tcg_mod getGblEnv
-       let rn_sig = CompleteMatchSig (noAnn, s) new_bf new_mty
+       let rn_sig = CompleteMatchSig (noAnn, s) (map rnLIdP new_bf) (fmap rnLIdP new_mty)
        unless (any (nameIsLocalOrFrom this_mod . unLoc) new_bf) $
          -- Why 'any'? See Note [Orphan COMPLETE pragmas]
          addErrCtxt (SigCtxt rn_sig) $ failWithTc TcRnOrphanCompletePragma
@@ -1274,7 +1352,7 @@ findDupSigs sigs
 -- Warn about multiple MINIMAL signatures
 checkDupMinimalSigs :: [LSig GhcPs] -> RnM ()
 checkDupMinimalSigs sigs
-  = case filter isMinimalLSig sigs of
+  = case filter (isMinimalLSig @GhcPs) sigs of
       sig1 : sig2 : otherSigs -> dupMinimalSigErr sig1 sig2 otherSigs
       _ -> return ()
 
@@ -1303,8 +1381,8 @@ bindRuleBndrs doc (RuleBndrs { rb_tyvs = tyvs, rb_tmvs = tmvs }) thing_inside
                                        , rb_tyvs = tyvs', rb_tmvs = tmvs' }) }
   where
     get_var :: RuleBndr GhcPs -> LocatedN RdrName
-    get_var (RuleBndrSig _ v _) = v
-    get_var (RuleBndr _ v)      = v
+    get_var (RuleBndrSig _ v _) = psLId v
+    get_var (RuleBndr _ v)      = psLId v
 
 
 bindRuleTmVars :: HsDocContext -> Maybe ty_bndrs
@@ -1317,16 +1395,23 @@ bindRuleTmVars doc tyvs vars names thing_inside
   where
     go ((L l (RuleBndr _ (L loc _))) : vars) (n : ns) thing_inside
       = go vars ns $ \ vars' ->
-        thing_inside (L l (RuleBndr noAnn (L loc n)) : vars')
+        thing_inside (L l (RuleBndr noAnn (rnLIdP (L loc n))) : vars')
 
     go ((L l (RuleBndrSig _ (L loc _) bsig)) : vars)
        (n : ns) thing_inside
       = rnHsPatSigType bind_free_tvs doc bsig $ \ bsig' ->
         go vars ns $ \ vars' ->
-        thing_inside (L l (RuleBndrSig noAnn (L loc n) bsig') : vars')
+        thing_inside (L l (RuleBndrSig noAnn (rnLIdP (L loc n)) bsig') : vars')
 
     go [] [] thing_inside = thing_inside []
-    go vars names _ = pprPanic "bindRuleVars" (ppr vars $$ ppr names)
+    go vars names _ =
+#if defined(__MHS__)
+      -- OutputableBndrId demands LIdOcc at NoGhcTcPass, which MicroHs
+      -- does not reduce, so the panic text keeps the lengths only.
+      pprPanic "bindRuleVars" (ppr (length vars) $$ ppr (length names))
+#else
+      pprPanic "bindRuleVars" (ppr vars $$ ppr names)
+#endif
 
     bind_free_tvs = case tyvs of Nothing -> AlwaysBind
                                  Just _  -> NeverBind
@@ -1434,9 +1519,17 @@ rnMatch' ctxt rnBody (Match { m_ctxt = mf, m_pats = L l pats, m_grhss = grhss })
   = rnPats ctxt pats $ \ pats' -> do
         { (grhss', grhss_fvs) <- rnGRHSs ctxt rnBody grhss
         ; let mf' = case (ctxt, mf) of
-                      (FunRhs { mc_fun = L _ funid }, FunRhs { mc_fun = L lf _ })
-                                            -> mf { mc_fun = L lf funid }
-                      _                     -> ctxt
+                      (FunRhs { mc_fun = L _ funid }
+                       , FunRhs { mc_fun = L lf _
+                                , mc_fixity = fixity
+                                , mc_strictness = strictness
+                                , mc_an = an })
+                        -- Rebuild: MicroHs record update does not retarget fn.
+                        -> FunRhs { mc_fun = rnLIdP (L lf funid)
+                                  , mc_fixity = fixity
+                                  , mc_strictness = strictness
+                                  , mc_an = an }
+                      _ -> ctxt
         ; return (Match { m_ext = noExtField, m_ctxt = mf', m_pats = L l pats'
                         , m_grhss = grhss'}, grhss_fvs ) }
 

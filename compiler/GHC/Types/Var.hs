@@ -134,7 +134,7 @@ import GHC.Hs.Specificity ()
 import Language.Haskell.Syntax.Specificity
 import Control.DeepSeq
 
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 
 {-
 ************************************************************************
