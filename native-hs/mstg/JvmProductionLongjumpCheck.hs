@@ -9,8 +9,18 @@
 --   body (2200 inline constructor arms) spans >32767 bytes forces
 --   the conditional widening; a 2200-constructor @tagToEnum#@
 --   forces the @goto_w@ widening of its join branches.
+-- * R-size (regression): a self-backedge method sized so the
+--   pre-loop bounce fits @code_length@ but the loop expansion
+--   does not (knob 'boundaryPadArms' below; each padding arm adds
+--   a fixed byte count, tune by single arms using the refusal's
+--   reported size) was accepted before the same-block backedge
+--   and refused after it.  It now lowers with the loop arm
+--   disabled (no bounded-tail grant reference at all).
 -- * + (positive): small word cases and a small @tagToEnum#@ still
---   lower with their ordinary short branches.
+--   lower with their ordinary short branches; the small form of
+--   the R-size shape keeps the loop arm (grant reference present).
+-- * - (negative, size): the R-size shape padded far past the limit
+--   still refuses with the assembler's @code_length@ u2 refusal.
 -- * - (negative): an out-of-range word-case literal and a
 --   non-dense @tagToEnum#@ tycon still refuse fail-closed.
 --
@@ -116,11 +126,51 @@ smallGotoMod = tagEnumMod [1, 2] [(conId 1, 1), (conId 2, 2)]
 badGotoMod :: MstgModule
 badGotoMod = tagEnumMod [1, 2] [(conId 1, 1), (conId 2, 3)]
 
+-- Self-backedge size shape: a word+ref top ('entry', the name
+-- 'mkMod' binds) whose word-case default arm is the saturated
+-- self-call and whose lit arm is the 'bigCaseBody' padding above
+-- (inline constructor dispatch, fixed bytes per arm).
+entryId :: MstgIdent
+entryId = top "v" "entry"
+
+aSelfId, rSelfId :: MstgIdent
+aSelfId = loc "a" 6
+rSelfId = loc "r" 8
+
+selfMod :: Integer -> MstgModule
+selfMod n = mkMod (nullaryCons [1 .. n]) [] selfArgs selfBody ["int"]
+  where
+    selfArgs = [binder "a" ["int"] 6, binder "r" ["lifted"] 8, binder "x" ["word"] 1]
+    selfBody = MCase (MVar xId) (binder "s" ["word"] 7) (MPrimAlt (MstgRep "word"))
+      [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] (bigCaseBody n)
+      , MstgAlt MDefaultAlt []
+          (MApp entryId [MVarArg aSelfId, MVarArg rSelfId, MVarArg xId]) ]
+
+-- First padding-arm count (measured at 65554 bytes) at
+-- which the bounce form fits the 65535 code_length limit and the
+-- loop form does not. The assembler's
+-- refusal reports the exact laid-out size.  2200 overflows only
+-- branch spans; 4200 overflows code_length even with no loop.
+boundaryPadArms :: Integer
+boundaryPadArms = 3443
+
+smallSelfMod, boundarySelfMod, oversizedSelfMod :: MstgModule
+smallSelfMod = selfMod 3
+boundarySelfMod = selfMod boundaryPadArms
+oversizedSelfMod = selfMod (boundaryPadArms + 2000)
+
 checks :: [(String, Bool)]
 checks =
   [ ("R-conditional-wide", lowers (bigCondMod 2200))
   , ("-method-limit", either (isInfixOf "code_length: u2 limit exceeded") (const False)
       (lowerProductionArchive [bigCondMod 4200]))
+  , ("R-backedge-size-fallback",
+      lowers boundarySelfMod && not (hasText "tryEnterBoundedTail" boundarySelfMod))
+  , ("+-small-backedge-keeps-loop-arm",
+      lowers smallSelfMod && hasText "tryEnterBoundedTail" smallSelfMod)
+  , ("--oversized-backedge-still-refused",
+      either (isInfixOf "code_length: u2 limit exceeded") (const False)
+        (lowerProductionArchive [oversizedSelfMod]))
   , ("R-goto-wide", lowers bigGotoMod)
   , ("+-small-word-case", lowers smallCondMod)
   , ("+-small-tagToEnum", hasText "tagToEnumOutOfRange" smallGotoMod)

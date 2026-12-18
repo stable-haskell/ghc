@@ -5908,7 +5908,7 @@ public sealed class Thunk implements Blocker
    * Outlining the pair brings each hot loop comfortably under C2/Graal
    * {@code FreqInlineSize} (325 B) so generated callers can inline them.
    */
-  private static boolean directForceGateClosed(Fiber f) {
+  public static boolean directForceGateClosed(Fiber f) {
     return CausalJfrTelemetry.isEnabledFast()
         || !directThunkForceEnabled()
         || !FAST_RUNTIME

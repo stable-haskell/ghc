@@ -4339,6 +4339,10 @@ data GenSt = GenSt
   , gsSlotKinds :: [(Int, SlotType)]
   , gsLabels :: Int
   , gsCheckedCUsed :: Bool
+  -- | @(label, words, refs)@ of the block 'emitBody' is lowering,
+  -- when eligible for a same-block backedge (see Note [Same-block
+  -- tail backedges]).  Cleared by 'withBody' everywhere else.
+  , gsCurrentBlock :: Maybe (Int, Int, Int)
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4389,10 +4393,36 @@ freshSlot kind = GenM (\st ->
 -- given base, capturing used slots and restoring the outer supply.
 withBody :: Int -> GenM a -> GenM (a, [(Int, SlotType)])
 withBody base (GenM run) = GenM (\st ->
-  case run (st { gsSlots = base, gsSlotKinds = [] }) of
+  case run (st { gsSlots = base, gsSlotKinds = [], gsCurrentBlock = Nothing }) of
     Left why -> Left why
     Right (a, st1) -> Right ((a, reverse (gsSlotKinds st1)),
-      st1 { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st }))
+      st1 { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
+          , gsCurrentBlock = gsCurrentBlock st }))
+
+-- | Loop-head label for a same-block backedge (see Note
+-- [Same-block tail backedges]): @"bent" ++ show lab@.
+selfEntryLabel :: Int -> String
+selfEntryLabel lab = "bent" ++ show lab
+
+-- | True iff the name is exactly @"bent"@ followed by the decimal
+-- digits of a non-negative label, with no sign and no leading zero
+-- (except @0@ itself); e.g. @bent@, @bentx@, @bent01@ and @bent-1@
+-- are not loop heads for the encoder's backward-branch gate.
+isSelfEntryLabel :: String -> Bool
+isSelfEntryLabel name = case stripPrefix "bent" name of
+  Just (c : rest) -> isDigit c && all isDigit rest
+                     && (c /= '0' || null rest)
+  _ -> False
+  where
+    isDigit ch = ch >= '0' && ch <= '9'
+
+-- | Mark the body being lowered as block @(label, words, refs)@
+-- for same-block tail transfers, restoring the enclosing mark.
+withCurrentBlock :: (Int, Int, Int) -> GenM a -> GenM a
+withCurrentBlock cur (GenM run) = GenM (\st ->
+  case run (st { gsCurrentBlock = Just cur }) of
+    Left why -> Left why
+    Right (a, st1) -> Right (a, st1 { gsCurrentBlock = gsCurrentBlock st }))
 
 -- | Record one generated block.
 --
@@ -4573,12 +4603,12 @@ lowerModuleClass binding allPlans plan evidence = do
       -- Seeds are stored newest-first (reversed once here); 'allocLabel'
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
-      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False
+      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False Nothing
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
   Closure.checkU2Limit "production-rts: method count" (2 * length tops + 3)
-  (_, st1) <- runGenM (mapM_ (genTopBody ctx) tops) st0
+  (_, st1) <- runGenM (mapM_ (genTopBody ctx False) tops) st0
   let allBlocks = reverse (gsBlocks st1)
       allSpecs = reverse (gsSpecs st1)
   methods <- mapM (emitBlockMethods ctx (length tops) (length allBlocks > runShardBlocks)) allBlocks
@@ -4646,6 +4676,14 @@ forwardWorkerOps ctx fiber gb =
   ++ [ CInvokeVirtual (mcOwner ctx) (workerName (gbLabel gb))
          (directDesc (gbWords gb) (gbRefs gb)), CIReturn ]
 
+-- See Note [Worker locals at branch targets]. The loop backedge
+-- must restore the same locals as the initial method prologue.
+initializeLocal :: (Int, SlotType) -> [COp]
+initializeLocal (slot, kind) = case kind of
+  SInt -> [CPushInt 0, CStoreInt slot]
+  SLong -> [CPushLong 0, CStoreLong slot]
+  SRef -> [CNull, CStoreRef slot]
+
 -- See Note [Bounded block dispatch].
 emitBlockMethods :: MCtx -> Int -> Bool -> GenBlock -> Either String [CMethod]
 emitBlockMethods ctx topCount sharded gb =
@@ -4663,13 +4701,8 @@ emitBlockMethods ctx topCount sharded gb =
       , cmAccess = 0x0011
       , cmParamSlots = instanceBase nw nr
       , cmLocals = gbLocals gb
-      , cmOps = concatMap initialize (gbLocals gb) ++ gbOps gb
+      , cmOps = concatMap initializeLocal (gbLocals gb) ++ gbOps gb
       }
-    -- See Note [Worker locals at branch targets].
-    initialize (slot, kind) = case kind of
-      SInt -> [CPushInt 0, CStoreInt slot]
-      SLong -> [CPushLong 0, CStoreLong slot]
-      SRef -> [CNull, CStoreRef slot]
     fwd = CMethod
       { cmName = "b" ++ show label
       , cmDesc = "(Lghcjvm/rts/Fiber;)I"
@@ -5062,13 +5095,15 @@ checkBlockSpec s cb
       MClosure upd _ _ [] _ _ _ -> upd == "updatable" || upd == "single-entry"
       _ -> False
 
--- | Generate one top-level block body.
-genTopBody :: MCtx -> CodeBind -> GenM ()
-genTopBody ctx cb = GenM (Bifunctor.first (atBinding (mcUnit ctx) (mcMod ctx) (cbIdent cb))
-                            . runGenM (emitBody ctx cb))
+-- | Generate one block body.  The 'Bool', true only for local bind
+-- site workers (LNE and locally bound join workers), gates only
+-- same-block backedge eligibility in 'emitBody'.
+genTopBody :: MCtx -> Bool -> CodeBind -> GenM ()
+genTopBody ctx localWorker cb = GenM (Bifunctor.first (atBinding (mcUnit ctx) (mcMod ctx) (cbIdent cb))
+                            . runGenM (emitBody ctx localWorker cb))
 
-emitBody :: MCtx -> CodeBind -> GenM ()
-emitBody ctx cb = do
+emitBody :: MCtx -> Bool -> CodeBind -> GenM ()
+emitBody ctx localWorker cb = do
   let label = cbLabel cb
       nw = cbWords cb
       nr = cbRefs cb
@@ -5092,8 +5127,63 @@ emitBody ctx cb = do
     MSingleEntry found -> Right found
     MConRhs {} -> Left "MConRhs survived analysis"
     MSelector {} -> Left "MSelector survived analysis")
-  (ops, kinds) <- withBodyGen (instanceBase nw nr)
-    (lowerTail ctx env body (cbRes cb))
+  -- Backedge eligibility (Note [Same-block tail backedges]):
+  -- FUNCTION blocks only, and module tops only with a reference
+  -- lane; local workers keep every lane shape.  (THUNK/single-entry
+  -- blocks keep the dispatcher entry protocol.)
+  let eligible = blockKind == 1 && (localWorker || nr > 0)
+      bent = selfEntryLabel label
+      -- Note [Same-block backedge size fallback]
+      -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      -- Backedge expansion (temporaries, guards, re-zeroing, bail)
+      -- can push a previously accepted @$direct@ method over a
+      -- @u2@ limit the assembler enforces ('assembleMethod':
+      -- @code_length@, @max_locals@, frame count; bound 65535).
+      -- When -- and only when -- this lowering produced a real
+      -- backedge and the widened method would exceed one of those
+      -- limits, re-lower this body once from the immutable
+      -- pre-lowering state with the current-block mark cleared,
+      -- which reproduces the exact pre-loop bounce bytecode.
+      -- Methods that fit keep the first lowering (and its state)
+      -- untouched, so no successfully assembled class changes;
+      -- a body still over a limit after the fallback is refused
+      -- by the assembler's checks exactly as before.
+      -- A stack map has at most one frame per bytecode offset.
+      -- The size bound therefore also bounds the number of frames.
+      directTooLarge kinds ops =
+        let placed = layoutOps (widenBranches (concatMap initializeLocal kinds ++ ops))
+        in endOffset placed > 65535
+           || instanceBase nw nr + sum (map (slotSize . snd) kinds) > 65535
+      lowerOnce elig = do
+        (ops0, kinds) <- withBodyGen (instanceBase nw nr)
+          (if elig
+             then withCurrentBlock (label, nw, nr) (lowerTail ctx env body (cbRes cb))
+             else lowerTail ctx env body (cbRes cb))
+        -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
+        -- prologue; the backedge branches past that prologue, so it
+        -- re-zeroes the same slots immediately before the branch
+        -- (parameter slots are never in @kinds@).  Emit the entry
+        -- label and zeroing only when a real @CGoTo bent@ is
+        -- present, so a method with no backedge keeps exactly its
+        -- pre-loop bytecode.
+        let zeroLocals = concatMap initializeLocal kinds
+            withBackedgeInit [] = []
+            withBackedgeInit (op : rest)
+              | op == CGoTo bent = zeroLocals ++ op : withBackedgeInit rest
+              | otherwise = op : withBackedgeInit rest
+            hasBackedge = CGoTo bent `elem` ops0
+            ops = if elig && hasBackedge
+                    then CLabel bent : withBackedgeInit ops0
+                    else ops0
+        pure (ops, kinds, elig && hasBackedge)
+  (ops, kinds) <- GenM (\st0 -> case runGenM (lowerOnce eligible) st0 of
+    Left why -> Left why
+    Right ((opsA, kindsA, backedged), st1)
+      | backedged && directTooLarge kindsA opsA ->
+          case runGenM (lowerOnce False) st0 of
+            Left why -> Left why
+            Right ((opsB, kindsB, _), st2) -> Right ((opsB, kindsB), st2)
+      | otherwise -> Right ((opsA, kindsA), st1))
   leaf <- genLeafFor ctx cb env body
   recordBlock GenBlock
     { gbLabel = label, gbWords = nw, gbRefs = nr
@@ -5216,11 +5306,13 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     dispatch (MVar v) = do
       vOps <- lowerRArg ctx env (MVarArg v)
       sSlot <- freshSlot SRef
+      hitOps <- evaluatedConHit ctx env v binder dataAlts defBody res sSlot
       (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env
         (Just refLive) $ \envA ->
         analyzeRefForced ctx envA binder dataAlts defBody res
       forceOps <- forceEnter sSlot
-      GenM (\st -> Right (vOps ++ [CStoreRef sSlot] ++ prelude ++ forceOps, st))
+      GenM (\st -> Right
+        (vOps ++ [CStoreRef sSlot] ++ hitOps ++ prelude ++ forceOps, st))
     dispatch scrutE =
       forceScrutinee scrutE (Just refLive) $ \envA ->
         analyzeRefForced ctx envA binder dataAlts defBody res
@@ -5301,6 +5393,281 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
         pure (takeR0Store sSlot ++ cont ++ forceOps)
       transfer <- lowerTail ctx env scrutE ResR
       pure (prelude ++ transfer)
+
+-- Note [Already-evaluated Con case shortcut]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'lowerRefCase' always forces an 'MVar' scrutinee through a
+-- 'DemandWHNF' continuation, even when its slot already holds
+-- (or settles on) a 'Con'.  In a self-loop that round trip is
+-- paid every iteration.  'evaluatedConHit' emits, before the
+-- untouched fallback, the scheduler gate and a read-only
+-- 'Thunk.unwrapIfCon' projection into a fresh slot (the
+-- original slot is never stored to, so the fallback forces the
+-- exact original value), then @instanceof Con@ and the single
+-- admitted tag.  Word fields bind as 'LWField' projections of
+-- the fresh slot, as 'analyzeRefInline' binds them.
+--
+-- Admission is all-or-nothing: a reference-slot variable, one
+-- data alternative with no default, a known row of matching
+-- arity with word fields, and a body bounded by one global
+-- node budget (48) and one nested reference-case credit,
+-- containing only word-case chains over total primops, seen
+-- variables and literals, at most one nested word-field
+-- unboxing, and saturated tail applications to a lexical
+-- callee or a function in this module (see
+-- 'boundedEvalConBody').  No let groups, no other leaves.
+--
+-- The shortcut fires only for an actual loop: it requires a
+-- current eligible block ('gsCurrentBlock', installed only by
+-- 'emitBody'), lowers the arm speculatively with 'runGenM' over
+-- the real 'lowerTail', and keeps the arm ops and the new state
+-- only when they contain a @CGoTo@ to that block's
+-- 'selfEntryLabel' -- the genuine same-block backedge, bailout
+-- included, from 'lowerCallTail'.  On ANY decline -- a refusal,
+-- or an arm with no such backedge -- it returns exactly
+-- @([], st0)@: the discarded speculative ops have no external
+-- references, so no intermediate slot, label or branch counter
+-- is ever preserved, and the original @continuationPrelude@ +
+-- 'forceEnter' fallback runs unchanged.
+-- On a hit the scrutinee was already WHNF and the guard never
+-- forces, allocates or mutates, so no charge for work done is
+-- skipped; suspensions in the arm reserve\/poll as usual.
+evaluatedConHit :: MCtx -> LEnv -> MstgIdent -> MstgBinder
+              -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
+              -> ResShape -> Int -> GenM [COp]
+evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
+  case gsCurrentBlock st0 of
+    Just (cur, _, _) -> case evaluatedConShape ctx env v binder dataAlts defBody of
+      Just (row, binders, body) -> hit st0 cur row binders body
+      Nothing -> Right ([], st0)
+    Nothing -> Right ([], st0)
+  where
+    hit st0 cur row binders body = case runGenM allocs st0 of
+      Left _ -> Right ([], st0)
+      Right ((tagSlot, cSlot, lFb), st1) ->
+        case runGenM (lowerTail ctx (envArm binders cSlot) body res) st1 of
+          Right (armOps, st2)
+            | selfEntryLabel cur `elem` [t | CGoTo t <- armOps] ->
+                Right ( schedGate tagSlot cSlot lFb
+                            (fromInteger (crTag row) :: Int)
+                        ++ armOps ++ [CLabel lFb]
+                      , st2)
+          Right _ -> Right ([], st0)
+          Left _ -> Right ([], st0)
+    allocs = do
+      tagSlot <- freshSlot SInt
+      cSlot <- freshSlot SRef
+      lFb <- freshLabel "evfb"
+      pure (tagSlot, cSlot, lFb)
+    envArm binders cSlot = extendEnvBinders
+      ((binder, LRJava cSlot)
+        : [(bnd, LWField cSlot i) | (bnd, i) <- zip binders [0 ..]]) env
+    schedGate tagSlot cSlot lFb tag =
+      [ CLoadRef 1
+      , CGetField "ghcjvm/rts/Fiber" "raised" "Lghcjvm/rts/HsException;"
+      , CIfNonNull lFb
+      , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z", CIfNe lFb
+      , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
+      , CPushInt 0, CIfCmpNe lFb
+      , CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/Thunk" "directForceGateClosed"
+          "(Lghcjvm/rts/Fiber;)Z"
+      , CIfNe lFb
+      , CLoadRef sSlot
+      , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
+          "(Ljava/lang/Object;)Ljava/lang/Object;"
+      , CStoreRef cSlot
+      , CLoadRef cSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq lFb
+      , CLoadRef cSlot, CCheckCast "ghcjvm/rts/Con"
+      , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
+      , CGetField "ghcjvm/rts/Info" "tag" "I", CStoreInt tagSlot
+      , CLoadInt tagSlot, CPushInt tag, CIfCmpNe lFb ]
+-- | Admission for 'evaluatedConHit' (see the Note above).
+evaluatedConShape :: MCtx -> LEnv -> MstgIdent -> MstgBinder
+                  -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
+                  -> Maybe (CtorRow, [MstgBinder], MstgExpr)
+evaluatedConShape ctx env v binder dataAlts defBody =
+  case (lookup (locKey v) (leLocs env), dataAlts, defBody) of
+    (Just (LRParam _), [(con, binders, body)], Nothing) -> admit con binders body
+    (Just (LRJava _), [(con, binders, body)], Nothing) -> admit con binders body
+    _ -> Nothing
+  where
+    admit con binders body = do
+      row <- either (const Nothing) Just (findCtor ctx con)
+      lanes <- either (const Nothing) Just (mapM repLane (crReps row))
+      if length binders == length lanes && not (null lanes)
+           && all (== WL) lanes
+           && boundedEvalConBody ctx env binder binders body
+        then Just (row, binders, body) else Nothing
+-- | Bounded arm bodies for 'evaluatedConHit' (see the Note):
+-- one global node budget and one nested credit thread through
+-- the walk; seen sets seed from env slots and outer binders.
+boundedEvalConBody :: MCtx -> LEnv -> MstgBinder -> [MstgBinder]
+                   -> MstgExpr -> Bool
+boundedEvalConBody ctx env binder binders body =
+  case walkArm (48, 1, refKeys0, wordKeys0) body of
+    Just _ -> True
+    Nothing -> False
+  where
+    refKeys0 = locKey (binderIdent binder)
+      : [k | (k, LRParam _) <- leLocs env]
+      ++ [k | (k, LRJava _) <- leLocs env]
+    wordKeys0 = map (locKey . binderIdent) binders
+      ++ [k | (k, LWParam _) <- leLocs env]
+      ++ [k | (k, LWField _ _) <- leLocs env]
+    spend :: Int -> (Int, Int, [LocKey], [LocKey])
+          -> Maybe (Int, Int, [LocKey], [LocKey])
+    spend m (budget, credit, refKeys, wordKeys)
+      | budget < m = Nothing
+      | otherwise = Just (budget - m, credit, refKeys, wordKeys)
+    walkArm :: (Int, Int, [LocKey], [LocKey]) -> MstgExpr
+         -> Maybe (Int, Int, [LocKey], [LocKey])
+    walkArm st0 expr = case spend 1 st0 of
+      Nothing -> Nothing
+      Just st -> case expr of
+        MTick _ e -> walkArm st e
+        MChargeBytes _ e -> walkArm st e
+        MVar _ -> Just st
+        MLit _ -> Just st
+        MOp (MPrimOp nm) args reps _ -> primLeaf st nm args reps
+        MApp callee args -> tailApp st callee args
+        MCase scrut bnd ty alts -> caseWalk st scrut bnd ty alts
+        _ -> Nothing
+    primLeaf st nm args reps
+      | totalPrimop nm && primArity nm == Just (length args)
+          && length args <= 4
+          && all wordRepOk reps
+          && all (wordArgOk st) args = spend (length args) st
+      | otherwise = Nothing
+    wordRepOk rp = Set.member (repSpelling rp) wordLaneReps
+    wordArgOk (_, _, _, wordKeys) (MVarArg v) = locKey v `elem` wordKeys
+    wordArgOk _ (MLitArg (NumberLit _ _)) = True
+    wordArgOk _ (MLitArg (CharLit _)) = True
+    wordArgOk _ _ = False
+    wordScrut st (MVar v)
+      | locKey v `elem` wordKeysOf st = spend 1 st
+      | otherwise = Nothing
+    wordScrut st (MLit (NumberLit _ _)) = spend 1 st
+    wordScrut st (MLit (CharLit _)) = spend 1 st
+    wordScrut st (MOp (MPrimOp nm) args reps _) = case spend 1 st of
+      Just st1 -> primLeaf st1 nm args reps
+      Nothing -> Nothing
+    wordScrut _ _ = Nothing
+    wordKeysOf (_, _, _, wordKeys) = wordKeys
+    refKeysOf (_, _, refKeys, _) = refKeys
+    caseWalk st scrut bnd ty alts = case ty of
+      MPrimAlt _ -> case wordScrut st scrut of
+        Just st1 | wordBinderOk bnd ->
+          wordArms (addWord bnd st1)
+            (refKeysOf st1, locKey (binderIdent bnd) : wordKeysOf st1) alts
+        _ -> Nothing
+      MPolyAlt -> refCase st scrut bnd alts
+      MAlgAlt _ -> refCase st scrut bnd alts
+      MMultiAlt _ -> Nothing
+    addWord bnd (budget, credit, refKeys, wordKeys) =
+      (budget, credit, refKeys, locKey (binderIdent bnd) : wordKeys)
+    wordArms st pre alts
+      | null alts || length alts > 4 || not okHeads = Nothing
+      | otherwise = go st alts
+      where
+        lits = length [() | MstgAlt (MLitAlt _) _ _ <- alts]
+        defs = length [() | MstgAlt MDefaultAlt _ _ <- alts]
+        okHeads = defs <= 1
+          && (lits >= 1
+              || (lits == 0 && defs == 1 && length alts == 1))
+        go cur [] = Just cur
+        go cur (MstgAlt acon bs armBody : rest)
+          | headOk acon && length bs <= 1 && all wordBinderOk bs =
+              case spend (1 + length bs) cur of
+                Nothing -> Nothing
+                Just cur1 -> case walkArm (foldl (flip addWord) cur1 bs) armBody of
+                  Just (budget, credit, _, _) ->
+                    go (budget, credit, fst pre, snd pre) rest
+                  Nothing -> Nothing
+          | otherwise = Nothing
+        headOk (MLitAlt (NumberLit _ _)) = True
+        headOk (MLitAlt (CharLit _)) = True
+        headOk MDefaultAlt = True
+        headOk _ = False
+    refCase st@(_, credit, refKeys, wordKeys) scrut bnd alts
+      | credit <= 0 = Nothing
+      | otherwise = case (scrut, alts) of
+          (MVar v2, [MstgAlt (MDataAlt con2) binders2 body2])
+            | locKey v2 `elem` refKeys && length (binderReps bnd) <= 1
+              && ctorWordsOk con2 binders2 ->
+                case spend 1 st of
+                  Just (budget1, _, refKeys1, wordKeys1) ->
+                    case nestedWalk budget1 credit refKeys1 wordKeys1
+                           bnd binders2 body2 of
+                      Just (budget2, _, _, _) ->
+                        Just (budget2, credit - 1, refKeys, wordKeys)
+                      Nothing -> Nothing
+                  Nothing -> Nothing
+          _ -> Nothing
+    nestedWalk budget1 credit refKeys1 wordKeys1 bnd binders2 body2 =
+      walkArm ( budget1, credit - 1
+           , locKey (binderIdent bnd) : refKeys1
+           , map (locKey . binderIdent) binders2 ++ wordKeys1) body2
+    ctorWordsOk con2 binders2 = case findCtor ctx con2 of
+      Left _ -> False
+      Right row2 -> case mapM repLane (crReps row2) of
+        Left _ -> False
+        Right lanes -> length binders2 == length lanes
+          && not (null lanes) && all (== WL) lanes
+    wordBinderOk bnd = length (binderReps bnd) <= 1
+      && all wordRepOk (binderReps bnd)
+    tailApp st callee args
+      | null args || length args > 8 || not arityOk = Nothing
+      | otherwise = spend (length args) st
+      where
+        arityOk = case lookup (locKey callee) (leLocs env) of
+          Just (LFun (CalLabel _ _ _ reps _)) -> length args == length reps
+          Just (LFun (CalImport _ _ _ arity _ _)) -> length args == arity
+          Just (LJoin _ _ _ formals) -> length args == length formals
+          Just _ -> False
+          Nothing -> ownTopOk
+        -- Lambda lifting can turn an exit join into a sibling function.
+        -- A saturated call to it still bounces. Only the recursive arm
+        -- can supply the required jump to the current block. lowerTail
+        -- checks actual lanes and the result shape on both paths.
+        ownTopOk = case Map.lookup (locKey callee) (mcTops ctx) of
+          Just cb -> not (isLiftedCafBind cb)
+            && cbArity cb == length args
+            && length args == length (cbArgReps cb)
+          Nothing -> False
+    -- Total word primops only; partial, float and state\/foreign
+    -- primops are excluded.  'primArity' extends 'primopArity'
+    -- with the Int64 family, 'not64#' and every 'narrowConvOps'
+    -- conversion.
+    totalPrimop nm = nm `elem` binaryTotal || nm `elem` unaryTotal
+      || nm `elem` int64Binary || nm == "negateInt64#" || narrowConv nm
+      || isComparison nm
+    isComparison cname = case comparisonRelation cname of
+      Just _ -> True
+      Nothing -> False
+    primArity nm
+      | nm `elem` unaryTotal = Just 1
+      | nm == "negateInt64#" = Just 1
+      | narrowConv nm = Just 1
+      | nm `elem` int64Binary = Just 2
+      | otherwise = primopArity nm
+    narrowConv nm = narrowConvOps nm /= Nothing
+    binaryTotal =
+      [ "+#", "-#", "*#", "and#", "or#", "xor#", "andI#", "orI#"
+      , "xorI#", "plusWord#", "subWord#", "timesWord#", "andWord#"
+      , "orWord#", "xorWord#", "minusWord#", "mulWord#", "plusWord64#"
+      , "subWord64#", "timesWord64#", "and64#", "or64#", "xor64#"
+      , "uncheckedShiftL#", "uncheckedShiftRL#", "uncheckedShiftRA#"
+      , "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#"
+      , "uncheckedShiftL64#", "uncheckedShiftRL64#"
+      , "uncheckedShiftRA64#" ]
+    unaryTotal =
+      [ "negateInt#", "not#", "notI#", "notWord#", "not64#"
+      , "int2Word#", "word2Int#", "ord#", "chr#" ]
+    int64Binary =
+      [ "plusInt64#", "subInt64#", "timesInt64#"
+      , "uncheckedIShiftL64#", "uncheckedIShiftRA64#"
+      , "uncheckedIShiftRL64#" ]
 
 -- | Take @f.r[0]@ into a local (clearing the register).
 takeR0Store :: Int -> [COp]
@@ -9335,7 +9702,7 @@ localPap ctx env recursive dest cb caps0 = do
       (ws, rs, _) = partitionCaps env physical
       wordKeys = Set.fromList (map fst ws)
   lab <- allocLabel 1 nw nr (cbArity cb) (localName ctx (cbIdent cb))
-  genTopBody ctx (worker { cbLabel = lab })
+  genTopBody ctx True (worker { cbLabel = lab })
   wLoads <- mapM (thunkWordLoad ctx env . snd) ws
   rLoads <- mapM (thunkRefLoad ctx . snd) rs
   let pap = "ghcjvm/rts/Pap"
@@ -9788,14 +10155,14 @@ lowerNonRecBind ctx env noEsc binder rhs = case rhs of
             { leFormalReps =
                 [(key, "lifted") | provedLifted]
                   ++ filter ((/= key) . fst) (leFormalReps env) }
-      genTopBody ctx worker
+      genTopBody ctx True worker
       pure (env1, [])
     else if joinOk then do
       (caps, joinLocs) <- expandJoinCaps ctx env captures
       worker0 <- workerWithCaptures env cb caps
       lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0) (cbArity cb)
         (localName ctx (binderIdent binder))
-      genTopBody ctx (worker0 { cbLabel = lab
+      genTopBody ctx True (worker0 { cbLabel = lab
                               , cbJoinLocs = joinLocs ++ cbJoinLocs worker0 })
       let stored = zip (map fst caps) (cbArgReps worker0)
       pure (extendEnv [(binderIdent binder,
@@ -9856,7 +10223,7 @@ lowerThunk ctx env binder rhs found = do
       worker0 <- workerWithCaptures env cb0 caps
       lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0) (cbArity cb0)
         (localName ctx (binderIdent binder))
-      genTopBody ctx (worker0 { cbLabel = lab
+      genTopBody ctx True (worker0 { cbLabel = lab
                               , cbJoinLocs = joinLocs ++ cbJoinLocs worker0 })
       let stored = zip (map fst caps) (cbArgReps worker0)
       pure (extendEnv [(binderIdent binder, LJoin shape lab stored [])] env, [])
@@ -23802,8 +24169,25 @@ lowerCallTail ctx env callee args res = do
       let next = case callee of
             CalLabel label _ _ _ _ -> laneNext "infos" label
             CalImport idx _ _ _ _ _ -> laneNext "imports" idx
-      cont <- fuelChecked next
-      pure (guardOps ++ laneStores wordOps refOps ++ cont)
+      -- See Note [Same-block tail backedges]: a saturated transfer
+      -- to the block being lowered (matching lanes, no dead-end
+      -- guard) loops in place; every other transfer bounces.
+      cur <- GenM (\st -> Right (gsCurrentBlock st, st))
+      let selfLoop = null guardOps && case (callee, cur) of
+            (CalLabel lab _ _ _ _, Just (cl, cw, cr)) ->
+              lab == cl && nw == cw && nr == cr
+            _ -> False
+      transfer <- case selfLoop of
+        True -> case callee of
+          CalLabel lab _ _ _ _ ->
+            selfLoopTransfer lab nw wordOps refOps next
+          CalImport {} -> do
+            cont <- fuelChecked next
+            pure (laneStores wordOps refOps ++ cont)
+        False -> do
+          cont <- fuelChecked next
+          pure (laneStores wordOps refOps ++ cont)
+      pure (guardOps ++ transfer)
 
     -- Note [Guarding dead-end tail calls]
     -- GHC can tail-call a polymorphic error function from a worker
@@ -23934,6 +24318,87 @@ lowerCallTail ctx env callee args res = do
       , CPushInt label, CALoadR
       , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;"
       ]
+    -- Note [Same-block tail backedges]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- A saturated tail transfer to the block currently being lowered
+    -- ('gsCurrentBlock', installed only by 'emitBody') loops in place
+    -- instead of bouncing through the fiber banks.  Eligibility is
+    -- fail-closed: saturation and lane counts already discharged by
+    -- the caller, callee label and lane counts equal to the current
+    -- block's, and no dead-end guard continuation (@guardOps@ empty).
+    -- Bodies lowered outside 'emitBody' carry no mark ('withBody'
+    -- clears it), so their transfers always bounce.
+    --
+    -- Transfer: snapshot every actual into a fresh temporary first,
+    -- then commit the temporaries to the @$direct@ parameter slots,
+    -- so a swap such as @go b a@ never observes a half-committed
+    -- parameter vector.  The loop branches to 'selfEntryLabel' only
+    -- on a @Fiber.tryEnterBoundedTail()@ grant, asked only when
+    -- @fuel > 1@ and every dispatcher-read leg is clear: @checking@
+    -- off, @pollFlags@ zero, @raised@ null, @deliveringAsync@ clear,
+    -- @allocLimitEnabled@ clear and @debugStepping@ clear.  The
+    -- remaining leg, the mounted capability's @inboxPending@, is
+    -- package-private and is re-read inside @tryEnterBoundedTail@,
+    -- which on grant spends one @fuel@ unit and one tail-budget unit
+    -- (re-armed by the dispatcher, so only a bounded number of
+    -- in-place iterations run between dispatcher visits; no
+    -- @leaveBoundedTail@ is emitted, as there is no Java callee frame
+    -- to release).  All guards are read-only and every refusal in
+    -- @tryEnterBoundedTail@ precedes its decrements, so any decline
+    -- falls through to the ordinary bounce, debiting @fuelChecked@
+    -- exactly once with the bounce's own return codes and bank state.
+    --
+    -- 'emitBody' installs the mark and, only if a real @CGoTo bent@
+    -- is present, the entry label plus re-zeroing of every local in
+    -- @kinds@ immediately before the branch (the @$direct@ prologue
+    -- zeroing a dispatcher re-entry would run).  A method with no
+    -- backedge therefore keeps its pre-loop bytecode exactly and does
+    -- not grow; a backedge method grows only by its temporaries,
+    -- guards, zeroing and bail bounce, still bounded fail-closed by
+    -- the assembler's @u2@ checks on @code_length@, @max_stack@ and
+    -- @max_locals@ (with the 'emitBody' size fallback of Note
+    -- [Same-block backedge size fallback] re-lowering an over-limit
+    -- backedge method once without the mark).  Snapshot and commit
+    -- run before the first guard, so every path to the bail label
+    -- reaches it with an empty operand
+    -- stack and the same committed parameter locals, and no local is
+    -- first written on only some predecessor path.
+    selfLoopTransfer lab nw wops rops next = do
+      wTemps <- mapM (\_ -> freshSlot SLong) wops
+      rTemps <- mapM (\_ -> freshSlot SRef) rops
+      lBail <- freshLabel "sbail"
+      let snap = concat [ops ++ [CStoreLong t] | (ops, t) <- zip wops wTemps]
+              ++ concat [ops ++ [CStoreRef t] | (ops, t) <- zip rops rTemps]
+          commit = concat [[CLoadLong t, CStoreLong (wParamSlot i)]
+                           | (i, t) <- zip [0 ..] wTemps]
+                ++ concat [[CLoadRef t, CStoreRef (rParamSlot nw j)]
+                           | (j, t) <- zip [0 ..] rTemps]
+          paramW = [[CLoadLong (wParamSlot i)] | i <- [0 .. length wTemps - 1]]
+          paramR = [[CLoadRef (rParamSlot nw j)] | j <- [0 .. length rTemps - 1]]
+          fuelGt1 = [ CLoadRef 1
+                    , CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+                    , CPushLong 1, CLCmp ]
+      bail <- fuelChecked (laneStores paramW paramR ++ next)
+      pure (snap ++ commit
+        ++ fuelGt1 ++ [CIfLe lBail]
+        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "checking" "Z"
+           , CIfNe lBail ]
+        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
+           , CPushInt 0, CIfCmpNe lBail ]
+        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "raised"
+               "Lghcjvm/rts/HsException;"
+           , CIfNonNull lBail ]
+        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "deliveringAsync" "Z"
+           , CIfNe lBail ]
+        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "allocLimitEnabled" "Z"
+           , CIfNe lBail ]
+        ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z"
+           , CIfNe lBail ]
+        ++ [ CLoadRef 1
+           , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterBoundedTail" "()Z"
+           , CIfEq lBail ]
+        ++ [CGoTo (selfEntryLabel lab), CLabel lBail]
+        ++ bail)
     -- Note [Strict saturated return forwarding]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     -- A caller with a concrete result shape may tail-call a
@@ -24382,7 +24847,9 @@ slotSize _ = 1
 
 -- | Closure-tier instructions. Symbolic references (owners, names,
 -- descriptors, strings) are interned by the encoder; the operand
--- stack is empty at every label. All branches must be forward.
+-- stack is empty at every label. All branches must be forward,
+-- except the same-block backedge: an unconditional @CGoTo@\/
+-- @CGoToW@ to the 'selfEntryLabel' loop head (see 'encodeOpAt').
 data COp
   = CLabel String
   | CGoTo String
@@ -24843,17 +25310,18 @@ encodeCMethod pool _owner cm = do
       Just off ->
         if off >= 0 && off < endOff then Right ()
         else Left ("production-rts: label out of range " ++ name)
-    -- Total strict end offset over a laid-out op stream: 0 on the
-    -- empty layout, else the end of the final op (the layout is
-    -- contiguous, so the last op's end is the code size). The
-    -- accumulator is forced at every step (INV-QUAL-004: total strict
-    -- explicit recursion, identical values on every input).
-    endOffset :: [(Int, COp)] -> Int
-    endOffset = go 0
-      where
-        go acc [] = acc
-        go _ ((off, op) : rest) =
-          let acc' = off + opSize off op in acc' `seq` go acc' rest
+
+-- Total strict end offset over a laid-out op stream: 0 on the
+-- empty layout, else the end of the final op (the layout is
+-- contiguous, so the last op's end is the code size). The
+-- accumulator is forced at every step (INV-QUAL-004: total strict
+-- explicit recursion, identical values on every input).
+endOffset :: [(Int, COp)] -> Int
+endOffset = go 0
+  where
+    go acc [] = acc
+    go _ ((off, op) : rest) =
+      let acc' = off + opSize off op in acc' `seq` go acc' rest
 
 -- | Encode collected frame specs with the final pool.
 encodeFrames :: Pool -> String -> CMethod -> [(Int, Int, Bool)]
@@ -25084,7 +25552,7 @@ encodeOpAt :: Int -> COp -> Map.Map String Int -> Pool
            -> Either String ([Word8], Pool, [BsmKey])
 encodeOpAt off op labelAt pool = case op of
   CLabel _ -> Right ([], pool, [])
-  CGoTo t -> branch 0xA7 t
+  CGoTo t -> gotoBranch 0xA7 t
   CGoToW t -> branchW t
   CIfEq t -> branch 0x99 t
   CIfNe t -> branch 0x9A t
@@ -25219,8 +25687,26 @@ encodeOpAt off op labelAt pool = case op of
       Just tgt
         | tgt <= off -> Left ("production-rts: backward branch to " ++ name)
         | otherwise -> Right tgt
+    -- Backward branches are admitted only for an unconditional
+    -- goto to the exact canonical loop-head name
+    -- ('isSelfEntryLabel'), never to this instruction itself; the
+    -- loop head carries the walk's first-label frame ('enterLabel').
+    -- Every other backward branch keeps the fail-closed refusal in
+    -- 'target' above, and the signed range checks below are unchanged.
+    gotoTarget name = case Map.lookup name labelAt of
+      Nothing -> Left ("production-rts: missing label " ++ name)
+      Just tgt
+        | isSelfEntryLabel name && tgt /= off -> Right tgt
+        | tgt > off -> Right tgt
+        | otherwise -> Left ("production-rts: backward branch to " ++ name)
     branch opcode name = do
       tgt <- target name
+      let rel = tgt - off
+      _ <- if rel >= -32768 && rel <= 32767 then Right ()
+        else Left ("production-rts: branch out of range to " ++ name)
+      Right ([opcode] ++ putI2 rel, pool, [])
+    gotoBranch opcode name = do
+      tgt <- gotoTarget name
       let rel = tgt - off
       _ <- if rel >= -32768 && rel <= 32767 then Right ()
         else Left ("production-rts: branch out of range to " ++ name)
@@ -25230,7 +25716,7 @@ encodeOpAt off op labelAt pool = case op of
     -- fixed point guarantees the short form did not fit; the
     -- 32-bit guard stays fail-closed for any other caller.
     branchW name = do
-      tgt <- target name
+      tgt <- gotoTarget name
       let rel = tgt - off
       _ <- if rel >= -2147483648 && rel <= 2147483647 then Right ()
         else Left ("production-rts: branch out of range to " ++ name)
