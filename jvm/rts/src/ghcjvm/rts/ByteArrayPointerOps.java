@@ -61,9 +61,11 @@ package ghcjvm.rts;
  * inert sentinel is not): even bits colliding with a live native handle
  * grant nothing.</p>
  *
- * <p>The {@code OffAddr} lane ({@code readAddrOffAddr#}) is untouched and
- * stays strict for every profile, inert included, registered cell or
- * not. The {@code allowUserFfi} raw-word lane is likewise unchanged for
+ * <p>The {@code OffAddr} lane ({@code readAddrOffAddr#}) stays strict
+ * for every owner except a pure ByteArray contents owner, which
+ * resolves through this same inert discipline at any byte offset (see
+ * {@code Addr.resolveByteArrayContentsWord8}). The {@code allowUserFfi}
+ * raw-word lane is likewise unchanged for
  * non-inert values, pinned carriers included; an inert value never
  * takes the raw store shortcut, so the profile flag cannot bypass the
  * registered-overwrite refusal above.</p>

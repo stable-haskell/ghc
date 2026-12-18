@@ -770,7 +770,9 @@ public final class Addr {
    * never inert and never null. With no overlapping registered cell the
    * word is inert data ({@link #inertWord}): bits colliding with a live
    * handle grant nothing. The {@code OffAddr} lane
-   * ({@link #readAddrOffAt}) is deliberately untouched and stays strict.
+   * ({@link #readAddrOffAt}) stays strict for every owner except a pure
+   * ByteArray contents owner, which resolves here instead (see
+   * {@link #resolveByteArrayContentsWord8}).
    */
   static Addr resolveByteArrayWord(NativeSegment src, long at, long logicalBits) {
     if (src == null) {
@@ -814,6 +816,41 @@ public final class Addr {
       throw coldRefusedAt("REFUSED: readAddrOffAddr# stale or unregistered pointer word at ", at);
     }
     return nativeAddr(target, targetOff);
+  }
+
+  /**
+   * Word8-as-Addr load over a pure pinned ByteArray contents owner (the
+   * {@code mutableByteArrayContents#} / {@code byteArrayContents#} base of
+   * upstream {@code UnalignedAddrPrimOps}): when this Addr's owner is a
+   * ByteArray bridge view that C has never touched
+   * ({@link NativeSegment#canIndexGuestBytes()}), the full 8-byte word at
+   * {@code token + byteOffset} resolves through the same
+   * {@link #resolveByteArrayWord} discipline as the ByteArray carrier lane
+   * — lifted intersections and partial overlaps refuse, an exactly
+   * registered cell keeps its native provenance, and every other word
+   * (aligned or unaligned) is inert data with the zero word mapping to
+   * {@code nullAddr#}. The span check is the full-cell element rule.
+   * Returns {@code null} when this Addr is not such an owner (any other
+   * native, pure, static, managed or closed owner), so the caller keeps
+   * the strict F-A2 OffAddr lane unchanged: no arbitrary long-to-Addr
+   * minting and no checked-C reinterpretation outside pure ByteArray
+   * storage. An inert result grants no dereference or FFI authority.
+   */
+  Addr resolveByteArrayContentsWord8(long byteOffset) {
+    if (!(owner instanceof NativeSegment seg) || !seg.canIndexGuestBytes() || seg.isClosed()) {
+      return null;
+    }
+    long at;
+    try {
+      at = Math.addExact(token, byteOffset);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("addr+offset overflow");
+    }
+    long size = seg.byteSize();
+    if (at < 0 || at > size - 8) {
+      throw coldOobAt("readAddrOffAddr# cell out of span: ", at);
+    }
+    return resolveByteArrayWord(seg, at, 0L);
   }
 
   private static IllegalStateException coldPartialOverlap(long at, long other) {

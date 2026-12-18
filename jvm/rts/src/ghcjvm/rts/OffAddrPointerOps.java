@@ -33,6 +33,13 @@ package ghcjvm.rts;
  *   restriction of the frozen contract, never a silent reinterpretation:
  *   there is no arbitrary {@code long} to {@code Addr} conversion on any
  *   path.</li>
+ *   <li>Exception: a pure pinned ByteArray contents base (never touched
+ *   by C) resolves through {@link Addr#resolveByteArrayWord} via
+ *   {@code Addr.resolveByteArrayContentsWord8} at any byte offset —
+ *   registered cells keep native provenance, every other word is inert
+ *   data, and span/lifted/partial/stale refusals are unchanged. Inert
+ *   words grant no dereference or FFI authority, so this mints no
+ *   arbitrary native address; every other owner stays strict above.</li>
  * </ul>
  *
  * <p>A typed native-target store writes its checked absolute address and
@@ -58,6 +65,13 @@ public final class OffAddrPointerOps {
     if (base == null) {
       throw new IllegalStateException(
           "REFUSED: Word8OffAddrAsAddr load with null Addr");
+    }
+    // Pure ByteArray contents base (upstream UnalignedAddrPrimOps): the
+    // same inert discipline as the ByteArray carrier lane, at any byte
+    // offset. Null means some other owner: strict F-A2 below, unchanged.
+    Addr contents = base.resolveByteArrayContentsWord8(byteOffset);
+    if (contents != null) {
+      return contents;
     }
     // B3: the unaligned arm (system-property lookup plus diagnostic build)
     // lives in a cold helper so the aligned hot path stays lean and carries
