@@ -34,7 +34,12 @@ import java.util.Map;
  * {@code exp, expf, expm1, expm1f, log, logf, log1p, log1pf, pow, powf,
  * sin, sinf, cos, cosf, tan, tanf, asin, asinf, acos, acosf, atan, atanf,
  * sinh, sinhf, cosh, coshf, tanh, tanhf, asinh, asinhf, acosh, acoshf,
- * atanh, atanhf}. Unary descriptors are {@code (f64)->f64} /
+ * atanh, atanhf}. One further leg, {@code tgamma} (double only),
+ * lives deliberately outside this frozen 34-row table: it binds
+ * lazily, on first use, from the one already-bound provider (see
+ * {@link #tgammaDouble}); it is not in {@link #symbolTable()} and
+ * {@link #symbolAddress} still refuses it as unknown.
+ * Unary descriptors are {@code (f64)->f64} /
  * {@code (f32)->f32}; {@code pow}/{@code powf} are {@code (f64,f64)->f64} /
  * {@code (f32,f32)->f32}. See {@link #symbolTable()} for the exact frozen
  * rows. The float lane always calls the true binary32 entry point; there
@@ -260,6 +265,9 @@ public final class NativeMath {
     final MemorySegment[] addresses;
     /** Winning provider path (provenance for binding records). */
     final String libraryPath;
+    // Keep optional C calls tied to the exact selected provider.
+    final SymbolLookup lookup;
+    volatile MethodHandle tgamma;
     volatile MethodHandle[] handles;
     final Object handleLock = new Object();
     /** True once every linked handle used {@code critical(false)}. */
@@ -267,7 +275,8 @@ public final class NativeMath {
     /** Number of handles linked so far (for the mode observation). */
     volatile int linkedCount;
 
-    Binding(MemorySegment[] addresses, String libraryPath) {
+    Binding(MemorySegment[] addresses, String libraryPath, SymbolLookup lookup) {
+      this.lookup = lookup;
       this.addresses = addresses;
       this.libraryPath = libraryPath;
       this.handles = new MethodHandle[TABLE.length];
@@ -420,7 +429,7 @@ public final class NativeMath {
         addresses[i] = found.get();
       }
       if (complete) {
-        return new Binding(addresses, candidate);
+        return new Binding(addresses, candidate, lookup);
       }
     }
     throw coldBindFailed(candidates, missing, last);
@@ -530,6 +539,59 @@ public final class NativeMath {
       }
       return h;
     }
+  }
+
+  /**
+   * The optional C function is outside the frozen primop table. Resolve
+   * it on demand through the same lookup, without a second library open
+   * or a dependency on tgamma for programs using only the primops.
+   * The table's downcall mode counts only its own entries.
+   */
+  private static MethodHandle tgammaLane() {
+    Binding binding = nativeBinding;
+    if (binding == null) {
+      throw coldPureProfile("tgammaDouble");
+    }
+    MethodHandle h = binding.tgamma;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.tgamma;
+      if (h != null) {
+        return h;
+      }
+      java.util.Optional<MemorySegment> found = binding.lookup.find("tgamma");
+      if (found.isEmpty()) {
+        throw coldTgammaMissing(binding.libraryPath);
+      }
+      LinkResult linked;
+      try {
+        linked = linkCritical(
+            Linker.nativeLinker(),
+            found.get(),
+            FunctionDescriptor.of(ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+      } catch (IllegalCallerException e) {
+        throw coldLinkDenied("tgamma", e);
+      } catch (RuntimeException e) {
+        throw coldTgammaLinkFailed(e);
+      }
+      binding.tgamma = linked.handle();
+      return linked.handle();
+    }
+  }
+
+  /** Cold missing-symbol refusal for the {@code tgamma} lane. */
+  private static IllegalStateException coldTgammaMissing(String library) {
+    return new IllegalStateException(
+        "REFUSED: NativeMath tgammaDouble requires libm tgamma from the bound"
+            + " provider; " + library + " does not provide it");
+  }
+
+  /** Cold link-failure refusal for the {@code tgamma} lane. */
+  private static IllegalStateException coldTgammaLinkFailed(RuntimeException e) {
+    return new IllegalStateException(
+        "NativeMath tgammaDouble failed to link tgamma:f64:1: " + e, e);
   }
 
   private static IllegalStateException failed(String symbol, Throwable cause) {
@@ -761,5 +823,14 @@ public final class NativeMath {
   /** {@code float atanhf(float)}: low32 bits in, zero-extended low32 out. */
   public static long atanhFloat(long bits) {
     return callFloat(handle(ATANHF, "atanhFloat"), bits, "atanhf");
+  }
+
+  /**
+   * {@code double tgamma(double)}: raw bits in, raw bits out; the real
+   * bound-provider libm call (no approximation, no {@code Math} fallback).
+   * Outside the frozen 34-row table (see {@link #tgammaLane}).
+   */
+  public static long tgammaDouble(long bits) {
+    return callDouble(tgammaLane(), bits, "tgamma");
   }
 }

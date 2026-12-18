@@ -116,6 +116,9 @@ cosU = fs "ccall" "unsafe" "cos"
 cosS = fs "ccall" "safe" "cos"
 powS = fs "ccall" "safe" "pow"
 tanS = fs "ccall" "safe" "tan"
+tgammaU, tgammaS :: MstgOp
+tgammaU = fs "ccall" "unsafe" "tgamma"
+tgammaS = fs "ccall" "safe" "tgamma"
 sinfS, cosfS, tanfS, sqrtfS :: MstgOp
 sinfS = fs "ccall" "safe" "sinf"
 cosfS = fs "ccall" "safe" "cosf"
@@ -235,10 +238,11 @@ mkFieldCallF op rowReps fieldReps = MstgModule
     bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
       (MClosure "reentrant" "dont-care" [] [b "p" ["lifted"] 1] outer
         (Just [MstgRep "int"]) Nothing)
-sinChecked, cosChecked, tanChecked :: CheckedCBinding
+sinChecked, cosChecked, tanChecked, tgammaChecked :: CheckedCBinding
 sinChecked = CheckedCBinding (replicate 64 '0') "sin" "int64->void" ["int64"]
 cosChecked = CheckedCBinding (replicate 64 '0') "cos" "int64->void" ["int64"]
 tanChecked = CheckedCBinding (replicate 64 '0') "tan" "int64->void" ["int64"]
+tgammaChecked = CheckedCBinding (replicate 64 '0') "tgamma" "int64->void" ["int64"]
 main :: IO ()
 main = do
   -- (+) regression/positive: sin rides the NativeMath facade on
@@ -305,6 +309,25 @@ main = do
     ["java/lang/Math"]
   expectCall "tan-field-double" (mkFieldCall tanS ["double"] ["double"])
     ["ghcjvm/rts/NativeMath", "tanDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  -- (+) regression/positive: tgamma (cg007, unsafe "math.h
+  -- tgamma") rides the raw-bits lane to NativeMath.tgammaDouble
+  -- (the real bound-provider libm leg), for variables, signed-zero
+  -- literals and recorded-double heap fields; no Math leg.
+  expectCall "tgamma-regression-cg007"
+    (mkCall tgammaU goodArgs ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "tgammaDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "tgamma-literal-poszero" (mkCall tgammaU
+      [MLitArg (DoubleBits "0000000000000000"), rwArg] ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "tgammaDouble", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "tgamma-literal-negzero" (mkCall tgammaU
+      [MLitArg (DoubleBits "8000000000000000"), rwArg] ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "tgammaDouble", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "tgamma-field-double" (mkFieldCall tgammaU ["double"] ["double"])
+    ["ghcjvm/rts/NativeMath", "tgammaDouble", "(J)J"]
     ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
   -- (+) regression/positive: num009 safe float forms ride
   -- exactly their primop shapes on the float lane (sinf was
@@ -530,6 +553,42 @@ main = do
   expectLeft "pow-badhex-first" (mkCall powS
       [MLitArg (DoubleBits "zz"), yArg, rwArg]
       ["double"] dblEntry) ""
+  -- (-) tgamma: the safe twin and every malformed shape refuse
+  -- with the same carrier/arity/token strength as the lane.
+  expectLeft "tgamma-safe" (mkCall tgammaS goodArgs ["double"] dblEntry)
+    "ccmath"
+  expectLeft "tgamma-capi" (mkCall (fs "capi" "unsafe" "tgamma")
+      goodArgs ["double"] dblEntry) "ccmath"
+  expectLeft "tgamma-nonfunction" (mkCall
+      (MForeignStatic "ccall" "unsafe" "tgamma" False)
+      goodArgs ["double"] dblEntry) ""
+  expectLeft "tgamma-arity0" (mkCall tgammaU [rwArg] ["double"] dblEntry)
+    "ccmath"
+  expectLeft "tgamma-arity2" (mkCall tgammaU [xArg, xArg, rwArg]
+      ["double"] dblEntry) "ccmath"
+  expectLeft "tgamma-state" (mkCall tgammaU [xArg, sArg] ["double"] dblEntry)
+    "missing state token"
+  expectLeft "tgamma-reps-float"
+    (mkMod tgammaU goodArgs ["float"] ["float"] dblEntry) "ccmath"
+  expectLeft "tgamma-reps-empty" (mkCall tgammaU goodArgs [] dblEntry)
+    "primop result reps [] do not disambiguate multi physical reps [\"double\"]"
+  expectLeft "tgamma-floatvar" (mkCall tgammaU goodArgs ["double"] fltEntry)
+    "operand variable rep float: want double"
+  expectLeft "tgamma-wordvar" (mkCall tgammaU goodArgs ["double"] wordEntry)
+    "operand variable rep word: want double"
+  expectLeft "tgamma-multirep-field"
+    (mkFieldCall tgammaU ["float"] ["float", "int"])
+    "operand variable rep unrecorded: want double"
+  expectLeft "tgamma-unrecorded-var"
+    (mkCall tgammaU goodArgs ["double"] [b "other" ["double"] 1])
+    "operand variable rep unrecorded: want double"
+  expectLeft "tgamma-numberlit-double" (mkCall tgammaU
+      [MLitArg (NumberLit "double" "1.0"), rwArg] ["double"] dblEntry)
+    "not a double carrier"
+  expectLeft "tgamma-floatlit" (mkCall tgammaU
+      [MLitArg (FloatBits "3f800000"), rwArg] ["double"] dblEntry) "ccmath"
+  expectLeft "tgamma-badhex" (mkCall tgammaU
+      [MLitArg (DoubleBits "zz"), rwArg] ["double"] dblEntry) ""
   -- (-) precedence: a checked-C binding naming sin keeps the
   -- checked path (which refuses the non-void double shape), and
   -- the local-export convention never reaches this family.
@@ -543,6 +602,8 @@ main = do
   expectCheckedLeft "tan-checked-C-capi" tanChecked
     (mkCall (fs "capi" "unsafe" "tan") goodArgs ["double"] dblEntry)
     "checked C call tan is not a ccall unsafe static function"
+  expectCheckedLeft "tgamma-checked-C" tgammaChecked
+    (mkCall tgammaU goodArgs ["double"] dblEntry) "checked C call tgamma"
   expectLeft "sin-local-export" (mkCall
       (fs "ghcjvm-local-ccall" "safe" "sin")
       goodArgs ["double"] dblEntry) ""

@@ -48,6 +48,11 @@ public final class NativeMathCheck {
   private static final long D_ONE = 0x3FF0000000000000L;
   private static final long D_TWO = 0x4000000000000000L;
   private static final long D_THREE = 0x4008000000000000L;
+  private static final long D_FOUR = 0x4010000000000000L;
+  private static final long D_FIVE = 0x4014000000000000L;
+  private static final long D_SIX_IN = 0x4018000000000000L;
+  private static final long D_24 = 0x4038000000000000L;
+  private static final long D_120 = 0x405E000000000000L;
   private static final long D_HALF = 0x3FE0000000000000L;
   private static final long D_NEG_ONE = 0xBFF0000000000000L;
   private static final long D_NEG_TWO = 0xC000000000000000L;
@@ -342,6 +347,8 @@ public final class NativeMathCheck {
         "powerFloat ran without selection");
     check("pure.atanhD-refuses", refuses(() -> NativeMath.atanhDouble(D_HALF)),
         "atanhDouble ran without selection");
+    check("pure.tgammaD-refuses", refuses(() -> NativeMath.tgammaDouble(D_ONE)),
+        "tgammaDouble ran without selection");
     check("pure.addr-refuses", refuses(() -> NativeMath.symbolAddress("exp")),
         "symbolAddress ran without selection");
     check("pure.library-unbound", NativeMath.boundLibraryPath() == null,
@@ -452,6 +459,18 @@ public final class NativeMathCheck {
       unknown = true;
     }
     check("bind.unknown-rejected", unknown, "unknown symbol accepted");
+    boolean tgammaUnknown = false;
+    try {
+      NativeMath.symbolAddress("tgamma");
+    } catch (IllegalArgumentException e) {
+      tgammaUnknown = true;
+    }
+    check("bind.tgamma-not-frozen", tgammaUnknown,
+        "tgamma leaked into the frozen 34 table");
+    check("bind.table-still-34",
+        NativeMath.symbolTable().size() == 34
+            && !NativeMath.symbolTable().contains("tgamma:f64:1"),
+        "frozen table drifted: " + NativeMath.symbolTable());
   }
 
   /** Phase 3: one ordinary in-domain value per op per width; finite out. */
@@ -597,6 +616,20 @@ public final class NativeMathCheck {
     exact(bad, "atanhD", NativeMath::atanhDouble, D_ONE, D_PINF);
     exact(bad, "atanhD", NativeMath::atanhDouble, D_NEG_ONE, D_NINF);
     nan(bad, "atanhD", NativeMath::atanhDouble, D_TWO);
+    // tgamma (cg007): exact factorials, signed-zero poles, nonfinite.
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_ONE, D_ONE);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_TWO, D_ONE);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_THREE, D_TWO);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_FOUR, D_SIX_IN);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_FIVE, D_24);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_SIX_IN, D_120);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_PZERO, D_PINF);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_NZERO, D_NINF);
+    exact(bad, "tgammaD", NativeMath::tgammaDouble, D_PINF, D_PINF);
+    nan(bad, "tgammaD", NativeMath::tgammaDouble, D_NINF);
+    nan(bad, "tgammaD", NativeMath::tgammaDouble, D_QNAN_P);
+    nan(bad, "tgammaD", NativeMath::tgammaDouble, D_NEG_ONE);
+    nan(bad, "tgammaD", NativeMath::tgammaDouble, D_NEG_TWO);
     // Float exact rows.
     fexact(bad, "expF", NativeMath::expFloat, F_PZERO, F_ONE);
     fexact(bad, "expF", NativeMath::expFloat, F_NZERO, F_ONE);

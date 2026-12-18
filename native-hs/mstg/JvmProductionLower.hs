@@ -17026,7 +17026,8 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
 -- The only admitted shapes are the observed bare labels:
 -- on the double lane, @ccall unsafe "sin"@, @ccall safe "sin"@,
 -- @ccall unsafe "sqrt"@, @ccall safe "sqrt"@,
--- @ccall unsafe "cos"@, @ccall safe "cos"@ and
+-- @ccall unsafe "cos"@, @ccall safe "cos"@,
+-- @ccall unsafe "tgamma"@ and
 -- @ccall safe "tan"@, each @[double] -> [double]@ behind the
 -- erased state token; on the float lane, the num009
 -- @ccall safe "sinf"@, @ccall safe "cosf"@,
@@ -17066,7 +17067,17 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
 -- which is why the
 -- observed @safe@ shapes take this
 -- synchronous lane; the @unsafe@ float forms, @unsafe@ @tan@
--- and @unsafe@ @pow@ are unobserved and stay closed. Every
+-- and @unsafe@ @pow@ are unobserved and stay closed.
+-- @tgamma@ (@cg007@: @ccall unsafe "math.h tgamma"@,
+-- @[double] -> [double]@ behind the token, unsafe double only)
+-- has no primop and no @java/lang/Math@ equivalent, so it rides
+-- the identical raw-bits operand lane directly to
+-- @ghcjvm/rts/NativeMath.tgammaDouble@ @(J)J@: the real libm
+-- @tgamma@ bound from the pinned provider the frozen lanes
+-- already bound from (no approximation, no fallback; the
+-- facade's pure-profile and missing-symbol refusals are
+-- preserved unchanged). The @safe@ form is unobserved and
+-- stays closed. Every
 -- other convention, safety, label (aliases such as @sine@ and
 -- mangled capi labels included), result rep, arity, state token
 -- or operand carrier refuses here with no fall-through; a label
@@ -17079,7 +17090,8 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
 -- so the two can never drift apart.
 ccMathLabels :: [String]
 ccMathLabels =
-  ["sin", "sqrt", "cos", "pow", "tan", "sinf", "cosf", "tanf", "sqrtf"]
+  ["sin", "sqrt", "cos", "pow", "tan", "sinf", "cosf", "tanf", "sqrtf"
+  , "tgamma"]
 
 -- | The bare label of the putchar family (see Note [putchar via
 -- LibcStdioOps]). This one list is the label recognition for the
@@ -17195,11 +17207,21 @@ ccMathCall ctx env op args reps = do
       "tanf" -> "tanFloat#"
       "sqrtf" -> "sqrtFloat#"
       _ -> label ++ "Double#"
-    delegate operands =
-      case lowerFpMath ctx env primopName operands [wantRep] of
-        Just action -> action
-        Nothing -> refuseGen ("ccmath ccall " ++ label
-          ++ ": no primop lowering (unreachable after checkShape)")
+    delegate operands
+      -- tgamma has no primop: ride the same raw-bits operand lane
+      -- directly to the real bound-provider libm leg (see the note).
+      | label == "tgamma" = case operands of
+          [operand] -> do
+            bitsOps <- fpOperandBits ctx env "ccmath" label False operand
+            pure (bitsOps ++ [CInvokeStatic "ghcjvm/rts/NativeMath"
+                                "tgammaDouble" "(J)J"])
+          _ -> refuseGen ("ccmath ccall " ++ label
+                 ++ ": want 1 operand (unreachable after arity check)")
+      | otherwise =
+          case lowerFpMath ctx env primopName operands [wantRep] of
+            Just action -> action
+            Nothing -> refuseGen ("ccmath ccall " ++ label
+              ++ ": no primop lowering (unreachable after checkShape)")
     allowedSafeties = case label of
       "sin" -> ["unsafe", "safe"]
       "sqrt" -> ["unsafe", "safe"]
@@ -17210,6 +17232,7 @@ ccMathCall ctx env op args reps = do
       "tanf" -> ["safe"]
       "sqrtf" -> ["safe"]
       "pow" -> ["safe"]
+      "tgamma" -> ["unsafe"]
       _ -> []
     checkShape = case op of
       MForeignStatic "ccall" safety lab True
