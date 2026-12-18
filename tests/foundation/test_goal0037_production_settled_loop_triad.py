@@ -125,6 +125,23 @@ main = do
 """
 
 
+# Alternating heap parameters must not reuse the previous projection.
+SWAP = """module Main where
+import Data.Int (Int64)
+{-# NOINLINE alternating #-}
+alternating :: Int -> Int64 -> Int64 -> Int64
+alternating n a b = go n 0 a b
+  where
+    go !i !acc x y
+      | i <= 0 = acc
+      | otherwise = go (i - 1) (acc + x) y x
+main :: IO ()
+main = do
+  print (alternating 10001 8 19)
+  print (alternating 1 42 (error "unused"))
+"""
+
+
 class SettledLoopTriadTest(InstalledCompilerFixture):
     def build(self, name, src):
         land = self.workdir(name)
@@ -277,13 +294,57 @@ class SettledLoopTriadTest(InstalledCompilerFixture):
         self.assertEqual(valid, total)
         self.assertTrue(any("enterForCaseReturn" in ln for ln in lines))
 
+    def retained_projections(self, lines):
+        # Match both scheduler gates and require the warm edge to land
+        # after the tag test. Check that the granted backedge preserves
+        # the projection slot and never stores the source parameter.
+        count = 0
+        for seg in self._segments(lines):
+            for i, line in enumerate(seg):
+                if "Thunk.unwrapIfCon" not in line or i < 32:
+                    continue
+                if not self._window(seg, i)[1]:
+                    continue
+                proj = self._slot(seg[i + 1], "astore")
+                if self._slot(seg[i - 30], "aload") != proj:
+                    continue
+                if "ifnull" not in seg[i - 29]:
+                    continue
+                self.assertEqual(self._target(seg[i - 29]), self._addr(seg[i - 14]))
+                self.assertEqual([op.split(":", 1)[1].strip() for op in seg[i-28:i-15]],
+                                 [op.split(":", 1)[1].strip() for op in seg[i-14:i-1]])
+                self.assertIn("goto", seg[i - 15])
+                self.assertEqual(self._target(seg[i - 15]), self._addr(seg[i + 13]))
+                self.assertEqual(self._slot(seg[i - 31], "astore"),
+                                 self._slot(seg[i - 1], "aload"))
+                src = self._slot(seg[i - 32], "aload")
+                self.assertIsNotNone(src)
+                writes = [self._slot(op, "astore") for op in seg]
+                if src in writes:
+                    # A moving reference is reinitialized on the backedge.
+                    self.assertIn(proj, writes[i + 2:])
+                    continue
+                self.assertNotIn(proj, writes[i + 2:])
+                count += 1
+        return count
+
+    def test_negative_changing_projection_swaps_and_lazy_exit(self):
+        jar, land = self.check("changing-loop", SWAP, b"135008\n42\n")
+        lines = self.javap_lines(jar, land)
+        self.assert_loop_windows(lines)
+        self.assertEqual(self.retained_projections(lines), 0)
+
     def test_regression_captured_int64_loop_settled_window(self):
         jar, land = self.check("regression-settled-loop", REGRESSION, b"1257\n")
-        self.assert_loop_windows(self.javap_lines(jar, land))
+        lines = self.javap_lines(jar, land)
+        self.assert_loop_windows(lines)
+        self.assertGreaterEqual(self.retained_projections(lines), 1)
 
     def test_positive_loop_and_shared_thunk_exact(self):
         jar, land = self.check("positive-settled-loop", POSITIVE, b"402\n42\n42\n")
-        self.assert_loop_windows(self.javap_lines(jar, land))
+        lines = self.javap_lines(jar, land)
+        self.assert_loop_windows(lines)
+        self.assertGreaterEqual(self.retained_projections(lines), 1)
 
     def test_negative_caught_bottom_exact_fallback(self):
         jar, land = self.check(

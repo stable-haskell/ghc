@@ -4391,6 +4391,9 @@ data GenSt = GenSt
   -- attempt in flight.  Reset and restored by 'withBody', like
   -- 'gsCarryFired'.
   , gsContFired :: Bool
+  -- | (reference parameter, projection local) candidates in this method.
+  -- See Note [Invariant constructor projections on a backedge].
+  , gsLoopCons :: [(Int, Int)]
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4486,10 +4489,11 @@ withBody = withSizedBody id
 withSizedBody :: (a -> [COp]) -> Int -> GenM a -> GenM (a, [(Int, SlotType)])
 withSizedBody bodyOps base (GenM run) = GenM (\st ->
   let stIn = st { gsSlots = base, gsSlotKinds = []
-                , gsCurrentBlock = Nothing, gsCarryFired = False
+                , gsCurrentBlock = Nothing, gsCarryFired = False, gsLoopCons = []
                 , gsContElig = False, gsContFired = False }
       finish stF = stF { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
                        , gsCurrentBlock = gsCurrentBlock st
+                       , gsLoopCons = gsLoopCons st
                        , gsCarryFired = gsCarryFired st
                        , gsCarryFuse = gsCarryFuse st
                        , gsContElig = gsContElig st
@@ -4730,7 +4734,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
       st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False Nothing True False
-              False True False
+              False True False []
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
@@ -5309,7 +5313,7 @@ emitBody ctx localWorker cb = do
       -- reproducing the exact bounce -- the trial is detected by
       -- its real @$pureRec@ invoke, like the cross-direct link.
       lowerOnce elig prOk = do
-        ((ops0, mpr), kinds) <- withSizedBody fst (instanceBase nw nr) (do
+        ((ops0, (mpr, loopCons)), kinds) <- withSizedBody fst (instanceBase nw nr) (do
           mpr0 <- if prOk then genPureRec ctx cb body else pure Nothing
           trial <- case mpr0 of
             Just _ -> pureRecTrialOps ctx cb
@@ -5317,15 +5321,22 @@ emitBody ctx localWorker cb = do
           eager <- if elig
             then withCurrentBlock (label, nw, nr, True) (lowerTail ctx env body (cbRes cb))
             else lowerTail ctx env body (cbRes cb)
-          pure (trial ++ eager, mpr0))
+          loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
+          pure (trial ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
-        -- re-zeroes the same slots immediately before the branch
-        -- (parameter slots are never in @kinds@).  Emit the entry
+        -- re-zeroes the same slots except for proven invariant
+        -- projections immediately before the branch. Parameter
+        -- slots are never in @kinds@. Emit the entry
         -- label and zeroing only when a real @CGoTo bent@ is
         -- present, so a method with no backedge keeps exactly its
         -- pre-loop bytecode.
-        let zeroLocals = concatMap initializeLocal kinds
+        -- See Note [Invariant constructor projections on a backedge].
+        let written = Set.fromList [i | CStoreRef i <- ops0]
+            invariant = Set.fromList
+              [slot | (param, slot) <- loopCons, Set.notMember param written]
+            zeroLocals = concatMap initializeLocal
+              [k | k@(i, _) <- kinds, Set.notMember i invariant]
             withBackedgeInit [] = []
             withBackedgeInit (op : rest)
               | op == CGoTo bent = zeroLocals ++ op : withBackedgeInit rest
@@ -6062,6 +6073,29 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
       transfer <- lowerTail ctx env scrutE ResR
       pure (prelude ++ transfer)
 
+-- Note [Invariant constructor projections on a backedge]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A loop over captured boxed scalars can spend most of each trip
+-- chasing the same evaluated thunk. Retain a successful projection
+-- only within one invocation of a direct worker. Its prologue zeros
+-- every reference local. The projection has one writer and a failed
+-- instance or tag check transfers to the usual force continuation,
+-- never to a local backedge. Thus a non-null projection seen at the
+-- next probe has already passed both checks. Keep all the scheduler
+-- gates on a hit and the original scrutinee on every fallback.
+--
+-- The argument must be a reference parameter with no store anywhere
+-- in this method. Check the final instruction stream, including all
+-- parallel moves on all paths, before omitting the backedge reset.
+-- A changed parameter thus always sees a cold probe. Nested methods
+-- and transactional retries have a fresh candidate list. A successful
+-- unwrap ends at an immutable constructor, never an ApStack suspension.
+-- Only word fields may be observed. Reject a use of the case binder
+-- itself, since a settled PrimResult can be boxed afresh on each read.
+-- No cache survives a bounce or replaces a root in the fiber.
+--
+-- See Note [Already-evaluated Con case shortcut].
+
 -- Note [Compact exits from settled loops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- A direct sibling call in a loop exit adds another grant sequence,
@@ -6131,10 +6165,20 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
               (lowerTail ctx (envArm binders cSlot) body res)) st1 of
           Right (armOps, st2)
             | selfEntryLabel cur `elem` [t | CGoTo t <- armOps] ->
-                Right ( schedGate tagSlot cSlot lFb
-                            (fromInteger (crTag row) :: Int)
-                        ++ armOps ++ [CLabel lFb]
-                      , st2)
+                let check = gate lFb ++ project tagSlot cSlot lFb
+                              (fromInteger (crTag row) :: Int)
+                    finish ops st = Right (ops ++ armOps ++ [CLabel lFb], st)
+                -- See Note [Invariant constructor projections on a backedge].
+                in case lookup (locKey v) (leLocs env) of
+                  Just (LRParam param)
+                    | locKey (binderIdent binder) `notElem` freeVars body ->
+                      let first = "cold" ++ lFb
+                          ready = "hit" ++ lFb
+                          probe = [CLoadRef cSlot, CIfNull first] ++ gate lFb
+                            ++ [CGoTo ready, CLabel first] ++ check ++ [CLabel ready]
+                      in finish probe
+                           st2 { gsLoopCons = (param, cSlot) : gsLoopCons st2 }
+                  _ -> finish check st2
           Right _ -> Right ([], st0)
           Left _ -> Right ([], st0)
     allocs = do
@@ -6145,7 +6189,7 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
     envArm binders cSlot = extendEnvBinders
       ((binder, LRJava cSlot)
         : [(bnd, LWField cSlot i) | (bnd, i) <- zip binders [0 ..]]) env
-    schedGate tagSlot cSlot lFb tag =
+    gate lFb =
       [ CLoadRef 1
       , CGetField "ghcjvm/rts/Fiber" "raised" "Lghcjvm/rts/HsException;"
       , CIfNonNull lFb
@@ -6155,8 +6199,9 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
       , CLoadRef 1
       , CInvokeStatic "ghcjvm/rts/Thunk" "directForceGateClosed"
           "(Lghcjvm/rts/Fiber;)Z"
-      , CIfNe lFb
-      , CLoadRef sSlot
+      , CIfNe lFb ]
+    project tagSlot cSlot lFb tag =
+      [ CLoadRef sSlot
       , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
           "(Ljava/lang/Object;)Ljava/lang/Object;"
       , CStoreRef cSlot
