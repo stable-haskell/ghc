@@ -56,19 +56,21 @@ data Report = Report
 sampleText :: T.Text
 sampleText =
   T.unwords
-    [ "the",
-      "stage",
-      "two",
-      "ghc",
-      "runs",
-      "the",
-      "demo",
-      "the",
-      "stage",
-      "two",
-      "ghc",
-      "shines"
-    ]
+    ( map T.pack
+        [ "the",
+          "stage",
+          "two",
+          "ghc",
+          "runs",
+          "the",
+          "demo",
+          "the",
+          "stage",
+          "two",
+          "ghc",
+          "shines"
+        ]
+    )
 
 -- | Build the report from a prime limit. Exercises polymorphism (the
 -- sieve works over 'Int', the fold over strict 'Map'), strict folds,
