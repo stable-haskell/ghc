@@ -19435,9 +19435,18 @@ foreignUnixConfig =
 -- @clock_getres@ @(I,Addr)I@ (clock id is CClockId, word32) and the
 -- @HS_CLOCK_REALTIME@ value, which pinned JSTG carries as a
 -- function-shaped @()I@ word32 call behind the state token.
+-- The @get_current_timezone_seconds@ ccall leg (slot time68) is the
+-- pinned @Data.Time.LocalTime.Internal.Foreign@ shape
+-- @CTime -> Ptr CInt -> Ptr CString -> IO CLong@ @(J,Addr,Addr)J@;
+-- the RTS leg reproduces the pinned @HsTime.c@ helper via libc
+-- @tzset@\/@localtime_r@ (see Note [HsTime GetCurrentTimezoneSeconds
+-- FFM] in @TimeClockOps@).
 foreignClocks :: [RtsCall]
 foreignClocks =
-  [ RtsCall "capi" "unsafe"
+  [ RtsCall "ccall" "unsafe" "get_current_timezone_seconds"
+      [RtsLong "int64", RtsAddr, RtsAddr] (Just (RtsLong "int64"))
+      "TimeClockOps" "getCurrentTimezoneSeconds"
+  , RtsCall "capi" "unsafe"
       "ghczuwrapperZC0ZCtimezm1zi15ZCDataziTimeziClockziInternalziCTimevalZCgettimeofday"
       [RtsAddr, RtsAddr] (Just (RtsInt "int32")) "TimeClockOps" "gettimeofday"
   , RtsCall "capi" "unsafe"

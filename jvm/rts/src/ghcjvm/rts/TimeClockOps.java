@@ -79,10 +79,15 @@ public final class TimeClockOps {
     final long timevalSize;
     final long tvUsecOff;
     final long tvUsecWidth;
+    final long tmSize;
+    final long tmIsdstOff;
+    final long tmGmtoffOff;
+    final long tmZoneOff;
 
     Layout(String name, long timespecSize, long tvSecOff, long tvSecWidth,
         long tvNsecOff, long tvNsecWidth, int clockRealtime,
-        long timevalSize, long tvUsecOff, long tvUsecWidth) {
+        long timevalSize, long tvUsecOff, long tvUsecWidth,
+        long tmSize, long tmIsdstOff, long tmGmtoffOff, long tmZoneOff) {
       this.name = name;
       this.timespecSize = timespecSize;
       this.tvSecOff = tvSecOff;
@@ -93,16 +98,26 @@ public final class TimeClockOps {
       this.timevalSize = timevalSize;
       this.tvUsecOff = tvUsecOff;
       this.tvUsecWidth = tvUsecWidth;
+      this.tmSize = tmSize;
+      this.tmIsdstOff = tmIsdstOff;
+      this.tmGmtoffOff = tmGmtoffOff;
+      this.tmZoneOff = tmZoneOff;
     }
   }
 
   // timeval pins (see Note [CTimeval Gettimeofday FFM] on gettimeofday):
   // Darwin tv_usec is __int32_t @8 w4 (16B with tail padding); Linux
   // tv_usec is long @8 w8 (16B). tv_sec is int64 @0 w8 on both.
+  // struct tm pins (see Note [HsTime GetCurrentTimezoneSeconds FFM]):
+  // both LP64 profiles are 56 bytes with tm_isdst int @32, tm_gmtoff
+  // long @40 and tm_zone ptr @48; selected per host OS, never
+  // reinterpreted across profiles.
   private static final Layout DARWIN64 =
-      new Layout("darwin64", 16L, 0L, 8L, 8L, 8L, 0, 16L, 8L, 4L);
+      new Layout("darwin64", 16L, 0L, 8L, 8L, 8L, 0, 16L, 8L, 4L,
+          56L, 32L, 40L, 48L);
   private static final Layout LINUX64 =
-      new Layout("linux64", 16L, 0L, 8L, 8L, 8L, 0, 16L, 8L, 8L);
+      new Layout("linux64", 16L, 0L, 8L, 8L, 8L, 0, 16L, 8L, 8L,
+          56L, 32L, 40L, 48L);
 
   /** The pinned layout for this JVM; refuses loudly elsewhere. */
   static Layout layout() {
@@ -151,6 +166,8 @@ public final class TimeClockOps {
   private static volatile java.lang.invoke.MethodHandle clockGettimeHandle;
   private static volatile java.lang.invoke.MethodHandle clockGetresHandle;
   private static volatile java.lang.invoke.MethodHandle gettimeofdayHandle;
+  private static volatile java.lang.invoke.MethodHandle tzsetHandle;
+  private static volatile java.lang.invoke.MethodHandle localtimeRHandle;
 
   @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle clockGettimeOp() {
@@ -217,6 +234,48 @@ public final class TimeClockOps {
     if (h == null) {
       throw new IllegalStateException(
           "REFUSED: TimeClockOps.gettimeofday has no libc gettimeofday binding on this JVM");
+    }
+    return h;
+  }
+
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle tzsetOp() {
+    java.lang.invoke.MethodHandle h = tzsetHandle;
+    if (h == null) {
+      synchronized (TimeClockOps.class) {
+        h = tzsetHandle;
+        if (h == null) {
+          h = bind("tzset", java.lang.foreign.FunctionDescriptor.ofVoid());
+          tzsetHandle = h;
+        }
+      }
+    }
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: TimeClockOps.getCurrentTimezoneSeconds has no libc tzset binding on this JVM");
+    }
+    return h;
+  }
+
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle localtimeROp() {
+    java.lang.invoke.MethodHandle h = localtimeRHandle;
+    if (h == null) {
+      synchronized (TimeClockOps.class) {
+        h = localtimeRHandle;
+        if (h == null) {
+          h = bind("localtime_r",
+              java.lang.foreign.FunctionDescriptor.of(
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.ADDRESS));
+          localtimeRHandle = h;
+        }
+      }
+    }
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: TimeClockOps.getCurrentTimezoneSeconds has no libc localtime_r binding on this JVM");
     }
     return h;
   }
@@ -366,6 +425,185 @@ public final class TimeClockOps {
     requireNullTimezone(timezone, "gettimeofday");
     var slice = timevalSlice(out, layout(), "gettimeofday");
     return downcallTimeval(gettimeofdayOp(), slice);
+  }
+
+  // Note [HsTime GetCurrentTimezoneSeconds FFM]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // Pinned time-1.15 {@code lib/Data/Time/LocalTime/Internal/Foreign.hs}
+  // declares {@code foreign import ccall unsafe
+  // "HsTime.h get_current_timezone_seconds" get_current_timezone_seconds
+  // :: CTime -> Ptr CInt -> Ptr CString -> IO CLong}, called only from
+  // {@code getTimeZoneCTime} into two {@code with} cells: a 4-byte dst
+  // cell and an 8-byte name-pointer cell. On secs {@code 0x80000000} the
+  // caller fails {@code "localtime_r failed"} without peeking either
+  // cell; otherwise it peeks dst (DST iff {@code == 1}), peeks the name
+  // pointer and {@code peekCString}s the pointee.
+  //
+  // The C helper it names ({@code lib/cbits/HsTime.c}, the
+  // {@code HAVE_TZSET} + {@code HAVE_LOCALTIME_R} + {@code HAVE_TM_ZONE}
+  // path taken on both pinned LP64 profiles) is exactly: {@code tzset()};
+  // {@code localtime_r(&t, &tm)}; on success {@code *pdst = tm_isdst},
+  // {@code *pname = tm_zone}, return {@code tm_gmtoff}; on failure
+  // return {@code 0x80000000} writing neither output. This leg
+  // reproduces that sequence with FFM downcalls into the same host
+  // libc, so TZ environment handling, the configured zone database
+  // files, and every historical transition (including sub-minute LMT
+  // offsets) are the device libc's own, identical to the native
+  // oracle on the same host. No Java {@code java.time} tzdb is
+  // consulted: its bundled database version and abbreviation rendering
+  // are not the host libc's, so they could not be exact.
+  //
+  // {@code struct tm} pins (LP64): nine int fields {@code tm_sec..tm_isdst}
+  // at 0..32, then {@code long tm_gmtoff} and {@code const char *tm_zone}.
+  // Darwin {@code sys/_types/_time.h} and glibc
+  // {@code bits/types/struct_tm.h} both place {@code tm_gmtoff} at 40
+  // and {@code tm_zone} at 48 in a 56-byte struct; the layout is still
+  // selected per host OS (see {@link Layout}) and Java only reads the
+  // three pinned fields out of a private confined buffer the host libc
+  // itself filled.
+  //
+  // The name pointee is libc-owned storage valid only per call, and
+  // the caller's {@code peek} resolves the name cell through a
+  // registered pointer cell (see {@link Addr#installPointerCells}).
+  // The name bytes are therefore copied into a fresh stable
+  // {@link NativeSegment#readOnlyCString} owner, the pointer word is
+  // written, and the cell is installed strictly after the word writes
+  // (the {@code IpeOps} publication order), carrying any prior
+  // non-overlapping cells on a shared owner. Prior cells overlapped
+  // by the 8-byte name slot are replaced; a slot overlapping a lifted
+  // StablePtr cell refuses before any downcall or write.
+
+  /** Sentinel the pinned C helper returns when {@code localtime_r} fails. */
+  private static final long LOCALTIME_R_FAILURE = 0x80000000L;
+
+  /** Hard cap on copied {@code tm_zone} bytes (abbreviations are short). */
+  private static final int MAX_ZONE_NAME_BYTES = 256;
+
+  /**
+   * {@code get_current_timezone_seconds(t, pdst, pname)}: genuine host
+   * libc timezone seconds east of UTC for instant {@code t} (the
+   * {@code CTime} lane), writing {@code tm_isdst} into the writable
+   * 4-byte {@code pdst} span and a stable pointer to the
+   * NUL-terminated {@code tm_zone} name into the writable 8-byte
+   * {@code pname} span (see Note [HsTime GetCurrentTimezoneSeconds
+   * FFM]). Returns {@code tm_gmtoff} on success; returns
+   * {@code 0x80000000} when {@code localtime_r} fails, writing neither
+   * output exactly as the C helper does. The errno cell is never
+   * touched (the C helper reports failure only via the sentinel).
+   * Null, non-native, closed, read-only, short, lifted-overlapping or
+   * otherwise unbindable spans refuse loudly before any downcall,
+   * write, or pointer-cell publication.
+   */
+  @SuppressWarnings("restricted")
+  public static long getCurrentTimezoneSeconds(long t, Addr pdst, Addr pname) {
+    Layout layout = layout();
+    // Validate both output spans before resolving bindings, downcalling,
+    // or mutating anything; a bad name span must leave dst untouched.
+    writableSpanSlice(pdst, layout, 4L, "getCurrentTimezoneSeconds", "dst");
+    writableSpanSlice(pname, layout, 8L, "getCurrentTimezoneSeconds", "name");
+    NativeSegment dstSeg = (NativeSegment) pdst.owner;
+    NativeSegment nameSeg = (NativeSegment) pname.owner;
+    if (dstSeg == nameSeg && pdst.token < pname.token + 8L && pname.token < pdst.token + 4L) {
+      throw new IllegalStateException(
+          "REFUSED: getCurrentTimezoneSeconds output spans overlap");
+    }
+    long secs;
+    int dst;
+    byte[] nameBytes;
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment tm =
+          arena.allocate(layout.tmSize, 8L);
+      java.lang.invoke.MethodHandle tzset = tzsetOp();
+      java.lang.invoke.MethodHandle localtimeR = localtimeROp();
+      try {
+        java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+        // localtime_r takes const time_t *, unlike the HsTime wrapper
+        // that receives time_t by value. Both supported ABIs are LP64.
+        var seconds = arena.allocateFrom(java.lang.foreign.ValueLayout.JAVA_LONG, t);
+        tzset.invokeExact(state);
+        java.lang.foreign.MemorySegment result =
+            (java.lang.foreign.MemorySegment) localtimeR.invokeExact(
+                state, seconds, tm);
+        if (result == null || result.address() == 0L) {
+          return LOCALTIME_R_FAILURE;
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(
+            "REFUSED: TimeClockOps.getCurrentTimezoneSeconds interrupted", e);
+      } catch (Throwable e) {
+        throw new IllegalStateException(
+            "REFUSED: TimeClockOps.getCurrentTimezoneSeconds downcall failed: " + e, e);
+      }
+      dst = tm.get(java.lang.foreign.ValueLayout.JAVA_INT, layout.tmIsdstOff);
+      secs = tm.get(java.lang.foreign.ValueLayout.JAVA_LONG, layout.tmGmtoffOff);
+      java.lang.foreign.MemorySegment zonePtr =
+          tm.get(java.lang.foreign.ValueLayout.ADDRESS, layout.tmZoneOff);
+      if (zonePtr == null || zonePtr.address() == 0L) {
+        throw new IllegalStateException(
+            "REFUSED: TimeClockOps.getCurrentTimezoneSeconds tm_zone is null");
+      }
+      nameBytes = copyZoneName(zonePtr.address());
+    }
+    // Both downcalls and all reads succeeded inside the confined arena;
+    // only now publish into caller storage. Name first as a private
+    // stable copy, then the word writes, then the cell install.
+    NativeSegment nameTarget =
+        NativeSegment.readOnlyCString(nameBytes);
+    long nameBits = nameTarget.baseAddress();
+    dstSeg.setInt(pdst.token, dst);
+    nameSeg.setLong(pname.token, nameBits);
+    java.util.Map<Long, Addr.PointerTarget> cells =
+        carriedCells(nameSeg, pname.token, pname.token + 8L);
+    cells.put(pname.token, new Addr.PointerTarget(nameTarget, 0L));
+    Addr.installPointerCells(nameSeg, cells);
+    return secs;
+  }
+
+  /** Bounded copy of a libc {@code tm_zone} C string, NUL included. */
+  @SuppressWarnings("restricted")
+  private static byte[] copyZoneName(long address) {
+    java.lang.foreign.MemorySegment zone =
+        java.lang.foreign.MemorySegment.ofAddress(address)
+            .reinterpret((long) MAX_ZONE_NAME_BYTES + 1L);
+    byte[] bytes = new byte[MAX_ZONE_NAME_BYTES + 1];
+    for (int i = 0; i <= MAX_ZONE_NAME_BYTES; i++) {
+      byte b = zone.get(java.lang.foreign.ValueLayout.JAVA_BYTE, (long) i);
+      bytes[i] = b;
+      if (b == 0) {
+        return java.util.Arrays.copyOf(bytes, i + 1);
+      }
+    }
+    throw new IllegalStateException(
+        "REFUSED: TimeClockOps.getCurrentTimezoneSeconds tm_zone exceeds "
+            + MAX_ZONE_NAME_BYTES + " bytes");
+  }
+
+  /**
+   * Prior-cell carry for the name slot (mirrors {@code IpeOps}):
+   * {@code installPointerCells} replaces the owner's whole table, so
+   * carry every prior cell whose full 8-byte range does not overlap
+   * the name slot; overlapping cells are replaced and cells whose
+   * target has closed are dropped.
+   */
+  private static java.util.Map<Long, Addr.PointerTarget> carriedCells(
+      NativeSegment owner, long base, long end) {
+    java.util.Map<Long, Addr.PointerTarget> cells = new java.util.LinkedHashMap<>();
+    NativeSegment.PointerCellTable prior = owner.pointerCells();
+    if (prior != null) {
+      for (java.util.Map.Entry<Long, NativeSegment.PointerCell> kept :
+          prior.cells().entrySet()) {
+        long at = kept.getKey();
+        NativeSegment.PointerCell cell = kept.getValue();
+        if (cell.target() == null || cell.target().isClosed()) {
+          continue;
+        }
+        if (at + 8 <= base || at >= end) {
+          cells.put(at, new Addr.PointerTarget(cell.target(), cell.targetOffset()));
+        }
+      }
+    }
+    return cells;
   }
 
   private static void requireNullTimezone(Addr timezone, String op) {

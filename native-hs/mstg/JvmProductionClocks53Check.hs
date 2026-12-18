@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused triad for the pinned time-1.15 clock calls
 --   (@foreignClocks@: capi @gettimeofday@, @clock_gettime@,
---   @clock_getres@, @HS_CLOCK_REALTIME@) through
+--   @clock_getres@, @HS_CLOCK_REALTIME@; ccall
+--   @get_current_timezone_seconds@ from
+--   @Data.Time.LocalTime.Internal.Foreign@, slot time68) through
 --   'lowerProductionArchive' only (slot timerhs53, Goal 0037).
 --   Regression: these exact shapes were refused as unsupported
 --   foreign statics. Positive: exact owner\/method\/descriptor in
@@ -26,23 +28,27 @@ loc :: String -> Integer -> MstgIdent
 loc n o = MstgIdent Nothing Nothing "v" n Nothing (Just o)
 voidCon :: MstgIdent
 voidCon = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
-pId, qId, wId :: MstgIdent
-pId = loc "p" 0; qId = loc "q" 4; wId = loc "w" 2
+pId, qId, wId, tId :: MstgIdent
+pId = loc "p" 0; qId = loc "q" 4; wId = loc "w" 2; tId = loc "t" 8
 rwId :: MstgIdent
 rwId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "realWorld#" Nothing Nothing
 b :: String -> [String] -> Integer -> MstgBinder
 b n rs o = MstgBinder (loc n o) (map MstgRep rs) Nothing
-pArg, qArg, wArg, rwArg :: MstgArg
+pArg, qArg, wArg, tArg, rwArg :: MstgArg
 pArg = MVarArg pId; qArg = MVarArg qId; wArg = MVarArg wId; rwArg = MVarArg rwId
-pBind, qBind, wBind :: MstgBinder
+tArg = MVarArg tId
+pBind, qBind, wBind, tBind :: MstgBinder
 pBind = b "p" ["addr"] 0
 qBind = b "q" ["addr"] 4
 wBind = b "w" ["word32"] 2
+tBind = b "t" ["int64"] 8
 gtLabel, cgtLabel, cgrLabel, crtLabel :: String
 gtLabel = "ghczuwrapperZC0ZCtimezm1zi15ZCDataziTimeziClockziInternalziCTimevalZCgettimeofday"
 cgtLabel = "ghczuwrapperZC2ZCtimezm1zi15ZCDataziTimeziClockziInternalziCTimespecZCclockzugettime"
 cgrLabel = "ghczuwrapperZC1ZCtimezm1zi15ZCDataziTimeziClockziInternalziCTimespecZCclockzugetres"
 crtLabel = "ghczuwrapperZC0ZCtimezm1zi15ZCDataziTimeziClockziInternalziCTimespecZCHSzuCLOCKzuREALTIME"
+tzsLabel :: String
+tzsLabel = "get_current_timezone_seconds"
 baseMod :: MstgExpr -> [MstgRep] -> [MstgBinder] -> MstgModule
 baseMod body resReps entryArgs = MstgModule
   { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
@@ -67,7 +73,7 @@ run m = case lowerProductionArchive [m] of
   Right (classes, _) -> Right (ProductionProgram moduleName classes)
 hasUtf8 :: String -> ProductionProgram -> Bool
 hasUtf8 needle prog = map (fromIntegral . ord :: Char -> Word8) needle
-  `isInfixOf` concatMap (map fromIntegral . BS.unpack . snd) (prodClasses prog)
+  `isInfixOf` concatMap (BS.unpack . snd) (prodClasses prog)
 failCheck :: String -> IO ()
 failCheck msg = hPutStrLn stderr ("FAIL: " ++ msg) >> exitFailure
 expectCall :: String -> MstgModule -> String -> String -> String -> IO ()
@@ -95,6 +101,12 @@ main = do
   expectCall "clock_REALTIME" (mkTail (capi crtLabel)
       [rwArg] ["word32"] [])
     "TimeClockOps" "hsClockRealtime" "()I"
+  -- (+) regression/positive: pinned time-1.15 ccall leg
+  -- @CTime -> Ptr CInt -> Ptr CString -> IO CLong@ (slot time68);
+  -- this exact shape was refused as an unsupported foreign call.
+  expectCall "get_current_timezone_seconds" (mkTail (fs "ccall" "unsafe" tzsLabel True)
+      [tArg, pArg, qArg, rwArg] ["int64"] [tBind, pBind, qBind])
+    "TimeClockOps" "getCurrentTimezoneSeconds" "(JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;)J"
   -- (-) wrong convention / safety / function flag refuse.
   expectLeft "gettimeofday-ccall" (mkTail (fs "ccall" "unsafe" gtLabel True)
     [pArg, qArg, rwArg] ["int32"] [pBind, qBind])
@@ -128,4 +140,23 @@ main = do
     [wArg, rwArg] ["word32"] [wBind])
   expectLeft "clock_REALTIME-no-token" (mkTail (capi crtLabel)
     [] ["word32"] [])
+  -- (-) wrong convention / safety / function flag for the timezone leg.
+  expectLeft "timezone-capi" (mkTail (fs "capi" "unsafe" tzsLabel True)
+    [tArg, pArg, qArg, rwArg] ["int64"] [tBind, pBind, qBind])
+  expectLeft "timezone-safe" (mkTail (fs "ccall" "safe" tzsLabel True)
+    [tArg, pArg, qArg, rwArg] ["int64"] [tBind, pBind, qBind])
+  expectLeft "timezone-nonfunction" (mkTail (fs "ccall" "unsafe" tzsLabel False)
+    [tArg, pArg, qArg, rwArg] ["int64"] [tBind, pBind, qBind])
+  -- (-) malformed result reps for the timezone leg.
+  expectLeft "timezone-int32-result" (mkTail (fs "ccall" "unsafe" tzsLabel True)
+    [tArg, pArg, qArg, rwArg] ["int32"] [tBind, pBind, qBind])
+  -- (-) malformed argument reps / arity / order / state token.
+  expectLeft "timezone-addr-time" (mkTail (fs "ccall" "unsafe" tzsLabel True)
+    [tArg, pArg, qArg, rwArg] ["int64"] [b "t" ["addr"] 8, pBind, qBind])
+  expectLeft "timezone-one-addr" (mkTail (fs "ccall" "unsafe" tzsLabel True)
+    [tArg, pArg, rwArg] ["int64"] [tBind, pBind])
+  expectLeft "timezone-word32-time" (mkTail (fs "ccall" "unsafe" tzsLabel True)
+    [tArg, pArg, qArg, rwArg] ["int64"] [b "t" ["word32"] 8, pBind, qBind])
+  expectLeft "timezone-missing-token" (mkTail (fs "ccall" "unsafe" tzsLabel True)
+    [tArg, pArg, qArg] ["int64"] [tBind, pBind, qBind])
   putStrLn "JvmProductionClocks53Check: ok"
