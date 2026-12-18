@@ -3342,7 +3342,9 @@ def compile_arguments(argv: list[str],
     typecheck-only lane]); compile-mode rows are never rewritten.
     ``checked_c_environ`` (production target only, gated in
     :func:`main`) enables the checked-C companion lane: one explicitly
-    supplied ``.c`` positional in a real ``-o`` link recipe is validated
+    supplied ``.c`` positional in a real ``-o`` link recipe, or in the
+    no-output ``--make`` default-output shape (see Note [Adapter
+    checked-C no-output --make default output]), is validated
     against the pinned index in :mod:`checked_c_companion` (exact
     staged names+hashes), stripped from the forwarded Haskell argv,
     and its plain basename plus the exact validated index path are
@@ -4836,21 +4838,13 @@ def compile_arguments(argv: list[str],
                 raise AdapterError(
                     'checked-C companion lane takes exactly one .c source')
             checked_c_seen = True
-            try:
-                # Explicit content comparison, exactly as before:
-                # binding_for load-validates the pinned index and
-                # requires staged name+SHA-256 equality. The returned
-                # binding is validation evidence only here; it is
-                # never recorded for emission (see Note above).
-                checked_c_binding = checked_c.binding_for(arg, checked_c_environ)
-                checked_c.validate_binding(checked_c_binding)
-            except checked_c.CheckedCError as error:
-                raise AdapterError(str(error)) from error
+            # Binding validation is deferred until after the scan
+            # (see the deferred block below): the effective
+            # -working-dir is only final once every token has been
+            # seen (last wins, regardless of position), and it
+            # scopes where the staged .c/.h files are hashed. The
+            # token is stripped from the forwarded argv either way.
             checked_c_source = arg
-            checked_c_index = checked_c_environ.get(checked_c.INDEX_ENV, '') \
-                if isinstance(checked_c_environ, Mapping) else ''
-            if not checked_c_index:
-                raise AdapterError('checked-C validated index path is missing')
         elif arg.endswith('.o') and (make_seen or unit_at_seen) \
                 and not compile_only and _is_working_dir_value(arg) \
                 and not any(c in arg for c in '\0\r\n'):
@@ -4886,6 +4880,34 @@ def compile_arguments(argv: list[str],
         if not _boot_source_ok(boot_source, boot_working_dir):
             raise AdapterError(
                 f'unsupported source/input {boot_source!r}; initial .hs link profile only')
+    if checked_c_seen:
+        # Deferred checked-C binding validation (see Note [Adapter
+        # checked-C companion lane (production)]): binding_for
+        # load-validates the pinned index and requires staged
+        # name+SHA-256 equality, now scoped to the final effective
+        # -working-dir exactly like the boot gate above -- a .c
+        # staged under that directory (``t25150``: ``a.c`` under
+        # ``t25150/dir``) hashes there, never at the invocation
+        # root, and a .c staged only at the root does not ride
+        # under a named working directory. The returned binding is
+        # validation evidence only; it is never recorded for
+        # emission. No-working-dir recipes keep the exact
+        # two-argument call.
+        try:
+            if boot_working_dir is None:
+                checked_c_binding = checked_c.binding_for(
+                    checked_c_source, checked_c_environ)
+            else:
+                checked_c_binding = checked_c.binding_for(
+                    checked_c_source, checked_c_environ,
+                    staging_dir=boot_working_dir)
+            checked_c.validate_binding(checked_c_binding)
+        except checked_c.CheckedCError as error:
+            raise AdapterError(str(error)) from error
+        checked_c_index = checked_c_environ.get(checked_c.INDEX_ENV, '') \
+            if isinstance(checked_c_environ, Mapping) else ''
+        if not checked_c_index:
+            raise AdapterError('checked-C validated index path is missing')
     if boot_sources and not compile_only:
         # See Note [Adapter explicit .hs-boot compile-only lane]:
         # explicit boot roots ride only beside -c; the link profile
@@ -5007,12 +5029,56 @@ def compile_arguments(argv: list[str],
                            'or explicit compile-only -c (no-link '
                            '--make/Backpack lanes take no '
                            '-fobject-code)')
+    # Note [Adapter checked-C no-output --make default output]
+    # Upstream t25150 is a multimod_compile row: ``--make Main.hs
+    # -v0 -working-dir <dir> a.c`` with no ``-o``. Pinned GHC links
+    # such a graph when it has a Main module, naming the output by
+    # ``guessOutputFile`` (dropExtension of the actual main source
+    # path); the adapter guesses no name here -- the shape rides
+    # the production auto-link lane, whose door derives and guards
+    # that default output from the pinned graph exactly like plain
+    # ``--make`` rows. Admission therefore mirrors
+    # ``production_argv``'s auto-link eligibility token for token
+    # (flag positions only, pair operands hidden): explicit
+    # ``--make``, exactly one ``.hs``/``.lhs`` source, and none of
+    # ``-c``/``-fno-code``/``-no-link``/``-main-is``/``--entry``/
+    # ``-no-hs-main``/``-this-unit-id``/``-this-package-name``/
+    # ``-reexported-module``/``-hidden-module``/``-odir``/
+    # ``--out-dir``. Every other no-``-o`` shape keeps the
+    # explicit-``-o`` refusal below, a user ``-o``/``-O``/``-v``
+    # rides verbatim (never overridden), and the binding
+    # validation above is unchanged (exact hashes scoped to the
+    # effective working directory).
+    _cc_flags = _production_flag_positions(forwarded) \
+        if checked_c_seen else []
+
+    def _cc_has(flag):
+        return any(t == flag or t.startswith(flag + "=") for t in _cc_flags)
+
+    checked_c_default_output = checked_c_seen and make_seen \
+        and output is None and len(sources) == 1 \
+        and sources[0].endswith(('.hs', '.lhs')) \
+        and not compile_only and not fno_code_seen and not backpack_seen \
+        and not unit_at_seen and not no_hs_main_seen \
+        and "-no-link" not in _cc_flags \
+        and not _cc_has("-main-is") and not _cc_has("--entry") \
+        and not _cc_has("-this-unit-id") \
+        and not _cc_has("-this-package-name") \
+        and not _cc_has("-reexported-module") \
+        and not _cc_has("-hidden-module") \
+        and not any(t in ("-odir", "--odir", "--out-dir")
+                    or t.startswith(("-odir=", "--odir=", "--out-dir="))
+                    or (t.startswith("-odir") and len(t) > 5)
+                    for t in _cc_flags)
     if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
-                           or unit_at_seen or output is None
-                           or len(sources) != 1):
+                           or unit_at_seen or len(sources) != 1
+                           or (output is None
+                               and not checked_c_default_output)):
         # See Note [Adapter checked-C companion lane (production)]:
         # the companion rides only a real link of exactly one Haskell
-        # source -- never -c, no-link --make, unit or Backpack lanes.
+        # source -- an explicit ``-o`` link, or the no-output
+        # ``--make`` default-output shape above -- never ``-c``,
+        # no-link ``--make``, unit or Backpack lanes.
         raise AdapterError(
             'checked-C companion lane needs exactly one Haskell source '
             'and an explicit -o link output')

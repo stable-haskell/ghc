@@ -316,21 +316,26 @@ class WorkDirProduction(unittest.TestCase):
         self.assertNotIn("mapM hiHintOf inputs", ghcd)
         self.assertIn("actualInputs = map (offsetByWorkingDir", ghcd)
 
-    def test_regression_checked_c_working_dir_refused_explicitly(self):
-        # Regression (derive32 review #1): the guard validated
-        # wd/a.c but Companion.loadBinding only authenticates a
-        # plain .c basename in the invocation cwd, so a checked
-        # .c under -working-dir could authenticate the wrong file.
-        # The door must refuse the combination explicitly, before
-        # loadBinding, while the no-working-dir lane is unchanged.
+    def test_regression_checked_c_working_dir_authenticated_under_wd(self):
+        # Regression (derive32 review #1, completed): the guard
+        # validated wd/a.c but Companion.loadBinding only
+        # authenticates a plain .c basename in the invocation cwd,
+        # so a checked .c under -working-dir could authenticate
+        # the wrong file.  The door now refuses nothing here: it
+        # passes the effective working-dir to
+        # loadBindingInWorkingDir (no-working-dir is exactly the
+        # old loadBinding lane), after the actual-path guard and
+        # among the checked-C gates ahead of the single loader
+        # validation in makeMain.
         ghcd = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
-        self.assertIn("checked C: explicit .c refuses -working-dir", ghcd)
-        gate = ghcd.index("checked C: explicit .c refuses -working-dir")
-        # The refusal sits among the other checked-C gates, ahead
-        # of the single loadBinding validation in makeMain.
+        self.assertNotIn("checked C: explicit .c refuses -working-dir", ghcd)
+        self.assertIn("Companion.loadBindingInWorkingDir", ghcd)
+        call = ghcd.index("Companion.loadBindingInWorkingDir")
+        self.assertIn("(workingDirOfFlags (ccFrontendFlags (mkCfg mcfg))) cPath", ghcd)
         self.assertLess(ghcd.index("checked C: explicit .c needs --entry"),
-                        gate)
-        self.assertLess(gate, ghcd.index("Companion.loadBinding cPath"))
+                        call)
+        self.assertLess(ghcd.index("(hsInputs ++ bootInputs ++ cInputs)"),
+                        call)
 
     def test_positive_transitive_graph_guard_home_sources_only(self):
         # Positive (+review #3): reported home-graph rows are
@@ -592,10 +597,14 @@ class WorkDir29Compiler(InstalledCompilerFixture):
         self.compile(self.ghc, cmd, "ThAlias.jar", land)
 
     def test_negative_installed_checked_c_working_dir_refuses(self):
-        # Regression (derive32 #1): checked .c + -working-dir must
-        # refuse explicitly before the companion loader (which
-        # only authenticates a plain cwd basename) can read a
-        # different file than the guarded wd/Main.c.
+        # Regression (derive32 #1, completed): checked .c +
+        # -working-dir is no longer refused as a combination; the
+        # companion loader now authenticates the plain basename
+        # only under the confined wd.  This unpinned Main.c still
+        # refuses fail-closed at that loader -- here, deterministically,
+        # because the cold child carries no pinned index -- and
+        # writes no jar.  The authenticated wd success lane is
+        # test_pixel_t25150_checked_c_workdir_door_triad.
         land = self._land("wd29checkedc")
         (land / "src" / "Main.c").write_text("int wd29;\n")
         boot = str(self.libexec / "boot.jar")
@@ -605,8 +614,8 @@ class WorkDir29Compiler(InstalledCompilerFixture):
                 "-o", "Checked.jar"]
         res = self.compile(self.ghc, args, "Checked.jar", land, ok=False)
         err = res.stderr.decode("utf-8", "replace")
-        self.assertIn("checked C", err)
-        self.assertIn("-working-dir", err)
+        self.assertIn("checked-companion", err)
+        self.assertIn("GHC_JVM_TEST_C_INDEX unset", err)
 
     def test_installed_workdir_default_import_precedes_appended_include(self):
         # Pinned ghc --make -working-dir src -iincl Main.hs selects

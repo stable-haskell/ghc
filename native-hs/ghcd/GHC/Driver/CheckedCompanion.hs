@@ -25,7 +25,16 @@
 -- validates to exactly one binding.
 --
 -- 'loadBinding' is called by the driver only for an explicit bare @.c@
--- positional with a matching @.hs@ link.  It returns
+-- positional with a matching @.hs@ link.  Under an effective
+-- @-working-dir@ the driver calls 'loadBindingInWorkingDir' with that
+-- one explicitly named relative directory word ('loadBinding' is
+-- exactly the no-working-dir case): the word must pass the driver
+-- working-dir grammar, resolve to an existing directory inside the
+-- canonical invocation directory, and every declared source must
+-- resolve inside that resolved directory -- the same confinement
+-- the testsuite wrapper applies to its staged reads, with no
+-- fallback to the invocation directory and no extra search
+-- directories.  It returns
 -- @Right \"<image sha256>:<symbol>:<signature>\"@ only after every check
 -- passes; every refusal is a deterministic @Left@ and no exception
 -- escapes.  Nothing is ever built on the inspected files: they are only
@@ -62,6 +71,7 @@
 -- 'LinkMetadata.parseCanonical' (never a hand-written JSON parser).
 module GHC.Driver.CheckedCompanion
   ( loadBinding
+  , loadBindingInWorkingDir
   , validSignature
   , verifyTrustedEntry
   ) where
@@ -75,6 +85,7 @@ import Foreign.Ptr (plusPtr)
 import LinkMetadata (JVal (..))
 import qualified LinkMetadata as LM
 import PkgCasHash (sha256Checked, toHexLower)
+import System.Directory (canonicalizePath)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>), takeDirectory)
 import System.IO.Error (ioeGetErrorType)
@@ -109,8 +120,17 @@ import System.Posix.Types (Fd, FileMode)
 
 -- | The only accepted result shape: @\"<64 lower sha>:<symbol>:<sig>\"@.
 loadBinding :: FilePath -> IO (Either String String)
-loadBinding supplied = do
-  result <- try (loadBindingChecked supplied)
+loadBinding = loadBindingInWorkingDir Nothing
+
+-- | 'loadBinding' scoped to an effective @-working-dir@: @Nothing@
+-- is the invocation-directory lane, exactly 'loadBinding'; @Just wd@
+-- authenticates the same plain basename and every manifest-declared
+-- source only under the one confined directory @wd@ names (see the
+-- module header).  Every refusal is a deterministic @Left@; no
+-- exception escapes.
+loadBindingInWorkingDir :: Maybe FilePath -> FilePath -> IO (Either String String)
+loadBindingInWorkingDir workingDir supplied = do
+  result <- try (loadBindingChecked workingDir supplied)
   case result of
     Left (ioErr :: IOException) ->
       pure (Left ("checked-companion: io: " ++ show (ioeGetErrorType ioErr)))
@@ -131,21 +151,24 @@ indexEnvVar = "GHC_JVM_TEST_C_INDEX"
 
 -- ------------------------------------------------------------ pipeline
 
-loadBindingChecked :: FilePath -> IO (Either String String)
-loadBindingChecked supplied = do
+loadBindingChecked :: Maybe FilePath -> FilePath -> IO (Either String String)
+loadBindingChecked workingDir supplied = do
   case validateSupplied supplied of
     Left err -> pure (Left err)
-    Right () -> do
-      indexEnv <- lookupEnv indexEnvVar
-      case indexEnv of
-        Nothing -> pure (Left ("checked-companion: " ++ indexEnvVar ++ " unset"))
-        Just indexPath ->
-          case validateIndexPath indexPath of
-            Left err -> pure (Left err)
-            Right () -> resolveBinding supplied indexPath
+    Right () ->
+      case validateWorkingDirWord workingDir of
+        Left err -> pure (Left err)
+        Right () -> do
+          indexEnv <- lookupEnv indexEnvVar
+          case indexEnv of
+            Nothing -> pure (Left ("checked-companion: " ++ indexEnvVar ++ " unset"))
+            Just indexPath ->
+              case validateIndexPath indexPath of
+                Left err -> pure (Left err)
+                Right () -> resolveBinding workingDir supplied indexPath
 
-resolveBinding :: FilePath -> FilePath -> IO (Either String String)
-resolveBinding supplied indexPath = do
+resolveBinding :: Maybe FilePath -> FilePath -> FilePath -> IO (Either String String)
+resolveBinding workingDir supplied indexPath = do
   manifestBytes <- readTrustedBoundedRegular indexPath maxManifestBytes "index"
   case manifestBytes of
     Left err -> pure (Left err)
@@ -155,11 +178,18 @@ resolveBinding supplied indexPath = do
         Right libraries ->
           case findLibrary supplied libraries of
             Left err -> pure (Left err)
-            Right lib -> verifyLibrary lib indexPath
+            Right lib -> verifyLibrary workingDir lib indexPath
 
-verifyLibrary :: Library -> FilePath -> IO (Either String String)
-verifyLibrary lib indexPath = do
-  sourcesOk <- verifySources (libSources lib)
+verifyLibrary :: Maybe FilePath -> Library -> FilePath -> IO (Either String String)
+verifyLibrary workingDir lib indexPath = do
+  staging <- resolveStagingRoot workingDir
+  case staging of
+    Left err -> pure (Left err)
+    Right root -> verifyLibraryAt root lib indexPath
+
+verifyLibraryAt :: Maybe FilePath -> Library -> FilePath -> IO (Either String String)
+verifyLibraryAt root lib indexPath = do
+  sourcesOk <- verifySources root (libSources lib)
   case sourcesOk of
     Left err -> pure (Left err)
     Right () -> do
@@ -179,17 +209,109 @@ verifyLibrary lib indexPath = do
                 _ -> pure (Left "checked-companion: library must carry exactly one allowed symbol")
 
 -- | Re-verify every staged source (the @.c@ and each header, in
--- manifest order) against its pinned digest.
-verifySources :: [(String, String)] -> IO (Either String ())
-verifySources [] = pure (Right ())
-verifySources ((name, expected) : rest) = do
-  payload <- readBoundedRegular name maxSourceBytes "source"
+-- manifest order) against its pinned digest.  The root is the
+-- resolved staging directory under a @-working-dir@ ('Just'), or
+-- the invocation directory itself (@Nothing@, the unchanged
+-- lexical-basename lane).
+verifySources :: Maybe FilePath -> [(String, String)] -> IO (Either String ())
+verifySources _root [] = pure (Right ())
+verifySources root ((name, expected) : rest) = do
+  payload <- readStagedSource root name
   case payload of
     Left err -> pure (Left err)
     Right bytes ->
       case checkHash bytes expected "source" of
         Left err -> pure (Left err)
-        Right _ -> verifySources rest
+        Right _ -> verifySources root rest
+
+-- | Read one declared staged source.  Without a working-dir the
+-- plain basename is read exactly as before (a staged symlink is
+-- followed only to a bounded regular file and the pinned hash is
+-- the authority).  Under a working-dir the source must first
+-- canonicalize inside the resolved staging root -- a missing,
+-- dangling, looping, or escaping (symlink/traversal) source refuses
+-- before any content is read -- and is then read through the same
+-- bounded descriptor path, so directory/FIFO/oversize refusals and
+-- the hash check are identical on both lanes.
+readStagedSource :: Maybe FilePath -> String -> IO (Either String B.ByteString)
+readStagedSource Nothing name =
+  readBoundedRegular name maxSourceBytes "source"
+readStagedSource (Just root) name = do
+  resolved <- try (canonicalizePath (root </> name)) :: IO (Either IOException FilePath)
+  case resolved of
+    Left ioErr ->
+      pure (Left ("checked-companion: source is not a resolvable regular file under -working-dir: "
+                  ++ name ++ ": " ++ show (ioeGetErrorType ioErr)))
+    Right actual
+      | pathInsideDir root actual ->
+          readBoundedRegular (root </> name) maxSourceBytes "source"
+      | otherwise ->
+          pure (Left ("checked-companion: source escapes the -working-dir staging root: " ++ name))
+
+-- | Pure grammar gate for the working-dir word, before any index or
+-- file is touched: the driver's own @-working-dir@ grammar -- a
+-- nonempty relative path of components
+-- @[A-Za-z0-9_][A-Za-z0-9_.-]*@, so absolute, dash-led, blank,
+-- whitespace, empty-component, @.@ and @..@ words all refuse.
+-- @Nothing@ (no effective working-dir) always passes.
+validateWorkingDirWord :: Maybe FilePath -> Either String ()
+validateWorkingDirWord Nothing = Right ()
+validateWorkingDirWord (Just wd)
+  | validWorkingDirWord wd = Right ()
+  | otherwise =
+      Left ("checked-companion: -working-dir value is not a safe relative directory word: " ++ wd)
+
+validWorkingDirWord :: String -> Bool
+validWorkingDirWord wd =
+  not (null wd) && all validWorkingDirSeg (splitOnChar '/' wd)
+
+validWorkingDirSeg :: String -> Bool
+validWorkingDirSeg (c : cs) =
+  (isAlphaNumChar c || c == '_')
+    && all (\x -> isAlphaNumChar x || x == '.' || x == '-' || x == '_') cs
+validWorkingDirSeg [] = False
+
+-- | Resolve the staging root for declared sources: @Nothing@ keeps
+-- the invocation directory; @Just wd@ (grammar already validated)
+-- must name an existing directory resolving inside the canonical
+-- invocation directory, exactly as the testsuite wrapper confines
+-- its staged reads.  There is no fallback: a missing, non-directory,
+-- or escaping working-dir refuses deterministically.
+resolveStagingRoot :: Maybe FilePath -> IO (Either String (Maybe FilePath))
+resolveStagingRoot Nothing = pure (Right Nothing)
+resolveStagingRoot (Just wd) = do
+  cwdR <- try (canonicalizePath ".") :: IO (Either IOException FilePath)
+  case cwdR of
+    Left ioErr ->
+      pure (Left ("checked-companion: cannot resolve the invocation directory: "
+                  ++ show (ioeGetErrorType ioErr)))
+    Right cwd -> do
+      rootR <- try (canonicalizePath wd) :: IO (Either IOException FilePath)
+      case rootR of
+        Left ioErr ->
+          pure (Left ("checked-companion: -working-dir does not name an existing directory: "
+                      ++ wd ++ ": " ++ show (ioeGetErrorType ioErr)))
+        Right root -> do
+          dirR <- try (getSymbolicLinkStatus root) :: IO (Either IOException FileStatus)
+          case dirR of
+            Left ioErr ->
+              pure (Left ("checked-companion: -working-dir is inaccessible: "
+                          ++ wd ++ ": " ++ show (ioeGetErrorType ioErr)))
+            Right dirStatus
+              | not (isDirectory dirStatus) ->
+                  pure (Left ("checked-companion: -working-dir is not a directory: " ++ wd))
+              | pathInsideDir cwd root -> pure (Right (Just root))
+              | otherwise ->
+                  pure (Left ("checked-companion: -working-dir escapes the invocation directory: " ++ wd))
+
+-- | Is the canonical path @p@ the canonical directory @dir@ itself
+-- or underneath it?  Both sides are canonical
+-- ('canonicalizePath'), so a string prefix test on a separator
+-- boundary is exact.
+pathInsideDir :: FilePath -> FilePath -> Bool
+pathInsideDir dir p
+  | dir == "/" = "/" `isPrefixStr` p
+  | otherwise = p == dir || (dir ++ "/") `isPrefixStr` p
 
 -- | Hash a just-read payload and compare against its pinned digest,
 -- returning the computed lowercase hex digest on success.

@@ -3564,26 +3564,26 @@ isBootInput p = ".hs-boot" `isSuffixOf` p
 
 -- | Shape gate for the one explicit checked-C @.c@ positional (see
 -- Note [Checked C companion binding door]): the path must be a bare
--- plain filename (no directory component) whose stem matches a
--- @.hs@/@.lhs@ root in the same directory -- @Foo.c@ beside
--- @Foo.hs@, or the grouped-sources spelling @Foo_c.c@ beside
--- @Foo.hs@. Content verification itself is the companion lane's
--- ('GHC.Driver.CheckedCompanion.loadBinding'); this gate only
--- shapes the explicit positional.
+-- plain filename (no directory component) sitting in the same
+-- directory as a @.hs@/@.lhs@ root. No stem relation is required:
+-- upstream companions do not follow one (driver t25150 stages @a.c@
+-- beside @Main.hs@ under its @-working-dir@), and a filename
+-- coincidence is not authentication -- content verification is
+-- the companion lane's
+-- ('GHC.Driver.CheckedCompanion.loadBindingInWorkingDir': fresh
+-- pinned index, exact signatures, every declared source hashed
+-- under the one confined directory); this gate only shapes the
+-- explicit positional.
 checkedCAlongside :: [FilePath] -> FilePath -> Either String ()
 checkedCAlongside hsInputs cPath
   | cPath /= takeFileName cPath || null cStem || "." `isPrefixOf` cStem =
       Left ("checked C: explicit .c must be a bare plain positional filename: " ++ cPath)
   | not (any alongside hsInputs) =
-      Left ("checked C: explicit .c must sit alongside its .hs root (Foo.c beside Foo.hs): " ++ cPath)
+      Left ("checked C: explicit .c must sit alongside a .hs root in the same directory: " ++ cPath)
   | otherwise = Right ()
   where
     cStem = takeBaseName (dropExtension cPath)
-    alongside hs
-      | takeDirectory hs /= takeDirectory cPath = False
-      | otherwise =
-          let hsStem = takeBaseName (dropExtension hs)
-          in cStem == hsStem || cStem == hsStem ++ "_c"
+    alongside hs = takeDirectory hs == takeDirectory cPath
 
 -- | Effective job count: the @0@ auto sentinel (bare @-j@) resolves
 -- to the capability count capped at 'maxParallelJobs'; any recorded
@@ -3900,7 +3900,10 @@ runProductionNoLink abi mcfg cfg targets hsInputs mBoot _tsTiming mStaging =
 -- The testsuite adapter emits the private trigger
 -- @--testsuite-auto-link@ (with @--entry main@, instead of @-c@)
 -- on exactly the plain explicit @--make@ no-@-o@ lane over
--- Haskell roots only. One pinned graph and load
+-- Haskell roots plus at most one checked-C @.c@ positional
+-- (upstream t25150; that companion is validated by the checked-C
+-- door before capture and refuses the no-@Main@ case below, never
+-- silently dropped by per-root publication). One pinned graph and load
 -- ('AutoWithGraph' in GHC.Driver.MstgCapture) selects the actual
 -- executable: when the graph contains @Main@ the build links
 -- through the implicit-output validation and genuine GHC link
@@ -3911,7 +3914,8 @@ runProductionNoLink abi mcfg cfg targets hsInputs mBoot _tsTiming mStaging =
 -- filenames, no graph is loaded twice, and an explicit entry
 -- (@-main-is@) never falls back to no-main. Explicit
 -- @-c@\/@-no-link@, @-fno-code@, @-o@, @-main-is@, @-no-hs-main@,
--- @-odir@\/@--out-dir@ and non-Haskell roots
+-- @-odir@\/@--out-dir@ and non-Haskell roots other than the one
+-- checked-C @.c@ positional
 -- refuse this trigger at the parser finish gate and keep their
 -- existing behaviour; user verbosity (including @-v0@) is
 -- preserved by parsing it after the make default.  Sole-unit
@@ -4706,7 +4710,8 @@ compileJvmArchiveWith manifests modules = do
 -- @--boot-archive@, stdin, serialized IR, multiple @.c@ inputs or
 -- other targets. When (and only when) such a @.c@ is explicit, the
 -- door validates it once via
--- @GHC.Driver.CheckedCompanion.loadBinding@, whose verified
+-- @GHC.Driver.CheckedCompanion.loadBindingInWorkingDir@ (the
+-- no-working-dir case is exactly @loadBinding@), whose verified
 -- @<64 lowercase hex image sha256>:<C identifier>:<signature>@
 -- string (see Note [Checked C companion binding] in
 -- @JvmProductionLower@) is parsed strictly by 'parseCheckedCBinding'
@@ -5103,6 +5108,17 @@ parseMakeOpts = parseMakeOptsFor False
 parseMakeOptsFor :: Bool -> [String] -> Either String (MakeCfg, [FilePath])
 parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
   where
+    -- Auto-link roots (see Note [Goal 0037 testsuite auto-link
+    -- bare --make] at the finish gate below): Haskell roots plus
+    -- at most one explicit checked-C @.c@ positional, whose bare
+    -- name, same-directory shape and exact hash binding the
+    -- makeMain checked-C door validates before any write. Every
+    -- other non-Haskell root (serialized, stdin, a second @.c@)
+    -- keeps the lane refusal.
+    autoLinkBadInputs :: [FilePath] -> Bool
+    autoLinkBadInputs ins =
+      any (\p -> not (isHsInput p) && not (".c" `isSuffixOf` p)) ins
+        || length [p | p <- ins, ".c" `isSuffixOf` p] > 1
     pkgBad cfg = case invalidPkgName (ccPackages (mkCfg cfg)) of
       Just bad -> Just ("invalid package name for flag -package: " ++ bad)
       Nothing -> case checkHaddockOpts (ccHaddockOpts (mkCfg cfg)) of
@@ -5153,7 +5169,9 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         -- explicit entry always links on its own lane), no
         -- -no-hs-main/-o/--out-dir/-odir/--stem, no
         -- library/boot-archive, no implicit-output trigger,
-        -- Haskell sources only.  A validated -this-unit-id is
+        -- Haskell sources plus at most one checked-C @.c@
+        -- positional (upstream t25150's no-@-o@ multimod shape;
+        -- 'autoLinkBadInputs').  A validated -this-unit-id is
         -- admitted here (sole-unit MHU elaboration only, at the
         -- adapter): packaging re-checks selected == captured ==
         -- declaring == entry-record == manifest unit before any
@@ -5172,8 +5190,8 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
               || ccObjDir (mkCfg cfg) /= Nothing
               || ccStem (mkCfg cfg) /= Nothing
               || ccBootArchive (mkCfg cfg)
-              || any (not . isHsInput) (reverse inputs ++ rest)) ->
-            Left "--testsuite-auto-link needs the plain bare --make lane (--make --entry main, no -c/-no-link/-fno-code/-o/--out-dir/-odir/--stem/--boot-archive/-main-is/-no-hs-main/--testsuite-implicit-output, over .hs/.lhs sources only)"
+              || autoLinkBadInputs (reverse inputs ++ rest)) ->
+            Left "--testsuite-auto-link needs the plain bare --make lane (--make --entry main, no -c/-no-link/-fno-code/-o/--out-dir/-odir/--stem/--boot-archive/-main-is/-no-hs-main/--testsuite-implicit-output, over .hs/.lhs sources plus at most one checked-C .c source)"
         | mkCodeMode cfg == MkByteCode ->
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         -- See Note [ignore-package on the regular compile lane]:
@@ -5880,14 +5898,14 @@ makeMainWith resident mroot raw = do
     (refuseBackend "checked C: explicit .c needs --entry on the --make production boot-jar app door" >> exitFailure)
   when (not (null cInputs) && ccBootJar requested == Nothing)
     (refuseBackend "checked C: explicit .c needs an explicit --boot-jar on the --make production app door" >> exitFailure)
-  -- The companion loader only authenticates a plain .c basename
-  -- in the invocation directory ('CheckedCompanion.validateSupplied'):
-  -- under a -working-dir the guard above would validate wd/a.c
-  -- while the loader reads ./a.c, a different file.  Refuse the
-  -- combination explicitly instead of offsetting the loader.
-  when (not (null cInputs)
-        && workingDirOfFlags (ccFrontendFlags (mkCfg mcfg)) /= Nothing)
-    (refuseBackend "checked C: explicit .c refuses -working-dir (the companion loader only authenticates a plain .c basename in the invocation directory; run without -working-dir)" >> exitFailure)
+  -- Under an effective -working-dir the companion loader
+  -- authenticates the same plain .c basename only under that one
+  -- confined directory ('Companion.loadBindingInWorkingDir' below):
+  -- the guard above has already validated the working-dir and
+  -- wd/<name>.c as existing files resolving inside the invocation
+  -- directory, and the loader re-confines every declared source
+  -- to the resolved working-dir before hashing.  No working-dir
+  -- keeps the exact invocation-directory loader call.
   when (bootLibMode && mkEntrySet mcfg)
     (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
   -- See Note [boot43 explicit .hs-boot lane]: only the production
@@ -5953,7 +5971,9 @@ makeMainWith resident mroot raw = do
   mCheckedC <- case cInputs of
     [] -> pure Nothing
     [cPath] -> do
-      verified <- Companion.loadBinding cPath >>= eitherOrRefuse
+      verified <- Companion.loadBindingInWorkingDir
+                    (workingDirOfFlags (ccFrontendFlags (mkCfg mcfg))) cPath
+                    >>= eitherOrRefuse
       eitherOrRefuse (Just <$> parseCheckedCBinding verified)
     (_ : _ : _) ->
       refuseBackend "checked C: at most one explicit .c positional is accepted"
@@ -6181,6 +6201,12 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           -- be silently dropped; refuse it instead.
           when (ccWithRtsOpts cfg /= Nothing)
             (refuseBackend "-with-rtsopts refuses the auto-link no-Main case (no executable is linked)" >> exitFailure)
+          -- See Note [Checked C companion binding door]: a validated
+          -- companion binds only into a linked executable; the
+          -- per-root no-link publication below would silently drop
+          -- it, so the no-Main case refuses instead.
+          when (mCheckedC /= Nothing)
+            (refuseBackend "checked C: explicit .c needs a linked executable (auto-link graph has no Main module)" >> exitFailure)
           ms <- case mBoot of
                   Just manifests -> pure manifests
                   Nothing -> refuseBackend "--testsuite-auto-link: --boot-jar index missing" >> exitFailure

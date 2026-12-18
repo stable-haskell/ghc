@@ -58,6 +58,10 @@ _SIGNATURE_RE = re.compile(
 _STORE_DIR_RE = re.compile(r'[0123456789abcdfghijklmnpqrsvwxyz]{32}-ghc-jvm-pixel-c-companions')
 # Haskell isPlainName: alphanumeric first char, [A-Za-z0-9_.-] rest, <=255.
 _PLAIN_NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,254}')
+# One -working-dir component, mirroring the adapter grammar
+# (_WORKDIR_COMPONENT_RE / _is_working_dir_value): never '.'/'..',
+# never empty, no separators or traversal inside a component.
+_WORKDIR_COMPONENT_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\-]*')
 
 
 class CheckedCError(ValueError):
@@ -343,23 +347,58 @@ def _plain_c_arg(c_arg: object) -> str:
     return c_arg
 
 
-def _hash_staged_source(name: str) -> str:
-    """SHA-256 of one manifest-declared staged file in the cwd.
+def _staging_root(staging_dir: object) -> Path:
+    """Resolved staging root for declared sources: the cwd itself, or
+    the cwd's ``<working-dir>`` subdirectory when an effective
+    ``-working-dir`` scopes the supplied ``.c`` (the pinned frontend
+    offsets every relative input by that directory, regardless of
+    token order). The word must pass the adapter working-directory
+    grammar (relative, no traversal/absolute/dash-led/blank
+    components) and the resolved directory must stay inside the
+    resolved cwd: a symlinked component escaping the invocation
+    tree refuses here, before any source is read. There is no
+    fallback to the cwd when a staging directory is named: the
+    effective directory is authoritative, exactly as the frontend
+    resolves the ``.c`` token itself.
+    """
+    cwd = Path.cwd()
+    try:
+        cwd_resolved = cwd.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise CheckedCError('checked-C staging directory unreadable: %s' % (error,)) from error
+    if staging_dir is None:
+        return cwd_resolved
+    if not isinstance(staging_dir, str) or not staging_dir \
+            or any(c in staging_dir for c in '\0\r\n \t') \
+            or staging_dir.startswith('-') or staging_dir.startswith('/') \
+            or any(_WORKDIR_COMPONENT_RE.fullmatch(part) is None
+                   for part in staging_dir.split('/')):
+        raise CheckedCError('checked-C staging directory must be a safe '
+                            'relative -working-dir word: %r' % (staging_dir,))
+    try:
+        resolved = (cwd / staging_dir).resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise CheckedCError('checked-C staging directory unreadable: %s' % (error,)) from error
+    if resolved != cwd_resolved \
+            and cwd_resolved not in resolved.parents:
+        raise CheckedCError('checked-C staging directory escapes the '
+                            'invocation tree: %r' % (staging_dir,))
+    return resolved
+
+
+def _hash_staged_source(name: str, root: Path | None = None) -> str:
+    """SHA-256 of one manifest-declared staged file in the staging root.
 
     Regular files read directly. A staged symlink (actual upstream
     staging preserves links) rides only when its fully resolved target
-    stays inside the resolved cwd tree and is a bounded regular file;
-    dangling/looping/escaping links, directories, FIFOs and other
-    special files refuse before any content is read. The stream is
-    opened non-blocking/no-follow and capped at MAX_SOURCE_BYTES
+    stays inside the resolved staging tree and is a bounded regular
+    file; dangling/looping/escaping links, directories, FIFOs and
+    other special files refuse before any content is read. The stream
+    is opened non-blocking/no-follow and capped at MAX_SOURCE_BYTES
     counted bytes, with the opened inode rechecked against the stat.
     """
-    root = Path.cwd()
-    try:
-        root_resolved = root.resolve(strict=True)
-    except (OSError, RuntimeError) as error:
-        raise CheckedCError('checked-C staging directory unreadable: %s' % (error,)) from error
-    entry = root / name
+    root_resolved = _staging_root(None) if root is None else root
+    entry = root_resolved / name
     try:
         info = entry.lstat()
     except OSError as error:
@@ -411,12 +450,15 @@ def _hash_staged_source(name: str) -> str:
     return digest.hexdigest()
 
 
-def staging_sources(c_arg: str, declared_names) -> dict[str, str]:
+def staging_sources(c_arg: str, declared_names,
+                    staging_dir: object = None) -> dict[str, str]:
     """Exact plain name -> SHA-256 for the manifest-declared sources of
     the supplied plain ``.c`` only. Names are never discovered by
     scanning the staging directory: unrelated ``.c``/``.h`` files in
-    the cwd are not read, listed or matched. The declared set must
-    carry exactly the supplied ``.c`` as its sole ``.c``."""
+    the staging root are not read, listed or matched. The declared
+    set must carry exactly the supplied ``.c`` as its sole ``.c``.
+    ``staging_dir`` is the effective ``-working-dir`` word (see
+    :func:`_staging_root`); ``None`` stages at the cwd root."""
     plain = _plain_c_arg(c_arg)
     if isinstance(declared_names, (str, bytes)):
         raise CheckedCError('checked-C declared sources must be a name collection')
@@ -431,7 +473,8 @@ def staging_sources(c_arg: str, declared_names) -> dict[str, str]:
     if [name for name in names if name.endswith('.c')] != [plain]:
         raise CheckedCError('checked-C declared sources must carry exactly '
                             'the supplied .c: %r' % (c_arg,))
-    return {name: _hash_staged_source(name) for name in names}
+    root = _staging_root(staging_dir)
+    return {name: _hash_staged_source(name, root) for name in names}
 
 
 def _binding_of(row: dict) -> str:
@@ -451,11 +494,14 @@ def select_binding(libraries: list[dict], staged: Mapping[str, str]) -> str:
     return _binding_of(matches[0])
 
 
-def binding_for_libraries(libraries: list[dict], c_arg: str) -> str:
+def binding_for_libraries(libraries: list[dict], c_arg: str,
+                          staging_dir: object = None) -> str:
     """Validated binding for one supplied plain ``.c`` against parsed
     libraries. Only fixtures declaring that exact ``.c`` are
     candidates, and only their declared filenames are ever read;
-    exactly one candidate must match by strict name+SHA-256."""
+    exactly one candidate must match by strict name+SHA-256.
+    ``staging_dir`` scopes the staged reads to the effective
+    ``-working-dir`` (see :func:`_staging_root`)."""
     plain = _plain_c_arg(c_arg)
     candidates = [row for row in libraries if plain in row['sources']]
     if not candidates:
@@ -468,7 +514,7 @@ def binding_for_libraries(libraries: list[dict], c_arg: str) -> str:
         if reads > MAX_CANDIDATE_READS:
             raise CheckedCError('checked-C candidate set is unbounded')
         try:
-            staged = staging_sources(plain, row['sources'])
+            staged = staging_sources(plain, row['sources'], staging_dir)
         except CheckedCError:
             continue
         if staged == row['sources']:
@@ -480,13 +526,16 @@ def binding_for_libraries(libraries: list[dict], c_arg: str) -> str:
     return _binding_of(matches[0])
 
 
-def binding_for(c_arg: str, environ: Mapping[str, str]) -> str:
+def binding_for(c_arg: str, environ: Mapping[str, str],
+                staging_dir: object = None) -> str:
     """Validated binding for one supplied ``.c`` against the pinned index.
     The plain-token check runs first; a missing index env refuses
-    (legacy rejection preserved)."""
+    (legacy rejection preserved). ``staging_dir`` scopes the staged
+    reads to the effective ``-working-dir`` (see
+    :func:`binding_for_libraries`)."""
     plain = _plain_c_arg(c_arg)
     raw = environ.get(INDEX_ENV, '') if isinstance(environ, Mapping) else ''
     if not raw:
         raise CheckedCError('%s is not set; no checked-C lane without the '
                             'pinned companion index' % INDEX_ENV)
-    return binding_for_libraries(load_index(raw), plain)
+    return binding_for_libraries(load_index(raw), plain, staging_dir)
