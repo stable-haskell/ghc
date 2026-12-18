@@ -10942,13 +10942,14 @@ strictCapturedForwarders ctx env =
 
 -- | One scan proves the whole promotion discipline for a body:
 -- 'tailSelfApps' returns @Just (n, binders)@ where @n@ counts the
--- exact saturated self-applications in tail position (ticks, let
+-- saturated tail jumps to self or a proved nested join (ticks, let
 -- bodies and case alt bodies are tail-transparent; every other
 -- position is suspended) and @binders@ collects every binder key
 -- introduced anywhere in the body (case, alt, let, loop and nested
 -- closure formals). Any other self mention -- a bare, escaping,
 -- argument, scrutinee, suspended-RHS or stale-free-metadata use
--- (a nested 'MClosure' whose free list claims self), or any binder
+-- (a nested 'MClosure' whose free list claims self, except the
+-- admitted nested self-join of 'nestedJoin' below), or any binder
 -- carrying the self key itself -- is 'Nothing'. The caller then
 -- refuses promotion when a collected binder collides with a
 -- (transitive) capture key: 'joinTailTransfer' reloads captures by
@@ -10956,12 +10957,24 @@ strictCapturedForwarders ctx env =
 -- application would pass the shadowed value instead of the
 -- capture. No shadowed-set threading is needed: a self-keyed
 -- binder anywhere declines conservatively, and exact keys mean a
--- same-named binder with a different ordinal never collides.
-tailSelfApps :: LocKey -> Int -> MstgExpr -> Maybe (Int, Set.Set LocKey)
-tailSelfApps self arity expr = go True expr
+-- same-named binder with a different ordinal never collides.  The
+-- leading capture-key set is the promoted worker's physical
+-- (non-void, expanded) capture lanes: at each admitted nested
+-- join the scan additionally refuses when expanding a target
+-- @LJoin@ into that join would widen its descriptor (see
+-- 'nestedJoin' below).
+tailSelfApps :: Set.Set LocKey -> LocKey -> Int -> MstgExpr
+             -> Maybe (Int, Set.Set LocKey)
+tailSelfApps capKeys self arity =
+  scanTailJumps capKeys (Map.singleton self arity) True
+
+scanTailJumps :: Set.Set LocKey -> Map.Map LocKey Int -> Bool -> MstgExpr
+              -> Maybe (Int, Set.Set LocKey)
+scanTailJumps capKeys targets = go
   where
+    active key = Map.member key targets
     binderKeyOf b = locKey (binderIdent b)
-    argSelf (MVarArg ident) = locKey ident == self
+    argSelf (MVarArg ident) = active (locKey ident)
     argSelf (MLitArg _lit) = False
     leafArgs args
       | any argSelf args = Nothing
@@ -10971,7 +10984,7 @@ tailSelfApps self arity expr = go True expr
       | otherwise = Just (0 :: Int, Set.empty)
     merge (n1, s1) (n2, s2) = (n1 + n2, Set.union s1 s2)
     altGo tailPos (MstgAlt _con binders body)
-      | any (\b -> binderKeyOf b == self) binders = Nothing
+      | any (\b -> active (binderKeyOf b)) binders = Nothing
       | otherwise = do
           (n, s) <- go tailPos body
           pure (n, foldr Set.insert s (map binderKeyOf binders))
@@ -10979,9 +10992,12 @@ tailSelfApps self arity expr = go True expr
       MTick _tag sub -> go tailPos sub
       MChargeBytes _n sub -> go False sub >>= noSelf
       MLet _rec binds body -> letGo tailPos binds body
+      MLetNoEscape False [MstgBind b (MClosure "jumped-to" _ccs free args rhs _treps deadEnd)] body
+        | tailPos && any (active . locKey) free ->
+            nestedJoin b args rhs deadEnd body
       MLetNoEscape _rec binds body -> letGo tailPos binds body
       MCase scrut cbinder _aty alts
-        | binderKeyOf cbinder == self -> Nothing
+        | active (binderKeyOf cbinder) -> Nothing
         | otherwise -> do
             (_ns, scrutBinders) <- go False scrut
             altResults <- mapM (altGo tailPos) alts
@@ -10989,23 +11005,24 @@ tailSelfApps self arity expr = go True expr
             pure (n, Set.insert (binderKeyOf cbinder)
                     (Set.union scrutBinders altBinders))
       MApp callee args
-        | tailPos && locKey callee == self && length args == arity
+        | tailPos, Just arity <- Map.lookup (locKey callee) targets
+        , length args == arity
         , not (any argSelf args) -> Just (1, Set.empty)
-        | locKey callee == self || any argSelf args -> Nothing
+        | active (locKey callee) || any argSelf args -> Nothing
         | otherwise -> Just (0, Set.empty)
       MVar ident
-        | locKey ident == self -> Nothing
+        | active (locKey ident) -> Nothing
         | otherwise -> Just (0, Set.empty)
       MLit _lit -> Just (0, Set.empty)
       MCon _con args -> leafArgs args
       MOp _op args _reps mj
-        | maybe False (\i -> locKey i == self) mj -> Nothing
+        | maybe False (\i -> active (locKey i)) mj -> Nothing
         | otherwise -> leafArgs args
       MDirectCall callee args _reps
-        | locKey callee == self -> Nothing
+        | active (locKey callee) -> Nothing
         | otherwise -> leafArgs args
       MPureRecCall callee args _n _reps
-        | locKey callee == self -> Nothing
+        | active (locKey callee) -> Nothing
         | otherwise -> leafArgs args
       MUnboxedReturn _con args -> leafArgs args
       MAllocCon _pm _con args -> leafArgs args
@@ -11019,14 +11036,14 @@ tailSelfApps self arity expr = go True expr
         r2 <- go False e2
         noSelf (merge r1 r2)
       MTmcLoop loopBinder arg body c1 c2 c3 ->
-        if binderKeyOf loopBinder == self || argSelf arg
-          || locKey c1 == self || locKey c2 == self || locKey c3 == self
+        if active (binderKeyOf loopBinder) || argSelf arg
+          || active (locKey c1) || active (locKey c2) || active (locKey c3)
           then Nothing
           else do
             (_nb, s) <- go False body
             pure (0, Set.insert (binderKeyOf loopBinder) s)
       MSimdCountedLoop _n loopBinder arg body ->
-        if binderKeyOf loopBinder == self || argSelf arg
+        if active (binderKeyOf loopBinder) || argSelf arg
           then Nothing
           else do
             (_nb, s) <- go False body
@@ -11034,24 +11051,58 @@ tailSelfApps self arity expr = go True expr
     noSelf (n, s)
       | n == 0 = Just (0, s)
       | otherwise = Nothing
-    letGo tailPos binds body
-      | any (\b -> binderKeyOf b == self) [b | MstgBind b _rhs <- binds] =
-          Nothing
+    -- A suspended RHS cannot supply a jump. A nested jump target
+    -- enters scope only in the tail body of a non-recursive singleton
+    -- let-no-escape, after its own RHS has proved a path to the worker.
+    -- Count uses in the body, never the mere definition. Carrying all
+    -- proved targets together checks each expression once, including
+    -- joins nested inside the alternatives of other joins.
+    nestedJoin b args rhs deadEnd body
+      | active key || null args || deadEnd == Just True = Nothing
+      | any (active . binderKeyOf) args = Nothing
       | otherwise = do
-          rhsBinders <- mapM rhsGo [rhs | MstgBind _b rhs <- binds]
-          (n, bodyBinders) <- go tailPos body
-          let letBinders = foldr Set.insert Set.empty
-                [binderKeyOf b | MstgBind b _rhs <- binds]
-          pure (n, foldr Set.union
-                  (Set.union letBinders bodyBinders) rhsBinders)
+          (jumps, rhsKeys) <- go True rhs
+          if jumps < 1 || not expansionBounded then Nothing else do
+            (calls, bodyKeys) <- scanTailJumps capKeys
+              (Map.insert key (length args) targets) True body
+            let keys = foldr Set.insert rhsKeys (map binderKeyOf args)
+            pure (calls, Set.insert key (Set.union keys bodyKeys))
+      where
+        key = binderKeyOf b
+        -- Cost control at this nested join: expanding a promoted
+        -- target @LJoin@ into the nested join replaces the lane
+        -- that target occupied there with the promoted worker's
+        -- physical capture lanes (@capKeys@: the non-void
+        -- 'expandJoinCaps' output the caller computed).  Admit
+        -- only when that expansion adds no net lanes: physical
+        -- captures not already really free in the nested RHS
+        -- (@freeVars@ minus the join's formals -- the same
+        -- collector 'localCaptures' builds the physical capture
+        -- vector from, never the declared free metadata) must be
+        -- covered by the target lanes the real frees actually
+        -- occupy.  A join widened by the expansion declines the
+        -- scan, hence the whole promotion, to the exact recursive
+        -- @localPap@ fallback.  Checked here, at the site the
+        -- scan already visits, so no separate whole-body walk
+        -- is made.
+        expansionBounded =
+          Set.size (Set.difference capKeys realFree)
+            <= Set.size (Set.intersection (Map.keysSet targets) realFree)
+        realFree = Set.difference (Set.fromList (freeVars rhs))
+                     (Set.fromList [locKey (binderIdent a) | a <- args])
+    letGo tailPos binds body
+      | any (\(MstgBind b _) -> active (binderKeyOf b)) binds = Nothing
+      | otherwise = do
+          rhsKeys <- mapM (\(MstgBind _ rhs) -> rhsGo rhs) binds
+          (n, bodyKeys) <- go tailPos body
+          let keys = [binderKeyOf b | MstgBind b _ <- binds]
+          pure (n, foldr Set.insert (Set.unions (bodyKeys : rhsKeys)) keys)
     rhsGo rhs = case rhs of
-      MClosure _ccs _upd free args fbody _treps _de ->
-        if self `elem` map locKey free
-          || any (\a -> binderKeyOf a == self) args
-          then Nothing
-          else do
-            (_nb, s) <- go False fbody
-            pure (foldr Set.insert s (map binderKeyOf args))
+      MClosure _upd _ccs free args fbody _treps _deadEnd
+        | any (active . binderKeyOf) args || any (active . locKey) free -> Nothing
+        | otherwise -> do
+            (_, keys) <- go False fbody
+            pure (foldr Set.insert keys (map binderKeyOf args))
       MThunk fbody -> snd <$> go False fbody
       MSingleEntry fbody -> snd <$> go False fbody
       MConRhs _tag _con cargs _mreps -> snd <$> leafArgs cargs
@@ -11064,18 +11115,18 @@ tailSelfApps self arity expr = go True expr
 -- the caller declines promotion when one collides with a
 -- transitive capture key ('joinTailTransfer' reloads captures by
 -- key at each call site, worker and outer alike).
-recursiveJoinBinders :: MstgBinder -> MstgRhs -> CodeBind
+recursiveJoinBinders :: Set.Set LocKey -> MstgBinder -> MstgRhs -> CodeBind
                      -> ResShape -> MstgExpr -> Maybe (Set.Set LocKey)
-recursiveJoinBinders binder rhs cb res body = case rhs of
+recursiveJoinBinders capKeys binder rhs cb res body = case rhs of
   MClosure upd _ccs _free args fbody _treps deadEnd
     | upd == "jumped-to" && not (null args) && deadEnd /= Just True
     , cbRes cb /= ResForward && cbRes cb == res
     , not (Set.member selfKey argKeys)
     , Just (nw, workerBinders) <-
-        tailSelfApps selfKey (cbArity cb) fbody
+        tailSelfApps capKeys selfKey (cbArity cb) fbody
     , nw >= 1
     , Just (no, outerBinders) <-
-        tailSelfApps selfKey (cbArity cb) body
+        tailSelfApps capKeys selfKey (cbArity cb) body
     , no >= 1 ->
         Just (Set.union argKeys (Set.union workerBinders outerBinders))
   _ -> Nothing
@@ -11094,46 +11145,52 @@ tryRecursiveJoin :: MCtx -> LEnv -> LEnv -> MstgBinder -> MstgRhs
                  -> CodeBind -> MstgExpr -> ResShape
                  -> GenM (Maybe [COp])
 tryRecursiveJoin ctx env envR binder rhs cb body res =
-  case recursiveJoinBinders binder rhs cb res body of
-    Nothing -> nothingGen
-    Just binderKeys -> GenM (\st0 -> case runGenM (promoted binderKeys) st0 of
-      Right (mops, st1) -> Right (mops, st1)
-      Left _why -> Right (Nothing, st0))
+  GenM (\st0 -> case runGenM promoted st0 of
+    Right (mops, st1) -> Right (mops, st1)
+    Left _why -> Right (Nothing, st0))
   where
     nothingGen = GenM (\st -> Right (Nothing, st))
     selfKey = locKey (binderIdent binder)
-    promoted binderKeys = do
+    promoted = do
       capturesR <- localCaptures ctx envR cb
       let caps0 = filter ((/= selfKey) . fst) capturesR
       if not (any ((/= LVoid) . snd) caps0)
         then nothingGen
         else do
           (caps, joinLocs) <- expandJoinCaps ctx env caps0
-          let bad
-                | selfKey `elem` map fst caps = True
-                | selfKey `elem` map fst joinLocs = True
-                -- A binder anywhere in either body carrying a
-                -- (transitive) capture key would shadow the
-                -- by-key reload at a tail call site.
-                | any (\k -> Set.member k binderKeys)
-                    (map fst caps ++ map fst joinLocs) = True
-                | otherwise = False
-          if bad
-            then nothingGen
-            else do
-              worker0 <- workerWithCaptures env cb caps
-              lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0)
-                (cbArity cb) (localName ctx (binderIdent binder))
-              let stored = zip (map fst caps) (cbArgReps worker0)
-                  selfLoc = LJoin (cbRes cb) lab stored (cbArgReps cb)
-                  worker = worker0
-                    { cbLabel = lab
-                    , cbJoinLocs = (selfKey, selfLoc) : joinLocs
-                        ++ cbJoinLocs worker0 }
-              genTopBody ctx True worker
-              ops <- lowerTail ctx
-                (extendEnv [(binderIdent binder, selfLoc)] env) body res
-              pure (Just ops)
+          -- Only the physical (non-void, expanded) capture lanes
+          -- gate nested-join expansion inside the scan; see
+          -- 'scanTailJumps'.  The pure binder gate therefore runs
+          -- here, after 'expandJoinCaps', on both bodies.
+          let capKeys = Set.fromList [k | (k, loc) <- caps, loc /= LVoid]
+          case recursiveJoinBinders capKeys binder rhs cb res body of
+            Nothing -> nothingGen
+            Just binderKeys -> do
+              let bad
+                    | selfKey `elem` map fst caps = True
+                    | selfKey `elem` map fst joinLocs = True
+                    -- A binder anywhere in either body carrying a
+                    -- (transitive) capture key would shadow the
+                    -- by-key reload at a tail call site.
+                    | any (\k -> Set.member k binderKeys)
+                        (map fst caps ++ map fst joinLocs) = True
+                    | otherwise = False
+              if bad
+                then nothingGen
+                else do
+                  worker0 <- workerWithCaptures env cb caps
+                  lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0)
+                    (cbArity cb) (localName ctx (binderIdent binder))
+                  let stored = zip (map fst caps) (cbArgReps worker0)
+                      selfLoc = LJoin (cbRes cb) lab stored (cbArgReps cb)
+                      worker = worker0
+                        { cbLabel = lab
+                        , cbJoinLocs = (selfKey, selfLoc) : joinLocs
+                            ++ cbJoinLocs worker0 }
+                  genTopBody ctx True worker
+                  ops <- lowerTail ctx
+                    (extendEnv [(binderIdent binder, selfLoc)] env) body res
+                  pure (Just ops)
 
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False noEsc binds body res = do

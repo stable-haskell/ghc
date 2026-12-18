@@ -50,7 +50,10 @@
 -- all keep the Pap; (+) a same-named binder with a different
 -- ordinal and the @MLetNoEscape@ measured shape stay Pap-free.
 -- A nested closure whose free metadata claims self (stale or
--- suspended) likewise refuses promotion.
+-- suspended) likewise refuses promotion, unless it is a nested
+-- jumped-to self-join whose body saturated-tail-applies the worker
+-- (R\/+ below, the @quotRemWord2#@ @loop@ shape; a reentrant twin
+-- and a self-as-argument twin keep the Pap).
 -- Standalone: ghc --make -inative-hs/mstg -inative-hs/driver
 -- -inative-hs/jstg JvmProductionRecursiveJoinCheck.hs
 module Main (main) where
@@ -232,6 +235,116 @@ otherBind :: MstgBind
 otherBind = MstgBind (binder (loc "other" 50) ["lifted"])
   (MClosure "jumped-to" "dont-care" [] [binder (loc "oi" 51) ["int"]]
     (plusW (loc "oi" 51) wId) (Just [MstgRep "int"]) Nothing)
+-- (R) nested self-join: the worker body binds a jumped-to join
+-- capturing the worker and tail-applies it; the join body
+-- saturated-tail-applies the worker (the @quotRemWord2#@ @loop@
+-- shape: the worker body itself has no direct self application).
+-- The nested lets are non-recursive (@MLetNoEscape False@), as in
+-- the measured @Native.mstg@ (every nested @$j@\/@$j1@\/@$j2@ let is
+-- @let-no-escape f@; only the outer @go@\/@loop@ workers are @t@):
+-- a recursive nested let instead routes the join through the
+-- recursive-group fallback in 'lowerLetTail', where its own
+-- self-application count is zero and it keeps the @Pap@ knot even
+-- though the outer worker promotion succeeded.
+j1Id, jvId, j2Id, jv2Id :: MstgIdent
+j1Id = loc "$j1" 1; jvId = loc "jv" 70; j2Id = loc "$j2" 2; jv2Id = loc "jv2" 71
+nestedJoinBind :: MstgIdent -> MstgIdent -> String -> MstgExpr -> MstgBind
+nestedJoinBind jid jv upd body = MstgBind (binder jid ["lifted"])
+  (MClosure upd "dont-care" [goId] [binder jv ["int"]] body
+    (Just [MstgRep "int"]) Nothing)
+goBodyNestedJoin :: MstgExpr
+goBodyNestedJoin = MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (plusW dwId wId)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBind j1Id jvId "jumped-to" (MApp goId satArgsW)]
+        (MApp j1Id [MVarArg dsId])) ]
+-- (+) two nested joins: $j1 binds $j2 capturing the worker, $j2
+-- saturated-tail-applies it.
+goBodyNestedJoin2 :: MstgExpr
+goBodyNestedJoin2 = MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (plusW dwId wId)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBind j1Id jvId "jumped-to"
+          (MLetNoEscape False
+            [nestedJoinBind j2Id jv2Id "jumped-to" (MApp goId satArgsW)]
+            (MApp j2Id [MVarArg jvId]))]
+        (MApp j1Id [MVarArg dsId])) ]
+-- The occurrence in a dormant RHS must not qualify the worker as
+-- recursive. Only a saturated tail jump into the nested join counts.
+nestedLet :: MstgExpr -> MstgExpr
+nestedLet = MLetNoEscape False
+  [nestedJoinBind j1Id jvId "jumped-to" (MApp goId satArgsW)]
+unusedNestedJoin :: MstgExpr
+unusedNestedJoin = nestedLet (plusW dsId wId)
+scrutNestedJoin :: MstgExpr
+scrutNestedJoin =
+  MCase (nestedLet (MApp j1Id [MVarArg dsId])) (intP dwId) (MPrimAlt (MstgRep "int"))
+    [MstgAlt MDefaultAlt [] (plusW dwId wId)]
+nestedTailCase :: MstgExpr
+nestedTailCase =
+  nestedLet (MCase (MVar dsId) (intP dwId) (MPrimAlt (MstgRep "int"))
+    [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (plusW dwId wId)
+    , MstgAlt MDefaultAlt [] (MApp j1Id [MVarArg dwId]) ])
+-- (-) nested capturing closure not jumped-to.
+goBodyNestedReentrant :: MstgExpr
+goBodyNestedReentrant = MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (plusW dwId wId)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBind j1Id jvId "reentrant" (MApp goId satArgsW)]
+        (MApp j1Id [MVarArg dsId])) ]
+-- Expansion cost: the worker below captures both @w@ and @f@
+-- (the base alt references each), so expanding the promoted
+-- self @LJoin@ into the nested join replaces its one self lane
+-- with both physical capture lanes unless the nested RHS really
+-- uses one of them ('localCaptures' derives the nested capture
+-- vector from @freeVars@ of the RHS, not from declared free
+-- metadata).  A bare self-application RHS really frees neither
+-- @w@ nor @f@: the descriptor would widen on every jump and
+-- promotion declines to the @localPap@ fallback, whatever the
+-- metadata claims (- below, both @[go]@ and the stale @[go,w]@
+-- whose @w@ is never used).  Genuinely using @w@ in the nested
+-- RHS leaves only @f@ to add -- exactly the lane the self
+-- occupied -- and the promotion stands (+ below).
+nestedJoinBindFree :: [MstgIdent] -> MstgIdent -> MstgIdent -> String
+                   -> MstgExpr -> MstgBind
+nestedJoinBindFree free jid jv upd body = MstgBind (binder jid ["lifted"])
+  (MClosure upd "dont-care" free [binder jv ["int"]] body
+    (Just [MstgRep "int"]) Nothing)
+goBodyNestedJoinWide :: [MstgIdent] -> MstgExpr
+goBodyNestedJoinWide free =
+  MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) []
+      (wrapR (plusW dwId wId) fId 300)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBindFree free j1Id jvId "jumped-to" (MApp goId satArgsW)]
+        (MApp j1Id [MVarArg dsId])) ]
+-- (+) genuine positive use: the nested RHS really references @w@
+-- (case scrutinee) before its saturated tail self-application, so
+-- the physical nested capture vector already carries @w@.
+goBodyNestedJoinRealW :: [MstgIdent] -> MstgExpr
+goBodyNestedJoinRealW free =
+  MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) []
+      (wrapR (plusW dwId wId) fId 300)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBindFree free j1Id jvId "jumped-to"
+          (MCase (MVar wId) (binder (loc "jw" 301) ["int"])
+            (MPrimAlt (MstgRep "int"))
+            [MstgAlt MDefaultAlt [] (MApp goId satArgsW)])]
+        (MApp j1Id [MVarArg dsId])) ]
+-- (-) nested join passes the worker as an argument.
+goBodyNestedArg :: MstgExpr
+goBodyNestedArg = MCase (MVar dsId) (binder dwId ["int"]) (MPrimAlt (MstgRep "int"))
+  [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (plusW dwId wId)
+  , MstgAlt MDefaultAlt []
+      (MLetNoEscape False
+        [nestedJoinBind j1Id jvId "jumped-to" (MApp fnRId [MVarArg goId])]
+        (wrapR (MApp j1Id [MVarArg dsId]) fId 105)) ]
 runRec :: [MstgBinder] -> [String] -> [MstgBind] -> MstgExpr
        -> [MstgBind] -> Either String ProductionProgram
 runRec = runRecW MLet
@@ -333,6 +446,33 @@ checks =
   , ("-nested-free-self-keeps-pap",
       keepsPap (runRec paramsR ["int"] [goBindBody goBodyNestedFree]
         satOuter []))
+  , ("R-nested-join-captures-self-no-pap",
+      papFree (runRecN paramsR ["int"] [goBindBody goBodyNestedJoin]
+        satOuter []))
+  , ("+nested-join-depth2-no-pap",
+      papFree (runRecN paramsR ["int"] [goBindBody goBodyNestedJoin2]
+        satOuter []))
+  , ("R-unused-nested-self-call-keeps-pap",
+      keepsPap (runRecN paramsR ["int"] [goBindBody unusedNestedJoin] satOuter []))
+  , ("+jump-from-tail-case",
+      papFree (runRecN paramsR ["int"] [goBindBody nestedTailCase] satOuter []))
+  , ("-nested-scrutinee-keeps-pap",
+      keepsPap (runRecN paramsR ["int"] [goBindBody scrutNestedJoin] satOuter []))
+  , ("-nested-reentrant-keeps-pap",
+      keepsPap (runRecN paramsR ["int"] [goBindBody goBodyNestedReentrant]
+        satOuter []))
+  , ("-nested-self-as-argument-keeps-pap",
+      keepsPap (runRecN paramsR ["int"] [goBindBody goBodyNestedArg]
+        satOuter [fnRBind]))
+  , ("-nested-expansion-widens-keeps-pap",
+      keepsPap (runRecN paramsR ["int"]
+        [goBindBody (goBodyNestedJoinWide [goId])] satOuter []))
+  , ("-nested-expansion-stale-free-keeps-pap",
+      keepsPap (runRecN paramsR ["int"]
+        [goBindBody (goBodyNestedJoinWide [goId, wId])] satOuter []))
+  , ("+nested-expansion-replaces-self-lane-no-pap",
+      papFree (runRecN paramsR ["int"]
+        [goBindBody (goBodyNestedJoinRealW [goId, wId])] satOuter []))
   ]
 main :: IO ()
 main = do
