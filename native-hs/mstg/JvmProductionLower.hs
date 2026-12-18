@@ -1588,12 +1588,18 @@ lowerProductionArchiveWith archive modules =
 -- Distinct value-returning grammar (checked result): in addition,
 -- and without altering the void grammar or its @ccall unsafe@
 -- semantics above, a binding may carry 1..10 parameters drawn from
--- @int8@\/@int16@\/@int32@\/@uint8@\/@uint16@\/@uint32@ and a single
--- result drawn from the same six tokens, in exact canonical
+-- @int8@\/@int16@\/@int32@\/@int64@\/@uint8@\/@uint16@\/@uint32@ and a
+-- single result drawn from the same seven tokens, in exact canonical
 -- @p1,...,pn->result@ form with no spaces (@uintN@ tokens denote the
--- GHC @wordN@ lanes). Such a call is admitted only as @ccall safe@
--- (see Note [Checked C value calls are safe terminal transfers]);
--- the old void\/unsafe path never routes through it.
+-- GHC @wordN@ lanes; the signed @int64@ lane is the full signed
+-- 64-bit range and no @uint64@ lane is admitted). This is the same
+-- seven-token set as the driver validator
+-- (@GHC.Driver.CheckedCompanion.validSignature@), the Python
+-- descriptor (@checked_c_companion.validate_signature@) and the
+-- Java RTS value door (@CheckedCompanion.invokeValue@). Such a call
+-- is admitted only as @ccall safe@ (see Note [Checked C value calls
+-- are safe terminal transfers]); the old void\/unsafe path never
+-- routes through it.
 --
 -- One further carve-out inside the old void grammar, without
 -- altering it: the canonical nullary @void->void@ binding under
@@ -1615,7 +1621,7 @@ checkedCIntLanes = ["int8", "int16", "int32", "int64"]
 
 -- | Tokens of the distinct value-returning checked-C grammar.
 checkedCValueLanes :: [String]
-checkedCValueLanes = ["int8", "int16", "int32", "uint8", "uint16", "uint32"]
+checkedCValueLanes = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32"]
 
 -- | Map a value-grammar token to its GHC rep spelling: @uintN@ is
 -- the @wordN@ lane; signed tokens keep their spelling.
@@ -1668,11 +1674,11 @@ checkedCSigParams sig = case checkedCSplitOn '-' sig of
       | otherwise = Right params
     checkValueParams resultToken params
       | not (resultToken `elem` checkedCValueLanes) =
-          Left "checked C binding: result must be int8/int16/int32/uint8/uint16/uint32"
+          Left "checked C binding: result must be int8/int16/int32/int64/uint8/uint16/uint32"
       | null params || length params > 10 =
           Left "checked C binding: signature must have 1..10 parameters for a value result"
       | not (all (`elem` checkedCValueLanes) params) =
-          Left "checked C binding: parameters must be int8/int16/int32/uint8/uint16/uint32"
+          Left "checked C binding: parameters must be int8/int16/int32/int64/uint8/uint16/uint32"
       | checkedCJoin params ++ "->" ++ resultToken /= sig =
           Left "checked C binding: signature is not canonical"
       | otherwise = Right params

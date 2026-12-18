@@ -213,8 +213,9 @@ main = do
   -- (-) grammar: arity, lanes, result, and spacing fail closed.
   expectParseLeft "parse-11-params"
     (sha0 ++ ":add_all_int8:" ++ sigOf (replicate 11 "int8") "int8") "1..10"
-  expectParseLeft "parse-int64-value-param"
-    (sha0 ++ ":add64:int64->int8") "parameters must be"
+  expectParseOk "parse-int64-value-param"
+    (sha0 ++ ":add64:int64->int8")
+    (CheckedCBinding sha0 "add64" "int64->int8" ["int64"])
   expectParseLeft "parse-uint64-result"
     (sha0 ++ ":add8:int8->uint64") "result must be"
   expectParseLeft "parse-space"

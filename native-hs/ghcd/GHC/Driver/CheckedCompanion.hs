@@ -16,8 +16,9 @@
 -- @void->void@, or 1..8 signed integral parameters drawn from
 -- @int8,int16,int32,int64@ and a @void@ result (the unchanged
 -- void-result grammar), or the distinct value-result grammar:
--- 1..10 parameters drawn from @int8,int16,int32,uint8,uint16,uint32@
--- and a single result drawn from that same six-token set.  No
+-- 1..10 parameters drawn from
+-- @int8,int16,int32,int64,uint8,uint16,uint32@ and a single result
+-- drawn from that same seven-token set.  No
 -- fixture name, symbol, or signature is hardcoded: the schema is
 -- generic.  An index may carry many libraries, but a matched
 -- library must carry exactly one symbol, so one supplied @.c@
@@ -639,9 +640,10 @@ isStrictIdent (first : rest) =
 --   result, e.g. @int64,int32->void@ (the unchanged void-result
 --   grammar; unsigned tokens and 9..10 parameters refuse here);
 -- * the distinct value-result grammar: 1..10 parameters drawn
---   from @int8,int16,int32,uint8,uint16,uint32@ and a single
---   result drawn from that same six-token set, e.g. ten
---   @uint8@ parameters @->uint8@.  @int64@/@uint64@ and a @void@
+--   from @int8,int16,int32,int64,uint8,uint16,uint32@ and a single
+--   result drawn from that same seven-token set, e.g. ten
+--   @uint8@ parameters @->uint8@ or the mixed-width
+--   @int64,uint32,int64,int64->int64@.  A @uint64@ lane and a @void@
 --   result refuse in this grammar.
 validSignature :: String -> Bool
 validSignature signature =
@@ -660,7 +662,7 @@ validSignature signature =
         && length params <= maxArity
         && all (`elem` allowed) params
     voidResultParams = ["int8", "int16", "int32", "int64"]
-    valueLanes = ["int8", "int16", "int32", "uint8", "uint16", "uint32"]
+    valueLanes = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32"]
 
 splitOnce :: String -> String -> Maybe (String, String)
 splitOnce pat = go []

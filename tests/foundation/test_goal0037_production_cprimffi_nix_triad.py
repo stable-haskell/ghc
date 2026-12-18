@@ -11,7 +11,7 @@ Positive (+): the derivation allowlists exactly the six upstream
 ffi/should_run companions after the legacy pair, in all.T order, with
 their pinned sha256 hashes, and the authenticated stdint.h probe binds
 each staged definition to its exact value-returning pointer type.
-Negative (-): 11 parameters, uint64/int64 lanes, a uint parameter with
+Negative (-): 11 parameters, uint64 lanes, a uint parameter with
 a void result, spaced/ept arrows, a void result in the new grammar
 and tampered pinned hashes all refuse.  No Nix/compiler execution
 here; the coordinator builds the manifest derivation.
@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HEX64, IDENT = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 OLD_SIG = re.compile(r"^(void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void$")
-SIX = r"(?:int(?:8|16|32)|uint(?:8|16|32))"
+SIX = r"(?:int(?:8|16|32|64)|uint(?:8|16|32))"
 NEW_SIG = re.compile(rf"^{SIX}(?:,{SIX}){{0,9}}->{SIX}$")
 # Fixture data (provisioned inputs, mirrored in the derivation allowlist).
 LEGACY = [({"T23034_c.c": "cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953",
@@ -130,7 +130,7 @@ class NegativeTest(unittest.TestCase):
         for bad in (",".join(["int8"] * 11) + "->int8",
                     ",".join(["uint8"] * 10) + "->void",
                     ",".join(["uint64"] * 10) + "->uint64",
-                    ",".join(["int8"] * 10) + "->int64",
+                    ",".join(["int8"] * 10) + "->uint64",
                     ",".join(["int8"] * 10) + " ->int8",
                     ",".join(["int8"] * 10) + "-> int8",
                     "int8, int8->int8", "->int8", "int8->", ",".join(["int16"] * 10) + "->VOID"):

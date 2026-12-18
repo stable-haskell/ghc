@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import checked_c_companion as cc  # noqa: E402
 
-NEW_TYPES = ("int8", "int16", "int32", "uint8", "uint16", "uint32")
+NEW_TYPES = ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32")
 
 
 def sig(params, result):
@@ -104,7 +104,6 @@ class Cindex276TriadTest(unittest.TestCase):
             sig(["int8"] * 9, "void"),           # old cap is 8 for ->void
             sig(["int8"] * 10, "void"),
             "uint8->void", "uint16->void", "uint32->void",
-            "int64->int64", "int8,int64->int8", "uint8->int64",
             "uint64->uint64", "int8->uint64", "uint64,int8->uint8",
             "void,int8->int8", "int8,void->int8", "void->int8",
             "int8->void,int8", "int8->int8->int8",

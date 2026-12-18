@@ -105,8 +105,8 @@ class AdmissionTest(unittest.TestCase):
                 CC.binding_for_libraries(libs, "T7040_c.c")
     def test_positive_full_allowlist_still_canonical_and_unambiguous(self):
         stems = re.findall(r'imageStem = "([^"]+)"', NIX)
-        self.assertEqual(len(stems), 10)  # original eight + two admitted
+        self.assertEqual(len(stems), 11)  # original eight + two w314 + w78 T18527
         libs, _ = _libraries(stems)  # parse_index refuses dup .c/sha/image
-        self.assertEqual(len(libs), 10)
+        self.assertEqual(len(libs), 11)
 if __name__ == "__main__":
     unittest.main()

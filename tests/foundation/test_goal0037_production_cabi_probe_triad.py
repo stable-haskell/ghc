@@ -28,8 +28,9 @@ PINNED = ["int64,int32,int16,int8->void", "void->void"] + [
     for t in ("int8", "uint8", "int16", "uint16", "int32", "uint32")]
 POSITIVE = PINNED + ["int64->void", "int8,int16,int32,int64->void",
                      ",".join(["int8"] * 8) + "->void",
-                     "uint8->uint8", "uint32,uint16,int8->uint16", "int8->int8"]
-NEGATIVE = ["int64->int64", "uint64->uint64", "uint8->void", "->void",
+                     "uint8->uint8", "uint32,uint16,int8->uint16", "int8->int8",
+                     "int64->int64", "int64,uint32,int64,int64->int64"]
+NEGATIVE = ["uint64->uint64", "uint8->void", "->void",
             "->int8", "void->int8", "int8,void->void", "int8 ->int8",
             "int8->uint64", "int8->int8->int8", "",
             ",".join(["int8"] * 9) + "->void",

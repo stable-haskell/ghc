@@ -33,7 +33,18 @@ import java.util.concurrent.locks.LockSupport;
  * -Dcheckedcvalue.expected=&lt;C result for args&gt;
  * -Dcheckedcvalue.negArgs=&lt;comma-separated longs whose C result is negative&gt;
  * -Dcheckedcvalue.negExpected=&lt;that negative C result, sign/zero-extended&gt;
+ * -Dcheckedcvalue.int64Sha256=&lt;64 lowercase hex sha256 of the built
+ * T18527FFI_c companion image, from its manifest entry&gt;
  * </pre>
+ *
+ * <p>The int64 positive case uses the actual authorized pinned
+ * definition, never a synthetic ABI: symbol {@code func} with
+ * signature {@code int64,uint32,int64,int64->int64} exactly as
+ * declared for {@code T18527FFI_c} in {@code nix/pixel-c-companions.nix}.
+ * The pinned C body prints and returns {@code 0} for every input, so
+ * the expected result is {@code 0} while the arguments span the full
+ * signed {@code int64} range ({@code Long.MIN_VALUE} ..
+ * {@code Long.MAX_VALUE}) and the full {@code uint32} range.
  *
  * <p>The final case ({@code regression.queued-worker-death}) runs last
  * because {@code SafeIoOps.dieForTest} kills the process-global pool:
@@ -70,8 +81,8 @@ public final class CheckedCValueSafeCheck {
       // (void-only grammar, arity 1..8, no value lane at all).
       run("negative.eleven-params", CheckedCValueSafeCheck::elevenParams);
       run("negative.void-result-old-grammar", CheckedCValueSafeCheck::voidResult);
-      run("negative.int64-param", CheckedCValueSafeCheck::int64Param);
-      run("negative.result-int64", CheckedCValueSafeCheck::resultInt64);
+      run("negative.uint64-param", CheckedCValueSafeCheck::uint64Param);
+      run("negative.result-uint64", CheckedCValueSafeCheck::resultUint64);
       run("negative.spaces", CheckedCValueSafeCheck::spaces);
       run("negative.empty-params", CheckedCValueSafeCheck::emptyParams);
       run("negative.trailing-comma", CheckedCValueSafeCheck::trailingComma);
@@ -85,6 +96,9 @@ public final class CheckedCValueSafeCheck {
       run("positive.real-return", CheckedCValueSafeCheck::realReturn);
       run("regression.negative-result-is-data", CheckedCValueSafeCheck::negativeResultIsData);
       run("negative.worker-refusal-faults", CheckedCValueSafeCheck::workerRefusalFaults);
+      run("regression.int64-mixed-boundary-valid", CheckedCValueSafeCheck::int64MixedBoundaryValid);
+      run("positive.int64-full-signed-downcall", CheckedCValueSafeCheck::int64FullSignedDowncall);
+      run("negative.int64-corrupt-shapes", CheckedCValueSafeCheck::int64CorruptShapes);
       // Last: dieForTest kills the process-global pool irreversibly.
       run("regression.queued-worker-death", CheckedCValueSafeCheck::queuedWorkerDeath);
     } finally {
@@ -138,12 +152,12 @@ public final class CheckedCValueSafeCheck {
     return refused("void-result", DUMMY_SHA, "probe_fn", "int8->void", new long[] {1});
   }
 
-  private static String int64Param() {
-    return refused("int64-param", DUMMY_SHA, "probe_fn", "int64->int8", new long[] {1});
+  private static String uint64Param() {
+    return refused("uint64-param", DUMMY_SHA, "probe_fn", "uint64->int8", new long[] {1});
   }
 
-  private static String resultInt64() {
-    return refused("int64-result", DUMMY_SHA, "probe_fn", "int8->int64", new long[] {1});
+  private static String resultUint64() {
+    return refused("uint64-result", DUMMY_SHA, "probe_fn", "int8->uint64", new long[] {1});
   }
 
   private static String spaces() {
@@ -211,9 +225,12 @@ public final class CheckedCValueSafeCheck {
    * the pre-call errno sentinel preserved exactly.
    */
   private static String driveToApply(long[] args, long expected, String label) {
-    String sha = prop("checkedcvalue.sha256");
-    String symbol = prop("checkedcvalue.symbol");
-    String signature = prop("checkedcvalue.signature");
+    return driveToApply(prop("checkedcvalue.sha256"), prop("checkedcvalue.symbol"),
+        prop("checkedcvalue.signature"), args, expected, label);
+  }
+
+  private static String driveToApply(
+      String sha, String symbol, String signature, long[] args, long expected, String label) {
     Fiber f = parkable();
     f.deviceErrno = SENTINEL_ERRNO;
     int rc = MallocOps.invokeCheckedCValueSafe(f, sha, symbol, signature, args);
@@ -270,6 +287,83 @@ public final class CheckedCValueSafeCheck {
       s.caps.get(0).inbox.removeIf(m -> m instanceof MessageSafeIoComplete);
     }
     return "worker-refusal faulted=" + f.faultMessage();
+  }
+
+  /**
+   * Regression (w78): the mixed-width value shape
+   * {@code int64,uint32,int64,int64->int64} (T18527's ABI, and every
+   * general equivalent with an {@code int64} lane) is boundary-valid:
+   * it must park on the safe-io lane instead of faulting at submit.
+   * With the dummy digest no manifest library is selected, so the
+   * worker revalidation refuses and faults the fiber -- the refusal
+   * proves the call reached the worker leg (grammar, arity and the
+   * uint32/int64 ranges all passed the boundary), unlike the old
+   * grammar where this shape faulted synchronously at submit.
+   */
+  private static String int64MixedBoundaryValid() {
+    Fiber f = parkable();
+    f.deviceErrno = SENTINEL_ERRNO;
+    int rc = MallocOps.invokeCheckedCValueSafe(
+        f, DUMMY_SHA, "func", "int64,uint32,int64,int64->int64",
+        new long[] {-1L, 4294967295L, 0L, Long.MIN_VALUE});
+    require(rc == Abi.BLOCK && f.state == FiberState.BLOCKED && f.blockedOn == SafeIoOps.LANE,
+        "int64-mixed: rc=" + rc + " state=" + f.state + " fault=" + f.faultMessage());
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    while (f.state == FiberState.BLOCKED) {
+      require(System.nanoTime() - deadline < 0,
+          "int64-mixed: scheduler never applied, state=" + f.state);
+      s.caps.get(0).drainInbox();
+      if (f.state == FiberState.BLOCKED) {
+        LockSupport.parkNanos(5_000_000L);
+      }
+    }
+    require(f.faultMessage() != null
+            && f.faultMessage().contains("worker native job failed")
+            && f.faultMessage().contains("REFUSED"),
+        "int64-mixed: fault=" + f.faultMessage());
+    SafeIoOps.detach(s);
+    synchronized (RtsLock.LOCK) {
+      s.caps.get(0).inbox.removeIf(m -> m instanceof MessageSafeIoComplete);
+    }
+    return "int64-mixed boundary-valid parked, worker refused dummy digest fault="
+        + f.faultMessage();
+  }
+
+  // Actual authorized pinned definition (nix/pixel-c-companions.nix,
+  // T18527FFI_c): int64_t func(int64_t, uint32_t, int64_t, int64_t),
+  // whose body prints and returns 0 for every input.
+  private static final String T18527_SYMBOL = "func";
+  private static final String T18527_SIGNATURE = "int64,uint32,int64,int64->int64";
+
+  /**
+   * Positive (+): real downcall to the pinned T18527 companion. The
+   * arguments span the full signed int64 range at both bounds and the
+   * full uint32 range; the pinned definition returns 0, which must
+   * land in the word handoff lane through the int64 result path with
+   * the errno sentinel preserved (driveToApply enforces both).
+   */
+  private static String int64FullSignedDowncall() {
+    String sha = prop("checkedcvalue.int64Sha256");
+    long[] args = {Long.MIN_VALUE, 4294967295L, Long.MAX_VALUE, -1L};
+    return driveToApply(sha, T18527_SYMBOL, T18527_SIGNATURE, args, 0L, "int64-full-signed");
+  }
+
+  /**
+   * Negative (-): corrupt int64-lane shapes refuse synchronously at
+   * the boundary (FAULT, no park, no worker, no downcall): a uint64
+   * lane in either position, a spaced signature, and a uint32
+   * argument one past its maximum beside otherwise-valid int64 lanes.
+   */
+  private static String int64CorruptShapes() {
+    String a = refused("int64-uint64-param", DUMMY_SHA, T18527_SYMBOL,
+        "int64,uint32,int64,uint64->int64", new long[] {0L, 0L, 0L, 0L});
+    String b = refused("int64-uint64-result", DUMMY_SHA, T18527_SYMBOL,
+        "int64,uint32,int64,int64->uint64", new long[] {0L, 0L, 0L, 0L});
+    String c = refused("int64-space", DUMMY_SHA, T18527_SYMBOL,
+        "int64, uint32,int64,int64->int64", new long[] {0L, 0L, 0L, 0L});
+    String d = refused("int64-uint32-range", DUMMY_SHA, T18527_SYMBOL,
+        T18527_SIGNATURE, new long[] {0L, 4294967296L, 0L, 0L});
+    return a + " | " + b + " | " + c + " | " + d;
   }
 
   // ---- queued cancel + worker death (last; pool-global death) ------------

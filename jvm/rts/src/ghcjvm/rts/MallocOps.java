@@ -11669,11 +11669,12 @@ public final class MallocOps {
    *
    * <p>Signature grammar (the whole contract, distinct from {@link
    * #invokeCheckedC}): 1..10 parameters drawn from {@code int8}, {@code
-   * int16}, {@code int32}, {@code uint8}, {@code uint16}, {@code uint32},
-   * one result drawn from the same six, exact canonical text {@code
-   * p1,...,pn->r} with commas and no spaces. {@code uintN} lanes map to
-   * GHC {@code wordN}. Nothing else is admitted: no {@code void}, no
-   * {@code int64}/{@code uint64}, no nullary shape. Each {@code args[i]}
+   * int16}, {@code int32}, {@code int64}, {@code uint8}, {@code uint16},
+   * {@code uint32}, one result drawn from the same seven, exact
+   * canonical text {@code p1,...,pn->r} with commas and no spaces.
+   * {@code uintN} lanes map to GHC {@code wordN}. Nothing else is
+   * admitted: no {@code void}, no {@code uint64}, no nullary shape.
+   * Each {@code args[i]}
    * is carried in a {@code long} and must lie in its lane's range
    * (signed range for {@code intN}, {@code 0..2^N-1} for {@code uintN}).
    *

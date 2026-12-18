@@ -51,9 +51,9 @@ _SIGNATURE_RE = re.compile(
     r'(?:void->void'
     r'|(?:int8|int16|int32|int64)'
     r'(?:,(?:int8|int16|int32|int64)){0,7}->void'
-    r'|(?:int8|int16|int32|uint8|uint16|uint32)'
-    r'(?:,(?:int8|int16|int32|uint8|uint16|uint32)){0,9}'
-    r'->(?:int8|int16|int32|uint8|uint16|uint32))')
+    r'|(?:int8|int16|int32|int64|uint8|uint16|uint32)'
+    r'(?:,(?:int8|int16|int32|int64|uint8|uint16|uint32)){0,9}'
+    r'->(?:int8|int16|int32|int64|uint8|uint16|uint32))')
 # Nix base32 alphabet (excludes e, o, t, u), as in the Haskell/Java readers.
 _STORE_DIR_RE = re.compile(r'[0123456789abcdfghijklmnpqrsvwxyz]{32}-ghc-jvm-pixel-c-companions')
 # Haskell isPlainName: alphanumeric first char, [A-Za-z0-9_.-] rest, <=255.
@@ -70,16 +70,16 @@ def validate_signature(signature: object) -> str:
     ``->void``, never an inferred zero); or the legacy unsafe shape,
     1..8 of int8/int16/int32/int64 parameters and a void result; or
     the distinct integer-returning shape, 1..10 parameters drawn
-    from int8/int16/int32/uint8/uint16/uint32 and a single result
-    drawn from the same six. Mixed ``void`` tokens refuse, as do
-    int64/uint64 in the integer-returning shape."""
+    from int8/int16/int32/int64/uint8/uint16/uint32 and a single
+    result drawn from the same seven. Mixed ``void`` tokens refuse,
+    as does any uint64 lane in the integer-returning shape."""
     if not isinstance(signature, str) \
             or _SIGNATURE_RE.fullmatch(signature) is None:
         raise CheckedCError(
             'checked-C signature must be sole void->void, 1..8 of '
             'int8,int16,int32,int64 -> void, or 1..10 of '
-            'int8,int16,int32,uint8,uint16,uint32 -> one of those six, '
-            'without spaces: %r' % (signature,))
+            'int8,int16,int32,int64,uint8,uint16,uint32 -> one of those '
+            'seven, without spaces: %r' % (signature,))
     return signature
 
 

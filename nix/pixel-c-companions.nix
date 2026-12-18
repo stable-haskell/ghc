@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# ten, in this order: the T23034 ccall companion first, then the
+# eleven, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
 # all.T order, then the two w314 headerful/headerless void->void
-# companions T7040_c and t25150_c).  Inputs are only the flake-pinned
+# companions T7040_c and t25150_c, then the w78 headerless mixed-width
+# value companion T18527FFI_c).  Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -35,13 +36,14 @@
 # zero-parameter spelling ``void->void`` (never ``->void``, never an
 # inferred zero) or 1..8 parameters drawn from
 # int8/int16/int32/int64 with a void result.  Value-returning (the six
-# PrimFFI companions, called ``safe`` by the compiler lane): 1..10
-# parameters drawn from int8/int16/int32/uint8/uint16/uint32 and a
-# single result drawn from the same six tokens, in the exact canonical
-# comma and ``->`` syntax with no spaces.  ``uintN`` maps to the GHC
-# ``wordN`` lane by the consumer; here it maps to the C ``uintN_t``
-# token.  No additional shapes are admitted: uint64/int64 value lanes,
-# a void result under the value grammar, 11+ parameters, spaced arrows
+# PrimFFI companions plus the w78 mixed-width companion, called
+# ``safe`` by the compiler lane): 1..10 parameters drawn from
+# int8/int16/int32/int64/uint8/uint16/uint32 and a single result drawn
+# from the same seven tokens, in the exact canonical comma and ``->``
+# syntax with no spaces.  ``uintN`` maps to the GHC ``wordN`` lane by
+# the consumer; here it maps to the C ``uintN_t`` token, ``int64`` to
+# ``int64_t``.  No additional shapes are admitted: a uint64 lane, a
+# void result under the value grammar, 11+ parameters, spaced arrows
 # and mixed ``void`` tokens all refuse at eval time.
 #
 # Note [C ABI is compiler-proven, LP64]: the token mapping
@@ -199,6 +201,22 @@ let
         "hello" = "void->void";
       };
     }
+    # w78: exact pinned input for codeGen:T18527 (foreign import ccall
+    # "func" :: Int64 -> Word32 -> Int64 -> Int64 -> IO Int64, the
+    # default-safe shape; the C definition is int64_t func(int64_t,
+    # uint32_t, int64_t, int64_t) over <stdint.h>, headerless).  Its
+    # mixed int64/uint32 lanes are general value-grammar shapes (see
+    # the adaptation contract), never a per-fixture special case.
+    {
+      imageStem = "T18527FFI_c";
+      dir = "testsuite/tests/codeGen/should_run";
+      sources = {
+        "T18527FFI.c" = "daf90726c9e1e99594767a030c09dc00298b7ea521218cebc79f8e5c147c928f";
+      };
+      symbols = {
+        "func" = "int64,uint32,int64,int64->int64";
+      };
+    }
   ];
 
   # -- Signature / name validation (eval-time, fail-closed) -------------
@@ -215,11 +233,12 @@ let
     int8 = "int8_t";
     int16 = "int16_t";
     int32 = "int32_t";
+    int64 = "int64_t";
     uint8 = "uint8_t";
     uint16 = "uint16_t";
     uint32 = "uint32_t";
   };
-  stdintSizes = { int8 = 1; int16 = 2; int32 = 4; uint8 = 1; uint16 = 2; uint32 = 4; };
+  stdintSizes = { int8 = 1; int16 = 2; int32 = 4; int64 = 8; uint8 = 1; uint16 = 2; uint32 = 4; };
   cTypeOf = t: if t == "void" then "void" else cTypes.${t};
   stdintTypeOf = t: stdintTypes.${t};
   paramsOf = sig: lib.splitString "," (builtins.head (lib.splitString "->" sig));
@@ -242,7 +261,7 @@ let
     in
     if legacyVoid || valueReturn
     then sig
-    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, or 1..10 parameters from int8/int16/int32/uint8/uint16/uint32 and a result from the same six tokens";
+    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, or 1..10 parameters from int8/int16/int32/int64/uint8/uint16/uint32 and a result from the same seven tokens";
   # Note [Probe tables follow the signature grammar, never headers]:
   # a void result is the legacy grammar and always probes through the
   # signed cTypes/cSizes spellings (including int64->"signed long", so a

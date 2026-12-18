@@ -10,7 +10,7 @@ validSignature, which only admitted void->void and 1..8 signed
 params ->void.  Positive (+): the old void-result grammar is
 unchanged and the new value grammar accepts 1..10 params including
 the ten-parameter shapes.  Negative (-): 11 params, 9..10 params
-->void, unsigned/int64 lanes in the void grammar, int64/uint64 in
+->void, unsigned lanes in the void grammar, uint64 in
 the value grammar, void params with a value result, spaces, empty
 params, doubled arrows, and unknown tokens all refuse.  The probe
 calls the real exported validSignature; an index may carry many
@@ -54,18 +54,22 @@ class CheckedCValueTriadTest(unittest.TestCase):
         got = self.verdicts(sigs)
         for sig in sigs: self.assertEqual(got[sig], want, sig)
     def test_regression_ten_parameter_value_signatures_accepted(self):
-        self.assert_all([ten(l) for l in ("int8", "int16", "int32", "uint8", "uint16", "uint32")], "ACCEPT")
+        self.assert_all([ten(l) for l in ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32")], "ACCEPT")
     def test_positive_old_void_grammar_unchanged(self):
         self.assert_all(["void->void", "int8->void", "int64,int32->void",
                          ",".join(["int16"] * 8) + "->void"], "ACCEPT")
     def test_positive_value_grammar_boundaries_and_mixed_draws(self):
         self.assert_all(["int8->int8", "uint32->uint32", "int8,uint16->int32",
                          ",".join(["uint16"] * 9) + "->uint16"], "ACCEPT")
+        # w78 mixed-width shapes: an int64 lane anywhere (incl. the
+        # result) is a general value-grammar draw, not a special case.
+        self.assert_all(["int64->int64", "int64->uint32", "uint8->int64",
+                         "int64,uint32,int64,int64->int64"], "ACCEPT")
     def test_negative_arity_and_cross_grammar_shapes_refused(self):
         self.assert_all([",".join(["int8"] * 11) + "->int8",
                          ",".join(["int8"] * 9) + "->void",
                          ",".join(["uint8"] * 10) + "->void",
-                         "uint8->void", "int64->int64", "int64->uint32",
+                         "uint8->void",
                          "uint64->uint64", "int8->uint64", "void->int8"], "REFUSE")
     def test_negative_noncanonical_syntax_refused(self):
         self.assert_all(["", "int8", "int8->", "->int8", "int8, int16->int8",

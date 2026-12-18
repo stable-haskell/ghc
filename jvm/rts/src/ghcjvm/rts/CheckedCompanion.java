@@ -60,11 +60,14 @@ import java.util.Set;
  *
  * <p>The separate, distinct value grammar (only {@link #invokeValue})
  * accepts 1..10 parameters each drawn from {@code int8}, {@code int16},
- * {@code int32}, {@code uint8}, {@code uint16}, {@code uint32} and a
- * single result drawn from the same six tokens; {@code uintN} denotes
- * the GHC {@code wordN} lane. Signed arguments must lie in their signed
- * range and signed results sign-extend; unsigned arguments must lie in
- * {@code 0..2^N-1} and unsigned results zero-extend. {@link #invoke}
+ * {@code int32}, {@code int64}, {@code uint8}, {@code uint16},
+ * {@code uint32} and a single result drawn from the same seven tokens;
+ * {@code uintN} denotes the GHC {@code wordN} lane. Signed arguments
+ * must lie in their signed range and signed results sign-extend
+ * ({@code int64} admits the full {@code long} range and returns it
+ * unchanged); unsigned arguments must lie in {@code 0..2^N-1} and
+ * unsigned results zero-extend. No {@code uint64} lane is admitted.
+ * {@link #invoke}
  * denies every non-{@code void} result shape and {@link #invokeValue}
  * denies every {@code void} result shape, both before any manifest or
  * image is touched. No other shape is ever accepted on either lane.
@@ -269,7 +272,7 @@ final class CheckedCompanion {
 
   private static boolean isValueToken(String token) {
     return switch (token) {
-      case "int8", "int16", "int32", "uint8", "uint16", "uint32" -> true;
+      case "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32" -> true;
       default -> false;
     };
   }
@@ -283,9 +286,9 @@ final class CheckedCompanion {
    *   <li>void lane: the sole token {@code void} before {@code ->void}
    *       (zero parameters), or {@code int8|int16|int32|int64} repeated
    *       1..8 times comma-separated, then {@code ->void};</li>
-   *   <li>value lane: {@code int8|int16|int32|uint8|uint16|uint32}
+   *   <li>value lane: {@code int8|int16|int32|int64|uint8|uint16|uint32}
    *       repeated 1..10 times comma-separated, then {@code ->} and one
-   *       result token drawn from the same six.</li>
+   *       result token drawn from the same seven.</li>
    * </ul>
    *
    * No spaces anywhere. {@code ->void} (empty params) and any {@code
@@ -772,6 +775,12 @@ final class CheckedCompanion {
           throw refuse("checked companion returned a non-uint32 result: " + raw);
         }
         yield Integer.toUnsignedLong(n.intValue());
+      }
+      case "int64" -> {
+        if (!(raw instanceof Long n)) {
+          throw refuse("checked companion returned a non-int64 result: " + raw);
+        }
+        yield n.longValue();
       }
       default -> throw refuse("unsupported result type '" + rep + "'");
     };
