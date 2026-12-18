@@ -5072,6 +5072,7 @@ def compile_arguments(argv: list[str],
                     for t in _cc_flags)
     if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
                            or unit_at_seen or len(sources) != 1
+                           or "-no-link" in _cc_flags
                            or (output is None
                                and not checked_c_default_output)):
         # See Note [Adapter checked-C companion lane (production)]:
@@ -5080,8 +5081,8 @@ def compile_arguments(argv: list[str],
         # ``--make`` default-output shape above -- never ``-c``,
         # no-link ``--make``, unit or Backpack lanes.
         raise AdapterError(
-            'checked-C companion lane needs exactly one Haskell source '
-            'and an explicit -o link output')
+            'checked-C companion requires a link of exactly one Haskell '
+            'source with explicit -o or plain --make with default output')
     if output is not None and any(c in output for c in '\0\r\n'):
         raise AdapterError('invalid output path')
     if checked_c_seen and checked_c_out is not None:

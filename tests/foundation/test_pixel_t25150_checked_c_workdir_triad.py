@@ -183,10 +183,20 @@ class T25150WorkdirTest(unittest.TestCase):
                 out = {}
                 with mock.patch.object(cc, "binding_for",
                                        return_value=good), \
-                        self.assertRaisesRegex(adapter.AdapterError,
-                                               "explicit -o"):
+                        self.assertRaises(adapter.AdapterError) as caught:
                     adapter.compile_arguments(
                         argv, checked_c_environ=env, checked_c_out=out)
+                if "-odir" in argv:
+                    expected = ("unsupported compiler flag '-odir'; "
+                                "not dropped or translated")
+                elif "--make" not in argv:
+                    expected = ("initial link profile needs exactly one .hs "
+                                "source and explicit -o output")
+                else:
+                    expected = ("checked-C companion requires a link of exactly "
+                                "one Haskell source with explicit -o or plain "
+                                "--make with default output")
+                self.assertEqual(str(caught.exception), expected)
                 self.assertEqual(out, {})
 if __name__ == "__main__":
     unittest.main()

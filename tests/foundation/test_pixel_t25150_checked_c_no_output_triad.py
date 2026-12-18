@@ -106,6 +106,19 @@ class NoOutputAdapterTest(unittest.TestCase):
                 checked_c_environ=env, checked_c_out=out)
         self.assertEqual(got, ["-O0", "-o", "Prog", "Main.hs",
                                "-working-dir", "t25150/dir"])
+    def test_regression_explicit_output_does_not_turn_no_link_into_a_link(self):
+        out = {}
+        with mock.patch.object(cc, "binding_for",
+                               return_value=IMG_A + ":hello:void->void"):
+            with self.assertRaisesRegex(
+                    adapter.AdapterError,
+                    "requires a link of exactly one Haskell source"):
+                adapter.compile_arguments(
+                    ["--make", "-no-link", "-o", "Prog", "Main.hs",
+                     "-working-dir", "t25150/dir", "a.c"],
+                    checked_c_environ={cc.INDEX_ENV: FAKE}, checked_c_out=out)
+        self.assertEqual(out, {})
+
     def test_negative_ineligible_no_output_shapes_refuse(self):
         env = {cc.INDEX_ENV: FAKE}; good = IMG_A + ":hello:void->void"
         shapes = [
@@ -127,10 +140,20 @@ class NoOutputAdapterTest(unittest.TestCase):
                 out = {}
                 with mock.patch.object(cc, "binding_for",
                                        return_value=good), \
-                        self.assertRaisesRegex(adapter.AdapterError,
-                                               "explicit -o"):
+                        self.assertRaises(adapter.AdapterError) as caught:
                     adapter.compile_arguments(
                         argv, checked_c_environ=env, checked_c_out=out)
+                if "-odir" in argv:
+                    expected = ("unsupported compiler flag '-odir'; "
+                                "not dropped or translated")
+                elif "--make" not in argv:
+                    expected = ("initial link profile needs exactly one .hs "
+                                "source and explicit -o output")
+                else:
+                    expected = ("checked-C companion requires a link of exactly "
+                                "one Haskell source with explicit -o or plain "
+                                "--make with default output")
+                self.assertEqual(str(caught.exception), expected)
                 self.assertEqual(out, {})
     def test_negative_tampered_binding_refuses_no_output_shape(self):
         env = {cc.INDEX_ENV: FAKE}; out = {}
