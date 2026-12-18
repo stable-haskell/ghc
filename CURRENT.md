@@ -1,5 +1,33 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## Bounded scalar recursion and nested joins (2026-12-19)
+
+- Local master `201142d52` adds word-only `$pureRec` calls with depth, fuel and scheduler checks. It keeps invariant constructor projections across bounded backedges, reuses immutable words within case arms and limits nested join expansion including captures from other join targets. The new co-target case failed before the fix. The fixed build passed 33 join checks, four real-shape checks, 24 backedge checks, five field checks and the pure recursion probes under the strict build.
+- Linux-9 paired warm time after / before against `b38981b71` is below. The test used the `159596789` candidate. Compiling the five kernels again at `201142d52` yielded identical bytes for all 7,084 classes in each JAR. Evidence is in `/private/var/tmp/astra70-f69a7022a/five` under `ab75*`, `isol77*`, `compare81.log` and `profile76.log`. Each pair runs compiled JARs only, with the original seeded native output check and reversed order across pairs. These comparisons are exploratory.
+
+| Suite kernel | Pairs per VM | Temurin | GraalVM |
+| --- | ---: | ---: | ---: |
+| tail-sum | 6 | 0.6520 | 0.6906 |
+| tak | 2 | 0.2709 | 0.1917 |
+| bytearray-compare-copy | 6 | 0.9945 | 1.0244 |
+| bignum-arith-show | 2 | 1.0050 | 1.0107 |
+| higher-order-pap | 2 | 0.9971 | 0.9940 |
+
+- The direct tail-sum comparison with the pre-regression `e4167d8d3` measured 0.8351 on Temurin and 0.6790 on GraalVM. All six pairs improved on each VM. Tak samples moved into `Main.b0$pureRec`. Bytearray still varies across pairs. Its hot `b62$direct` takes four arguments again. The earlier MethodHandle trial slowed PAP and Tak on both VMs. The emitted calls still lack a per-site target distribution to guide an inline cache.
+- At `201142d52`, the six-thread resident replay of the original 82 names passed 82/82. The extended 85 passed 83/85 with zero framework failures, matching `159596789`. The same 85 at `e3da9a0e5` passed 82/85. All three prior failures (`fileStatus`, `ThreadDelay001`, `multipleHomeUnits_target-file-path`) recovered. There are 311 residual names on the earlier replay list. Do not deduct replays from the last full 7,744/363 matrix.
+- Two other cases, `NoParent` and `overloadedrecfldsfail02`, passed on the older 85-case run and failed on the latest one. Both passed in the warm and cold three-case controls. Under `hot/history91`, seeding each resident worker with constructors B, MkR, C, MkS reproduced the expected order. Seeding C, MkS, B, MkR reversed the later diagnostics on both installations, byte for byte. The order of previously interned names matters. Preserve both failures. No stderr or expectation changes.
+- Snapshot #71 started on Darwin 4 (GraalVM) and 5 (Temurin) at the same revision. Darwin 3 started the first full Temurin shard concurrently. Launch the remaining shards from `full75/on45` after both NoFib harvests. Evidence and bounded drivers live in `/private/var/tmp/astra70-f69a7022a/{s71,full75}`. The full matrix and dashboard remain unchanged until validated receipts arrive. GraalVM Pixel stays paused.
+- The separate GHC API closure trial at `74cd6444d` passed 36 focused tests. Honoring GHC2021 and the pinned default extensions cut compiler module refusals from 17 to 9. Generation still fails closed and is excluded from the measured build.
+- The installed alias check requires the full preflight GHC-29235 with both argv spellings. Native GHC instead normalizes the second spelling and keeps the names on one line. The earlier and current unified builds produced the same two-line list. The loop check now compares numeric bytecode offsets. The corrected Temurin subset passed 8/8. The GraalVM installed suite passed 114/114.
+- Use a private temporary directory per worker and per test. A discarded scratch version of the time fixture attempted to remove its temporary parent. Deletion of other temporary files cannot be ruled out. The scoped fixture passed the sibling-sentinel check. The timezone downcall now passes a pointer to the timestamp after an early sandboxed prototype crashed both VMs. The corrected runtime passed 39 checks per VM.
+
+## Temurin replay and performance isolation (2026-12-19)
+
+- Local master `5a069f9fc` restores single-unit CPP scope and graph identity, emits the requested Cmm from STG, forwards `-fno-safe-haskell` and provides pinned `System.Info`. The compiler options, frontend, adapter and supplemental closure match the `e3da9a0e5` trial. That trial also contains experimental code generation outside this master revision.
+- The resident `scripts/pixel.sh temurin-jar@e3da9a0e58825affd10612e4d01508391231272e normal` selection with six threads passed 82/82 with zero framework failures. JUnit exactly matched all requested names. The nine recoveries relative to the 323-case list were `T14373` and variants a–d, `T24264`, `SafeIgnore`, `SystemInfoTest` and `multipleHomeUnits_cpp`. This leaves 314 on the replay list. The official full run remains 7,744 passes and 363 failures. GraalVM Pixel stays paused. Installed tests passed 58/58 per JVM.
+- Evidence under `/private/var/tmp/astra70-f69a7022a` includes `hot/delta109`, `hot/unconfirmed109.request`, `hot/batch67-final-*.log` and `five/{ab67,isol70}/inputs.json`. The 62 timed daemon responses spent 380.352 s in the compiler, 191.188 s queued and 15.911 s on epoch checks in aggregate. These totals overlap across threads.
+- The first combined trial is held back. On Linux-9, six reversed-order pairs of tail-sum gave 1.0229 Temurin and 0.9521 GraalVM warm time after / before relative to `b38981b71`, and 1.2305 and 0.9459 relative to the earlier `e4167d8d3` baseline. Bytearray time rose to 1.1882 and 1.6038 of the `b38981b71` time across two pairs. The hot nested join gained four word and seven reference parameters. The next trial checks actual capture growth and retains invariant projections across backedges. These exploratory comparisons carry no dashboard credit.
+
 ## Bounded transfers, partial applications and checked C (2026-12-19)
 
 - Local master `5567cebb3` has the production code tested at `920728754`. Only two Haskell check modules and the Nix manifest test differ. The unified stage1 build and ghcd self-check passed. Boot rebuilt from 207 modules plus Panic. The closure archive accepted 478/478 modules. Three installed recursive-join checks passed on each of Temurin and GraalVM. Scratch root for this batch is `/private/var/tmp/astra70-f69a7022a`.
