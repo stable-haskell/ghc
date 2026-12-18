@@ -14214,6 +14214,29 @@ lowerForeignWait ctx env op args reps = case op of
                        "(Lghcjvm/rts/Fiber;J)I" ])
           _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 2, saw "
             ++ show (length args))
+  -- bare ccall safe lseek (int32, int64, int32, void#) -> int64 into
+  -- SafeIoOps.lseekSafe(Fiber,J,J,J)I (ffi017: CInt -> COff -> CInt
+  -- -> IO COff); fd/whence ride the int32 long word lane and the
+  -- offset the int64 lane, and the RTS stages the int64 result in
+  -- f.w[0] under statusTail exactly as read/write above. Only this
+  -- exact conv/safety/label shape enters; the capi unsafe mangled
+  -- twin keeps its generic PosixFdOps leg in 'foreignSeek'.
+  MForeignStatic conv "safe" label True
+    | conv == "ccall" && label == "lseek" -> Just $ do
+        _ <- checkRes ["int64"]
+        case args of
+          [fdArg, offArg, whArg, stArg] -> do
+            _ <- checkState stArg
+            fdOps <- wordOps "fd" "int32" fdArg
+            offOps <- wordOps "offset" "int64" offArg
+            whOps <- wordOps "whence" "int32" whArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ fdOps ++ offOps
+                ++ whOps
+                ++ [ CInvokeStatic "ghcjvm/rts/SafeIoOps" "lseekSafe"
+                       "(Lghcjvm/rts/Fiber;JJJ)I" ])
+          _ -> refuseGen ("foreign-wait lseek arity: want 4, saw "
+            ++ show (length args))
   MForeignStatic conv "safe" label True
     | Just (meth, name) <- lookup (conv, label) safeIoTable -> Just $ do
         _ <- checkRes ["int64"]

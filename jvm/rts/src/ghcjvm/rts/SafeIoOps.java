@@ -183,6 +183,35 @@ public final class SafeIoOps {
     return submitNative(f, new DrainJob((int) fd, terminal));
   }
 
+  // Note [Safe lseek rides the safe-io lane]
+  // `off_t lseek(int fd, off_t offset, int whence)` (the bare
+  // `ccall safe` "lseek" shape, ffi017): the payload is three
+  // scalars and no guest storage is borrowed, so keep the worker
+  // choice closed like the drain job above. A worker runs the
+  // pinned `PosixFdOps.lseek` leg off-capability; a non-negative
+  // result is the new offset and `-1` with the worker-thread
+  // device cell is the ordinary error channel, so the lane's
+  // legacy result/errno settlement applies unchanged. Out-of-lane
+  // fd/whence fault before any park and are never queued.
+  private record SeekJob(int fd, long offset, int whence) implements NativeJob {
+    @Override public long run() {
+      return PosixFdOps.lseek(fd, offset, whence);
+    }
+  }
+
+  public static int lseekSafe(Fiber f, long fd, long offset, long whence) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (fd != (int) fd) {
+      return f.fault(coldAtLane("lseekSafe", "fd", fd));
+    }
+    if (whence != (int) whence) {
+      return f.fault(coldAtLane("lseekSafe", "whence", whence));
+    }
+    return submitNative(f, new SeekJob((int) fd, offset, (int) whence));
+  }
+
   /**
    * One off-capability native job for {@link #submitNative} (See Note [Safe
    * native job rides the safe-io lane]). Implementations capture no {@link
