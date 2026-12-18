@@ -2125,6 +2125,20 @@ public final class Apply {
     return finishSaturated(f, pap, wLen, rLen, true);
   }
 
+  /*
+   * Note [Check direct-call shape before polling]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A saturated PAP can have more arguments than any scalar entry
+   * accepts. In that case directGuardKnown always declines before
+   * acquiring a grant. Pass a closed gate without taking RtsLock to
+   * read the pending exception queue. That read only decides whether
+   * to allow a direct call. The dispatcher still owns delivery.
+   *
+   * Use the counts after adding the last physical argument. A void
+   * argument contributes no lane. For every supported shape, keep
+   * the poll before resolving a lazy import. The specialization and
+   * register paths retain their existing fuel and lane checks.
+   */
   /**
    * W32B-2a: saturate a two-formal (reference lane plus void) call with the
    * lane argument, consuming the void with zero void-frame push/pop. The
@@ -2138,7 +2152,8 @@ public final class Apply {
     // and one upgrade per saturating step, lent to every probe below.
     int cw = wordCountOf(pap);
     int cr = refCountOf(pap);
-    boolean gateOpen = directGateOpen(f);
+    // See Note [Check direct-call shape before polling].
+    boolean gateOpen = isDirectShape(cw, cr + 1) && directGateOpen(f);
     Info eff = pap.resolvedFun();
     int direct = tryDirectRefKnown(f, pap, arg, cw, cr, eff, gateOpen);
     if (direct != Integer.MIN_VALUE) {
@@ -2161,7 +2176,8 @@ public final class Apply {
     // and one upgrade per saturating step, lent to every probe below.
     int cw = wordCountOf(pap);
     int cr = refCountOf(pap);
-    boolean gateOpen = directGateOpen(f);
+    // See Note [Check direct-call shape before polling].
+    boolean gateOpen = isDirectShape(cw + 1, cr) && directGateOpen(f);
     Info eff = pap.resolvedFun();
     int direct = tryDirectWordKnown(f, pap, arg, cw, cr, eff, gateOpen);
     if (direct != Integer.MIN_VALUE) {
