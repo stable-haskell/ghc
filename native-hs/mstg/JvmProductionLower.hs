@@ -4356,10 +4356,10 @@ data GenSt = GenSt
   , gsSlotKinds :: [(Int, SlotType)]
   , gsLabels :: Int
   , gsCheckedCUsed :: Bool
-  -- | @(label, words, refs)@ of the block 'emitBody' is lowering,
+  -- | @(label, words, refs, linkExits)@ of the block 'emitBody' is lowering,
   -- when eligible for a same-block backedge (see Note [Same-block
   -- tail backedges]).  Cleared by 'withBody' everywhere else.
-  , gsCurrentBlock :: Maybe (Int, Int, Int)
+  , gsCurrentBlock :: Maybe (Int, Int, Int, Bool)
   -- | Fused word-carry multi-case lowering enabled for the body
   -- attempt in flight (see Note [Fused word-carry size fallback] at
   -- 'withBody').  True except inside a size-fallback retry.
@@ -4509,7 +4509,7 @@ isSelfEntryLabel name = case stripPrefix "bent" name of
 
 -- | Mark the body being lowered as block @(label, words, refs)@
 -- for same-block tail transfers, restoring the enclosing mark.
-withCurrentBlock :: (Int, Int, Int) -> GenM a -> GenM a
+withCurrentBlock :: (Int, Int, Int, Bool) -> GenM a -> GenM a
 withCurrentBlock cur (GenM run) = GenM (\st ->
   case run (st { gsCurrentBlock = Just cur }) of
     Left why -> Left why
@@ -5262,7 +5262,7 @@ emitBody ctx localWorker cb = do
       lowerOnce elig = do
         (ops0, kinds) <- withBodyGen (instanceBase nw nr)
           (if elig
-             then withCurrentBlock (label, nw, nr) (lowerTail ctx env body (cbRes cb))
+             then withCurrentBlock (label, nw, nr, True) (lowerTail ctx env body (cbRes cb))
              else lowerTail ctx env body (cbRes cb))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
@@ -5520,6 +5520,19 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
       transfer <- lowerTail ctx env scrutE ResR
       pure (prelude ++ transfer)
 
+-- Note [Compact exits from settled loops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A direct sibling call in a loop exit adds another grant sequence,
+-- parameter snapshots and a fallback. Its extra locals must be reset
+-- on every backedge even when the exit is never taken. In a speculative
+-- settled arm only link the backedge. Use the ordinary checked transfer
+-- for sibling calls, including its fuel debit and scheduler bounce.
+-- The arm is retained only if it actually loops. withCurrentBlock
+-- restores the enclosing policy before the regular fallback is emitted,
+-- and withBody clears the mark for each new continuation.
+--
+-- See Note [Already-evaluated Con case shortcut].
+
 -- Note [Already-evaluated Con case shortcut]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'lowerRefCase' always forces an 'MVar' scrutinee through a
@@ -5563,15 +5576,17 @@ evaluatedConHit :: MCtx -> LEnv -> MstgIdent -> MstgBinder
               -> ResShape -> Int -> GenM [COp]
 evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
   case gsCurrentBlock st0 of
-    Just (cur, _, _) -> case evaluatedConShape ctx env v binder dataAlts defBody of
-      Just (row, binders, body) -> hit st0 cur row binders body
+    Just (cur, nw, nr, _) -> case evaluatedConShape ctx env v binder dataAlts defBody of
+      Just (row, binders, body) -> hit st0 (cur, nw, nr, False) row binders body
       Nothing -> Right ([], st0)
     Nothing -> Right ([], st0)
   where
-    hit st0 cur row binders body = case runGenM allocs st0 of
+    hit st0 mark@(cur, _, _, _) row binders body = case runGenM allocs st0 of
       Left _ -> Right ([], st0)
       Right ((tagSlot, cSlot, lFb), st1) ->
-        case runGenM (lowerTail ctx (envArm binders cSlot) body res) st1 of
+        -- See Note [Compact exits from settled loops].
+        case runGenM (withCurrentBlock mark
+              (lowerTail ctx (envArm binders cSlot) body res)) st1 of
           Right (armOps, st2)
             | selfEntryLabel cur `elem` [t | CGoTo t <- armOps] ->
                 Right ( schedGate tagSlot cSlot lFb
@@ -24913,7 +24928,7 @@ lowerCallTail ctx env callee args res = do
       cur <- GenM (\st -> Right (gsCurrentBlock st, st))
       contElig <- GenM (\st -> Right (gsContElig st, st))
       let selfLoop = null guardOps && case (callee, cur) of
-            (CalLabel lab _ _ _ _, Just (cl, cw, cr)) ->
+            (CalLabel lab _ _ _ _, Just (cl, cw, cr, _)) ->
               lab == cl && nw == cw && nr == cr
             _ -> False
           -- See Note [Cross-block direct tail links] below: a
@@ -24922,8 +24937,8 @@ lowerCallTail ctx env callee args res = do
           -- result shape links directly on a bounded-tail grant.
           crossDirect = null guardOps && res == want
             && case (callee, cur) of
-              (CalLabel lab _ _ _ _, Just (cl, _, _)) ->
-                lab /= cl && linkedDirectCallee lab nw nr argReps want
+              (CalLabel lab _ _ _ _, Just (cl, _, _, linkExits)) ->
+                linkExits && lab /= cl && linkedDirectCallee lab nw nr argReps want
               _ -> False
           -- See Note [Continuation direct tail links] below: the
           -- same link from a post-pop return-continuation remainder
@@ -25124,7 +25139,27 @@ lowerCallTail ctx env callee args res = do
     -- Transfer: snapshot every actual into a fresh temporary first,
     -- then commit the temporaries to the @$direct@ parameter slots,
     -- so a swap such as @go b a@ never observes a half-committed
-    -- parameter vector.  The loop branches to 'selfEntryLabel' only
+    -- parameter vector.  Fast locals (profile53: the @b13$direct@
+    -- self-loop at 94% Temurin \/ 39% Graal self samples; its word
+    -- actuals are single loads of already-computed expression
+    -- slots and its reference actuals single loads of capture
+    -- slots): an actual that is exactly the load of its own
+    -- parameter slot emits nothing (only when no actual stores
+    -- either slot of that long, else it snapshots like any other
+    -- unproved actual), and an actual proved pure by positive
+    -- allowlist commits directly during the commit phase -- it is
+    -- exactly one op: a load of a stable local of the lane's kind
+    -- or a constant, where stable means neither slot (for a long)
+    -- is a parameter slot (commits store those) or stored by any
+    -- actual (one touched-slot set for the whole transfer;
+    -- snapshots store only fresh temporaries), so such an actual
+    -- reads the same values in either phase and the
+    -- parallel-assignment semantics above is unchanged.  Every
+    -- other actual snapshots exactly as before, so no allocation,
+    -- call, field or array access, throwing arithmetic, store,
+    -- conversion or branch inside an actual can move after a later
+    -- actual's snapshot or commit.  The loop branches to
+    -- 'selfEntryLabel' only
     -- on a @Fiber.tryEnterBoundedTail()@ grant, asked only when
     -- @fuel > 1@ and every dispatcher-read leg is clear: @checking@
     -- off, @pollFlags@ zero, @raised@ null, @deliveringAsync@ clear,
@@ -25156,19 +25191,73 @@ lowerCallTail ctx env callee args res = do
     -- stack and the same committed parameter locals, and no local is
     -- first written on only some predecessor path.
     selfLoopTransfer lab nw wops rops next = do
-      wTemps <- mapM (\_ -> freshSlot SLong) wops
-      rTemps <- mapM (\_ -> freshSlot SRef) rops
+      -- Per-actual plan @(isIdentity, mTemp)@: identity emits
+      -- nothing; @Just t@ snapshots into fresh temporary @t@ then
+      -- commits; @(False, Nothing)@ commits directly (see the
+      -- fast-locals paragraph in the note above).
+      let allOps = concat (wops ++ rops)
+          storedSlots op = case op of
+            CStoreLong s -> [s, s + 1]
+            CStoreInt s -> [s]
+            CStoreRef s -> [s]
+            _ -> []
+          -- One touched-slot set for the whole transfer: every
+          -- parameter slot, both slots of each word parameter.
+          paramSet = Set.fromList
+            ([s | i <- [0 .. nw - 1]
+                , s <- [wParamSlot i, wParamSlot i + 1]]
+             ++ [rParamSlot nw j | j <- [0 .. length rops - 1]])
+          storedSet = Set.fromList (concatMap storedSlots allOps)
+          untouched s = Set.notMember s paramSet
+            && Set.notMember s storedSet
+          stableLong s = untouched s && untouched (s + 1)
+          identityLong i s = s == wParamSlot i
+            && Set.notMember s storedSet
+            && Set.notMember (s + 1) storedSet
+          identityRef j s = s == rParamSlot nw j
+            && Set.notMember s storedSet
+          -- Positive proof only: exactly one op, a pure operand
+          -- of this lane's kind -- a load of a stable local or a
+          -- constant.  Any other actual snapshots in its original
+          -- position, unmoved.
+          planSlotLong i ops = case ops of
+            [CLoadLong s]
+              | identityLong i s -> pure (True, Nothing)
+              | stableLong s -> pure (False, Nothing)
+            [CPushLong _] -> pure (False, Nothing)
+            _ -> (\t -> (False, Just t)) <$> freshSlot SLong
+          planSlotRef j ops = case ops of
+            [CLoadRef s]
+              | identityRef j s -> pure (True, Nothing)
+              | untouched s -> pure (False, Nothing)
+            [CNull] -> pure (False, Nothing)
+            _ -> (\t -> (False, Just t)) <$> freshSlot SRef
+      wPlans <- mapM (\(i, ops) -> planSlotLong i ops) (zip [0 ..] wops)
+      rPlans <- mapM (\(j, ops) -> planSlotRef j ops) (zip [0 ..] rops)
       lBail <- freshLabel "sbail"
-      let snap = concat [ops ++ [CStoreLong t] | (ops, t) <- zip wops wTemps]
-              ++ concat [ops ++ [CStoreRef t] | (ops, t) <- zip rops rTemps]
-          commit = concat [[CLoadLong t, CStoreLong (wParamSlot i)]
-                           | (i, t) <- zip [0 ..] wTemps]
-                ++ concat [[CLoadRef t, CStoreRef (rParamSlot nw j)]
-                           | (j, t) <- zip [0 ..] rTemps]
-          paramW = [[CLoadLong (wParamSlot i)] | i <- [0 .. length wTemps - 1]]
-          paramR = [[CLoadRef (rParamSlot nw j)] | j <- [0 .. length rTemps - 1]]
+      let snapOf store ops plan = case snd plan of
+            Just t -> ops ++ [store t]
+            Nothing -> []
+          commitW = concatMap (\((i, ops), plan) -> case plan of
+              (True, _) -> []
+              (_, Just t) -> [CLoadLong t, CStoreLong (wParamSlot i)]
+              (False, Nothing) -> ops ++ [CStoreLong (wParamSlot i)])
+            (zip (zip [0 ..] wops) wPlans)
+          commitR = concatMap (\((j, ops), plan) -> case plan of
+              (True, _) -> []
+              (_, Just t) -> [CLoadRef t, CStoreRef (rParamSlot nw j)]
+              (False, Nothing) -> ops ++ [CStoreRef (rParamSlot nw j)])
+            (zip (zip [0 ..] rops) rPlans)
+          snap = concatMap (\(ops, p) -> snapOf CStoreLong ops p)
+                     (zip wops wPlans)
+              ++ concatMap (\(ops, p) -> snapOf CStoreRef ops p)
+                     (zip rops rPlans)
+          paramW = [[CLoadLong (wParamSlot i)]
+                    | i <- [0 .. length wops - 1]]
+          paramR = [[CLoadRef (rParamSlot nw j)]
+                    | j <- [0 .. length rops - 1]]
       bail <- fuelChecked (laneStores paramW paramR ++ next)
-      pure (snap ++ commit
+      pure (snap ++ commitW ++ commitR
         ++ tailGuards lBail
         ++ [CGoTo (selfEntryLabel lab), CLabel lBail]
         ++ bail)

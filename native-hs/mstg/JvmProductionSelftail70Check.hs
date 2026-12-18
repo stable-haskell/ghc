@@ -193,6 +193,31 @@ loopControl = funBind "loopD" [intP aId, refP rId] ["int"]
   (conCase True (MVar wId))
 loopPositive = funBind "loopP" [intP aId, refP rId] ["int"]
   (conCase False (MApp loopPId [MVarArg wId, MVarArg sId]))
+-- A computed word passed back with the original reference
+-- should have the same local footprint as returning that word.
+-- The scrutinee arithmetic uses the admitted \"+#\" spelling
+-- ('primopArity'\/'primopOps' in 'JvmProductionLower'): the
+-- case binder is a stable computed unboxed local (its slot is
+-- neither a parameter slot nor stored by any actual), so the
+-- backedge commits it directly with no snapshot temporary,
+-- exactly the one load the returning control performs.
+-- Keep a mixed-lane swap as the parallel-assignment control.
+computedActual :: Bool -> MstgBind
+computedActual recur = funBind "step" [intP aId, refP rId] ["int"]
+  (MCase (MOp (MPrimOp "+#") [MVarArg aId, lit3] [MstgRep "int"] Nothing)
+    (intP wId) (MPrimAlt (MstgRep "int"))
+    [MstgAlt MDefaultAlt []
+       (if recur then MApp (top "v" "step") [MVarArg wId, MVarArg rId]
+        else MVar wId)])
+go2Twin :: MstgBind
+go2Twin = funBind "go2" [intP aId, refP rId] ["lifted"] (MVar rId)
+swapMixedId :: MstgIdent
+swapMixedId = top "v" "loopSW"
+swapMixedBind, swapMixedControl :: MstgBind
+swapMixedBind = funBind "loopSW" [intP aId, intP bId, refP rId] ["int"]
+  (MApp swapMixedId [MVarArg bId, MVarArg aId, MVarArg rId])
+swapMixedControl = funBind "loopSW" [intP aId, intP bId, refP rId] ["int"]
+  (MVar aId)
 -- After lambda lifting the exit join is an ordinary sibling top.
 -- Its saturated exit call must coexist with the loop backedge, but
 -- it cannot by itself be evidence for an in-place loop.
@@ -436,6 +461,11 @@ sameDirectLocals :: Either String ProductionProgram
 sameDirectLocals a b = case (directLocals a, directLocals b) of
   (Just x, Just y) -> x == y
   _ -> False
+moreDirectLocals :: Either String ProductionProgram
+                 -> Either String ProductionProgram -> Bool
+moreDirectLocals a b = case (directLocals a, directLocals b) of
+  (Just x, Just y) -> x > y
+  _ -> False
 -- Grant order in one code array: a getfield of Fiber.fuel
 -- (the read-only fuel>1 precheck) precedes an invokevirtual
 -- of Fiber.tryEnterBoundedTail()Z, which precedes a backward
@@ -522,6 +552,21 @@ methodSingleDebit fuels tails code =
         spents = [ j | j <- [d + 1 .. length code - 2]
                      , isByte code j 7, isByte code (j + 1) 172 ]
     _ -> False
+-- Count grants in the entry method only. The fallback continuation
+-- can still link a sibling independently of this settled arm.
+entryGrants :: String -> Either String ProductionProgram -> Maybe Int
+entryGrants name (Right prog) =
+  case [ length [i | i <- [0 .. length code - 3], isByte code i 182
+                   , u2IsIn code (i + 1) targets]
+       | (_, raw) <- prodClasses prog
+       , let bytes = map fromIntegral (BS.unpack raw)
+       , Just (_, targets, _) <- [parseClass bytes]
+       , Just (Decoded _ methods) <- [decodeClass bytes]
+       , (method, _, code) <- methods, method == name ] of
+    [n] -> Just n
+    _ -> Nothing
+entryGrants _ (Left _) = Nothing
+
 grantInProg :: Either String ProductionProgram -> Bool
 grantInProg (Right prog) = any ok
   [ (fuels, tails, code) | (_, raw) <- prodClasses prog
@@ -599,6 +644,15 @@ checks =
   , ("-wordonly-swap-no-backedge",
       both rightB (both noLoop noBackedgeInProg)
         (runTops [goSwap, entryCall]))
+  , ("R-settled-loop-grants-only-the-backedge",
+      entryGrants "b0$direct" (runTopsC [mkWCon] [withExit True, liftedExit])
+        == Just 1)
+  , ("+sibling-declared-first-keeps-one-grant",
+      entryGrants "b1$direct" (runTopsC [mkWCon] [liftedExit, withExit True])
+        == Just 1)
+  , ("-declined-settled-arm-emits-no-entry-grant",
+      entryGrants "b0$direct" (runTopsC [mkWCon] [withExit False, liftedExit])
+        == Just 0)
   , ("R-self-arm-with-lifted-exit",
       both rightB (both (has "unwrapIfCon") backedgeInProg)
         (runTopsC [mkWCon] [withExit True, liftedExit]))
@@ -618,6 +672,22 @@ checks =
   , ("-con-default-case-no-gated-hit",
       both rightB (lacks "unwrapIfCon")
         (runTopsC [mkWCon] [loopControl]))
+  , ("R-computed-word-backedge-no-extra-locals",
+      both rightB (\r -> loopArm r && backedgeInProg r
+        && sameDirectLocals r (runTops [computedActual False]))
+        (runTops [computedActual True]))
+  , ("-field-projection-is-not-a-stable-local",
+      both rightB (\r -> loopArm r && backedgeInProg r
+        && moreDirectLocals r (runTopsC [mkWCon] [loopDecline]))
+        (runTopsC [mkWCon] [loopPositive]))
+  , ("+identity-word-ref-no-extra-locals",
+      both rightB (\r -> loopArm r
+        && sameDirectLocals r (runTops [go2Twin]))
+        (runTops [go2Bind]))
+  , ("-swap-mixed-ref-snapshots",
+      both rightB (\r -> loopArm r
+        && moreDirectLocals r (runTops [swapMixedControl]))
+        (runTops [swapMixedBind]))
   ]
 main :: IO ()
 main = do
