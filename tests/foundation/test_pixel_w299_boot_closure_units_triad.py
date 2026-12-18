@@ -38,10 +38,12 @@ REGRESSION_CASES = {
 # ship real closure specs (test_closure_wave30_th_parsec_leaves_triad),
 # so those modules left DROPPED. The pinned GHCi data modules now use
 # the real ghc-boot SizedSeq. Compiler internals remain excluded.
+# ZonedTime now supplies `$fShowUTCTime`
+# (ThreadDelay001), so its chain now ships closure specs (see
+# test_closure_zoned_time_triad).
 DROPPED = [
     "GHC.Data.FastString", "GHC.Iface.Ext.Types", "GHC.Parser.String",
     "Data.Time.Format.Parse",
-    "Data.Time.LocalTime.Internal.ZonedTime",
 ]
 
 

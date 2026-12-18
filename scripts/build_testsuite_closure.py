@@ -656,6 +656,20 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("ghc-heap-9.14_GHC.Exts.Stack.jstg.json", '"name":"stackFrameSize"'),
         ("ghc-heap-9.14_GHC.Exts.Heap.ProfInfo.PeekProfInfo_ProfilingEnabled.jstg.json", '"name":"peekStgTSOProfInfo"'),
     ],
+    # `time-1.15`: `ThreadDelay001` refused `unknown callee
+    # $fShowUTCTime` -- the orphan `Show UTCTime` instance DFun lives
+    # in `Data.Time.LocalTime.Internal.ZonedTime` (pinned tarball),
+    # not in `...Clock.Internal.UTCTime` (which derives no Show), and
+    # ZonedTime was in the excluded LocalTime-completion set. Markers
+    # name the refused DFun and the source-defined wrappers its chain
+    # needs (`utcToLocalTime` in LocalTime, `getTimeZone` in Foreign);
+    # a stale partial LocalTime batch trips the whole-unit rebuild.
+    "time-1.15": [
+        ("time-1.15_Data.Time.LocalTime.Internal.ZonedTime.jstg.json", '"name":"$fShowUTCTime"'),
+        ("time-1.15_Data.Time.LocalTime.Internal.CalendarDiffTime.jstg.json", '"name":"$fEqCalendarDiffTime"'),
+        ("time-1.15_Data.Time.LocalTime.Internal.LocalTime.jstg.json", '"name":"utcToLocalTime"'),
+        ("time-1.15_Data.Time.LocalTime.Internal.Foreign.jstg.json", '"name":"getTimeZone"'),
+    ],
 }
 
 # Bare `-package <name>` (testsuite flag) -> closure unit id, for the
@@ -2568,8 +2582,9 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # the `clock_gettime`/`clock_getres` foreign imports stay foreign
     # calls in the emitted JSTG. `CTimeval` is SystemTime's
     # no-`clock_gettime` CPP sibling, specced for the full unit
-    # closure. Still excluded: the Format/umbrella/TAI/
-    # LocalTime completion modules (see UTCDiff note below).
+    # closure. Still excluded: the Format/umbrella/TAI modules and
+    # the LocalTime umbrella modules (see UTCDiff note below); the
+    # ZonedTime chain below is in (it defines `$fShowUTCTime`).
     ("time-1.15_Data.Format.jstg.json", "time-1.15", "libraries/time", "Data.Format"),
     ("time-1.15_Data.Time.Calendar.CalendarDiffDays.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.CalendarDiffDays"),
     ("time-1.15_Data.Time.Calendar.Days.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Days"),
@@ -2601,6 +2616,16 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("time-1.15_Data.Time.Format.Parse.Class.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Parse.Class"),
     ("time-1.15_Data.Time.LocalTime.Internal.TimeOfDay.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeOfDay"),
     ("time-1.15_Data.Time.LocalTime.Internal.TimeZone.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeZone"),
+    # `ThreadDelay001`: `$fShowUTCTime` (the orphan
+    # `instance Show UTCTime`) is defined in ZonedTime, whose
+    # same-unit chain is Foreign (`getTimeZone`, used by
+    # `getZonedTime`), LocalTime (`utcToLocalTime`, `$fShowLocalTime`)
+    # and CalendarDiffTime (LocalTime's import). All four ride this
+    # batch; their remaining imports are already spec'd above.
+    ("time-1.15_Data.Time.LocalTime.Internal.ZonedTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.ZonedTime"),
+    ("time-1.15_Data.Time.LocalTime.Internal.LocalTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.LocalTime"),
+    ("time-1.15_Data.Time.LocalTime.Internal.Foreign.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.Foreign"),
+    ("time-1.15_Data.Time.LocalTime.Internal.CalendarDiffTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.CalendarDiffTime"),
     # ThreadDelay001 and fileStatus import diffUTCTime.
     ("time-1.15_Data.Time.Clock.Internal.UTCDiff.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.UTCDiff"),
     # directory-1.3.10.0 (out-of-tree batch, W268-03 completed): every

@@ -26,8 +26,13 @@ CHAIN = ["Data.Time.Clock.POSIX", "Data.Time.Clock.System",
          "Data.Time.Clock.Internal.SystemTime",
          "Data.Time.Clock.Internal.CTimespec",
          "Data.Time.Clock.Internal.CTimeval"]
+# ZonedTime left the excluded set -- it defines the orphan
+# `$fShowUTCTime` ThreadDelay001 needs (see
+# test_closure_zoned_time_triad.py); its Foreign/
+# LocalTime/CalendarDiffTime chain rides the same batch. The
+# umbrella/TAI modules below stay specless.
 EXCLUDED = ["Data.Time.Clock.TAI", "Data.Time", "Data.Time.Clock",
-            "Data.Time.Format", "Data.Time.LocalTime.Internal.ZonedTime"]
+            "Data.Time.Format"]
 def time_specs():
     return [s for s in closure.CLOSURE_SPECS if s[1] == UNIT]
 def tarball_path():
