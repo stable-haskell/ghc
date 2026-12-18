@@ -15,7 +15,7 @@ env parity (LANG/GHCRTS kept, injection stripped), execve argv0.
 Negative: unsupported-but-valid controls (-N4, in-range -H,
 bare --eventlog-flush-interval, GHCRTS -T) still refuse exit 2.
 """
-import io, os, sys, tempfile, unittest, zipfile
+import io, os, sys, tempfile, unittest, warnings, zipfile
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -128,6 +128,136 @@ class W304(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(err, "T9839_01: bad value for "
                               "--eventlog-flush-interval\n")
+
+
+
+MARKER = "META-INF/ghc-jvm-rts-options"
+ARGS = ["+RTS", "-G2", "-RTS", "arg1", "--RTS", "+RTS", "arg2"]
+
+
+def marker(policy, payload=b""):
+    return b"GHCRTS1\n" + policy.encode() + b"\n" + payload + b"\n"
+
+
+class LinkedHarness(Harness):
+    def __init__(self, markers):
+        super().__init__("T12870")
+        stage = self.root / "goal0037/stage1/ghc"
+        stage.parent.mkdir(parents=True)
+        stage.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 32)
+        stage.chmod(0o755)
+        self.legacy_env = self.env
+        self.prod_env = {w.COMPILER_ENV: str(stage), w.EXE_GHC_ENV: str(stage),
+                         w.BACKEND_DRIVER_ENV: w.BACKEND_DRIVER_EXE_GHC,
+                         "JAVA_HOME": str(self.root / "jdk")}
+        with warnings.catch_warnings(), zipfile.ZipFile(self.target, "a") as jar:
+            warnings.filterwarnings("ignore", "Duplicate name:", UserWarning)
+            for raw in markers:
+                jar.writestr(MARKER, raw)
+
+    def run_main(self, args, env):
+        with mock.patch.object(w.zipfile, "ZipFile", wraps=zipfile.ZipFile) as opened:
+            rc, err, seen, _ = super().run_main(args, env)
+        return rc, err, seen, [call.args[0] for call in opened.call_args_list]
+
+    @staticmethod
+    def after_jar(seen):
+        argv = seen["argv"]
+        return argv[argv.index("-jar") + 2:]
+
+    @staticmethod
+    def rts_props(seen):
+        return [a for a in seen["argv"] if a.startswith("-Dghcjvm.rts.")]
+
+
+class T12870ProductionTriad(unittest.TestCase):
+    def harness(self, markers=()):
+        h = LinkedHarness(markers)
+        self.addCleanup(h.cleanup)
+        return h
+
+    def test_regression_locked_policies_verbatim_on_production(self):
+        for policy in ("none", "some", "ignore", "ignoreAll"):
+            with self.subTest(policy=policy):
+                h = self.harness([marker(policy)])
+                rc, err, seen, opens = h.run_main(
+                    ARGS, {**h.prod_env, "GHCRTS": "-K1m"})
+                self.assertEqual(rc, "exec", err)
+                self.assertEqual(h.after_jar(seen), ARGS)
+                self.assertEqual(seen["env"]["GHCRTS"], "-K1m")
+                self.assertEqual(h.rts_props(seen), [])
+                self.assertEqual(opens, [str(h.target)])
+
+    def test_regression_rts_terminator_retained_on_production(self):
+        self.assertEqual(w.translate_rts_args(ARGS),
+                         ([], ["arg1", "+RTS", "arg2"]))
+        for markers in ((), [marker("all")]):
+            with self.subTest(markers=len(markers)):
+                h = self.harness(markers)
+                rc, err, seen, opens = h.run_main(ARGS, h.prod_env)
+                self.assertEqual(rc, "exec", err)
+                self.assertEqual(h.after_jar(seen),
+                                 ["arg1", "--RTS", "+RTS", "arg2"])
+                self.assertEqual(opens, [str(h.target)])
+
+    def test_terminator_inside_bracket_and_max_payload(self):
+        h = self.harness([marker("all", b"-G2" + b" " * 16381)])
+        args = ["+RTS", "-G2", "--RTS", "+RTS", "arg2"]
+        rc, err, seen, opens = h.run_main(args, h.prod_env)
+        self.assertEqual(rc, "exec", err)
+        self.assertEqual(h.after_jar(seen), args[2:])
+        self.assertEqual(opens, [str(h.target)])
+
+    def test_positive_production_all_translation_and_ghcrts_precedence(self):
+        h = self.harness([marker("all")])
+        rc, _, seen, _ = h.run_main(["+RTS", "-K2m", "-RTS", "x"],
+                                    {**h.prod_env, "GHCRTS": "-K1m"})
+        self.assertEqual(rc, "exec")
+        self.assertEqual(h.rts_props(seen),
+                         ["-Dghcjvm.rts.stackLimit=262144"])
+        self.assertEqual(h.after_jar(seen), ["x"])
+
+    def test_positive_legacy_route_unchanged(self):
+        for markers in ((), [marker("ignoreAll")]):
+            with self.subTest(markers=len(markers)):
+                h = self.harness(markers)
+                rc, err, seen, opens = h.run_main(ARGS, h.legacy_env)
+                self.assertEqual(rc, "exec", err)
+                self.assertEqual(h.after_jar(seen), ["arg1", "+RTS", "arg2"])
+                self.assertEqual(opens, [str(h.target)])
+
+    def test_negative_malformed_duplicate_oversized_marker_refuses(self):
+        cases = {
+            "bogus-policy": [marker("bogus")],
+            "blank-payload": [b"GHCRTS1\nall\n  \n"],
+            "non-ascii": [marker("all", b"\xff")],
+            "extra-byte": [marker("all", b"x" * 16385)],
+            "bad-magic": [b"GHCRTS2\nall\n\n"],
+            "duplicate": [marker("ignoreAll"), marker("ignoreAll")],
+            "oversized": [marker("all", b"-G3" + b" " * 16400)],
+        }
+        for name, markers in cases.items():
+            with self.subTest(case=name):
+                h = self.harness(markers)
+                rc, err, seen, _ = h.run_main(ARGS, h.prod_env)
+                self.assertEqual(rc, 2)
+                self.assertIn("UNSUPPORTED", err)
+                self.assertEqual(seen, {})
+
+    def test_negative_diagnostic_precedence_preserved(self):
+        h = self.harness([marker("bogus")])
+        # RTS bracket error wins over the deferred marker refusal.
+        rc, err, seen, _ = h.run_main(["+RTS", "-M1m", "-RTS"], h.prod_env)
+        self.assertEqual(rc, 2)
+        self.assertIn("-M1m", err)
+        self.assertEqual(seen, {})
+        # Production-java binding error wins over the marker refusal.
+        bad = {**h.prod_env, "JAVA_HOME": str(h.root / "missing-jdk")}
+        rc, err, seen, _ = h.run_main([], bad)
+        self.assertEqual(rc, 2)
+        self.assertIn("JAVA_HOME", err)
+        self.assertEqual(seen, {})
+
 
 if __name__ == "__main__":
     unittest.main()

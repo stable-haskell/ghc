@@ -506,6 +506,28 @@ PRIM_BOUNDS_MARKER = "META-INF/ghc-jvm-check-prim-bounds"
 PRIM_BOUNDS_MARKER_BYTES = b"check-prim-bounds\n"
 PRIM_BOUNDS_PROPERTY = "-Dghcjvm.checkPrimBounds=true"
 
+# Match JarMain's three LF-terminated ASCII fields. Bound the read by
+# the longest header and 16 KiB payload before inspecting the bytes.
+RTS_OPTIONS_MARKER = "META-INF/ghc-jvm-rts-options"
+_RTS_OPTIONS_MAX_BYTES = len(b"GHCRTS1\nignoreAll\n\n") + 16384
+_RTS_OPTIONS = re.compile(
+    rb"GHCRTS1\n(all|some|none|ignore|ignoreAll)\n([\t -~]{0,16384})\n")
+
+
+def _baked_rts_policy(jar: zipfile.ZipFile, count: int) -> str | None:
+    if count == 0:
+        return None
+    if count != 1:
+        raise Refused("duplicate baked RTS options marker; refusing")
+    info = jar.getinfo(RTS_OPTIONS_MARKER)
+    if info.file_size > _RTS_OPTIONS_MAX_BYTES:
+        raise Refused("oversized baked RTS options entry; refusing")
+    match = _RTS_OPTIONS.fullmatch(jar.read(info))
+    if not match or (match[2] and not match[2].strip()):
+        raise Refused("malformed baked RTS options entry; refusing")
+    return match[1].decode("ascii")
+
+
 # Note [B3 Jar-entry single pass]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Both JAR-entry gates below used ``names.count(...)`` — a full O(N)
@@ -544,14 +566,18 @@ _JAR_MANIFEST = "META-INF/MANIFEST.MF"
 
 
 def _jar_scan(target: str, *, want_manifest: bool,
-              want_marker: bool) -> tuple[str | None, str, list[str]]:
-    """One ZIP open answering the manifest and/or prim-bounds gates.
+              want_marker: bool, want_baked_rts: bool = False,
+              ) -> tuple[str | None, str, list[str], str | None]:
+    """One ZIP open answering the manifest/prim-bounds/baked-RTS gates.
 
-    Returns ``(manifest_text, manifest_state, marker_opts)`` where the
-    state is ``ok``/``absent``/``oversized``/``undecodable`` (text is
-    set only on ``ok``). A present-but-wrong marker raises
-    :class:`Refused` only when ``want_marker``; an unreadable ZIP
-    refuses identically on either gate, as before.
+    Returns ``(manifest_text, manifest_state, marker_opts,
+    baked_policy)`` where the state is
+    ``ok``/``absent``/``oversized``/``undecodable`` (text is
+    set only on ``ok``) and ``baked_policy`` is the validated locked policy or
+    ``None`` when no baked marker is present (or not requested). A
+    present-but-wrong marker raises :class:`Refused` only when the
+    matching ``want_*`` gate is set; an unreadable ZIP refuses
+    identically on either gate, as before.
     """
     try:
         with zipfile.ZipFile(target) as jar:
@@ -570,6 +596,8 @@ def _jar_scan(target: str, *, want_manifest: bool,
                     if jar.read(info) != PRIM_BOUNDS_MARKER_BYTES:
                         raise Refused("check-prim-bounds marker has unexpected bytes; refusing")
                     marker_opts = [PRIM_BOUNDS_PROPERTY]
+            baked_policy = (_baked_rts_policy(jar, counts.get(RTS_OPTIONS_MARKER, 0))
+                            if want_baked_rts else None)
             text: str | None = None
             state = "absent"
             if want_manifest:
@@ -583,7 +611,7 @@ def _jar_scan(target: str, *, want_manifest: bool,
                             state = "ok"
                         except (OSError, RuntimeError, UnicodeError):
                             state = "undecodable"
-            return text, state, marker_opts
+            return text, state, marker_opts, baked_policy
     except Refused:
         raise
     except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, UnicodeError) as exc:
@@ -639,7 +667,7 @@ def check_target(target: str) -> None:
     if not target or "\0" in target or not Path(target).is_file():
         raise Refused("target must be the existing produced packaged JAR")
     # See Note [W276 single-pass JAR scan].
-    text, state, _ = _jar_scan(target, want_manifest=True, want_marker=False)
+    text, state, _, _ = _jar_scan(target, want_manifest=True, want_marker=False)
     _require_manifest(text, state)
 
 
@@ -1064,7 +1092,9 @@ def _h_usage_error(flag: str) -> RtsUsageError | None:
     return None
 
 
-def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
+def translate_rts_args(args: Sequence[str], *,
+                       keep_rts_terminator: bool = False,
+                       ) -> tuple[list[str], list[str]]:
     """Map ``+RTS ... -RTS`` profiling controls onto JVM launch options.
 
     Returns ``(jvm_opts, prog_args)``. ``-p``/``-prof`` arms
@@ -1097,6 +1127,9 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     ends it while passing through itself. Markers after ``--`` are
     ordinary arguments and pass through unchanged. Pure and
     unit-testable.
+
+    Keep the terminator when JarMain parses the remaining arguments
+    again. Otherwise a literal +RTS after --RTS reopens the bracket.
     """
     jvm_opts: list[str] = []
     prog_args: list[str] = []
@@ -1113,6 +1146,8 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
         if tok != "+RTS":
             if tok == "--RTS":
                 # Final terminator: everything after is a program arg.
+                if keep_rts_terminator:
+                    prog_args.append(tok)
                 prog_args.extend(argv[i:])
                 break
             if tok == "-RTS":
@@ -1217,6 +1252,8 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
         if end >= n:
             break
         if argv[end] == "--RTS":
+            if keep_rts_terminator:
+                prog_args.append(argv[end])
             prog_args.extend(argv[end + 1:])
             break
         if argv[end] == "--":
@@ -1276,6 +1313,8 @@ def _merge_rts_opts(base: Sequence[str],
 
 def _rts_opts_for_invocation(env: Mapping[str, str],
                              program_args: Sequence[str],
+                             *,
+                             baked_policy: str | None = None,
                              ) -> tuple[list[str], list[str]]:
     """Validate GHCRTS first, then the command-line bracket.
 
@@ -1285,9 +1324,21 @@ def _rts_opts_for_invocation(env: Mapping[str, str],
     error even when the command line would later override the
     same property. Translating in that order preserves both
     the error precedence and the later-source-wins merge.
+
+    A restrictive linked policy
+    (``none``/``some``/``ignore``/``ignoreAll``) opts out of
+    wrapper translation entirely. JarMain needs the original argv
+    and GHCRTS to enforce the linked policy, including refusal.
     """
+    if baked_policy in ("none", "some", "ignore", "ignoreAll"):
+        return [], list(program_args)
+    if baked_policy not in (None, "all"):
+        raise Refused(f"unknown baked rtsopts policy {baked_policy!r}; refusing")
     ghcrts_opts = translate_ghcrts_args(env)
-    cmdline_opts, rest = translate_rts_args(program_args)
+    cmdline_opts, rest = translate_rts_args(
+        program_args,
+        keep_rts_terminator=(
+            env.get(BACKEND_DRIVER_ENV, "") == BACKEND_DRIVER_EXE_GHC))
     return _merge_rts_opts(ghcrts_opts, cmdline_opts), rest
 
 
@@ -1372,17 +1423,28 @@ def main(argv: Sequence[str] | None = None,
         if kind == "jar":
             check_variant_route(env)
             check_arguments(program_args, env)
-            # Pinned precedence (w304): GHCRTS validated
-            # first, command line then overrides it per
-            # launch property.
+            # See Note [W276 single-pass JAR scan]. The linked policy
+            # determines who parses RTS flags. Defer ZIP errors until
+            # after argument, sandbox and Java checks as before.
+            production = (
+                env.get(BACKEND_DRIVER_ENV, "") == BACKEND_DRIVER_EXE_GHC)
+            scan_error: Refused | None = None
+            baked_policy: str | None = None
+            _text: str | None = None
+            _state = "absent"
+            marker_opts: list[str] = []
+            try:
+                _text, _state, marker_opts, baked_policy = _jar_scan(
+                    target, want_manifest=True, want_marker=True,
+                    want_baked_rts=production)
+            except Refused as exc:
+                scan_error = exc
             rts_opts, program_args = _rts_opts_for_invocation(
-                env, program_args)
+                env, program_args, baked_policy=baked_policy)
             profile = runtime_profile(env)
             java = resolve_java(env)
-            # See Note [W276 single-pass JAR scan]: one ZIP open answers
-            # both the manifest gate and the prim-bounds marker probe.
-            _text, _state, marker_opts = _jar_scan(
-                target, want_manifest=True, want_marker=True)
+            if scan_error is not None:
+                raise scan_error
             _require_manifest(_text, _state)
             # See Note [Checked-C env never reaches the guest as a
             # binding]: only this validated production JAR route may
@@ -1405,7 +1467,7 @@ def main(argv: Sequence[str] | None = None,
             # -Xmx4g by default, explicit GHC_JVM_RUNNER_HEAP when set,
             # malformed values refused by target_heap); translated
             # profiling properties ride between the caps and -jar, and
-            # the consumed +RTS bracket never reaches the program.
+            # JarMain consumes any retained RTS controls.
             exec_path = SANDBOX_EXEC
             exec_argv = [SANDBOX_EXEC, "-f", profile, str(java), target_heap(env),
                          "-XX:ActiveProcessorCount=4", *rts_opts,
