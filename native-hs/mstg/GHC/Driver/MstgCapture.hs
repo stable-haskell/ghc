@@ -1023,7 +1023,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
               deps = map (NodeKey_Module . msKey) (mgModSummaries graph)
               announce = messager session (total, total) (NeedsRecompile MustCompile)
                            (LinkNode deps (homeUnitId_ active))
-          liftIO (report mainPath graphPaths (sourceGraphReport graph) announce)
+          liftIO (report mainPath graphPaths (sourceGraphReport (not (null checkedMhuUnits)) graph) announce)
     case mode of
       Library -> pure ()
       Executable -> pure ()
@@ -1045,7 +1045,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
             -- hi dir is removed; an unreadable .hi-boot yields no
             -- row (empty bytes) so the driver refuses, never fakes.
             boots <- bootInterfaceRows graph
-            liftIO (report (graphSourcePaths graph) (sourceGraphReport graph) boots)
+            liftIO (report (graphSourcePaths graph) (sourceGraphReport (not (null checkedMhuUnits)) graph) boots)
       NoLinkWithGraph _ _ _ -> pure ()
     pure payload
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
@@ -2241,8 +2241,8 @@ graphSourcePaths graph =
   ]
 
 -- | HsSrcFile rows of one depanal graph. See Note [No-link graph report].
-sourceGraphReport :: ModuleGraph -> [(FilePath, String, [String])]
-sourceGraphReport graph =
+sourceGraphReport :: Bool -> ModuleGraph -> [(FilePath, String, [String])]
+sourceGraphReport explicitUnits graph =
   [ (path, name, name : filter (/= name) (hsSrcNames below))
   | ms <- mgModSummaries graph
   , ms_hsc_src ms == HsSrcFile
@@ -2255,13 +2255,15 @@ sourceGraphReport graph =
     -- from more than one home unit, row names and closure deps
     -- are unit-qualified (``unit:name``; unit ids contain no
     -- colon) so the driver can keep same-named modules apart.
-    -- Single-unit graphs keep plain names exactly as before.
+    -- Explicit -unit invocation always publishes unit-qualified roots,
+    -- including when downsweep finds sources in just one unit. Only
+    -- implicit single-unit graphs use plain module names.
     graphUnitIds = nub
       [ unitString (moduleUnit (ms_mod ms0))
       | ms0 <- mgModSummaries graph
       , ms_hsc_src ms0 == HsSrcFile ]
     qualifiedGraphName md
-      | length graphUnitIds > 1 =
+      | explicitUnits || length graphUnitIds > 1 =
           unitString (moduleUnit md) ++ ":"
           ++ moduleNameString (moduleName md)
       | otherwise = moduleNameString (moduleName md)

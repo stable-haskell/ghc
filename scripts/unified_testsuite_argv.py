@@ -1722,7 +1722,7 @@ def _mhu_scan_unit(tokens, *, sibling_ids):
             raise _fail(token, "unsupported MHU token (outside the "
                         "bounded unit grammar)")
         if len(token) > 5 and token.startswith("-optP") \
-                and token[5] != "=":
+                and token[5] not in ("=", "@"):
             preserved.append(token); index += 1; continue
         if len(token) > 2 and token.startswith("-I") \
                 and token[2] != "=" and not token[2:].startswith("@"):
@@ -1831,8 +1831,8 @@ def _mhu_scan(tokens, *, sibling_ids, allow_positional, outer=False):
 
 def _production_mhu_argv(outer, boot, units) -> list[str]:
     """One compile-only production argv for a validated MHU lane."""
-    if not isinstance(units, (list, tuple)) or len(units) < 2:
-        raise _fail(units, "MHU lane needs at least two units")
+    if not isinstance(units, (list, tuple)) or not units:
+        raise _fail(units, "MHU lane needs at least one unit")
     frozen = []
     for toks in units:
         if not isinstance(toks, (list, tuple)) or not toks:

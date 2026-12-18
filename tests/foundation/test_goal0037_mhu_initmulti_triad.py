@@ -14,7 +14,7 @@ compiler), ``-working-dir``/``-I``/renaming re-exports survive
 verbatim, and ``-v0`` suppresses the synthesized ``-v1``.
 Negative: tool/plugin/output/response-file tokens and unknown
 ``-package-id`` operands inside a unit, plus multi-unit link shapes,
-refuse before anything runs.  The sole-unit legacy lane is unchanged.
+refuse before anything runs.  Ordinary sole-unit links keep the existing link path.
 """
 import os, sys, tempfile, unittest
 from pathlib import Path
@@ -73,6 +73,34 @@ class MhuInitMultiTriad(unittest.TestCase):
         # The sibling edge rides frozen inside the second unit.
         second = argv[argv.index(BEGIN, argv.index(BEGIN) + 1) + 1:]
         self.assertIn("-package-id", second); self.assertIn("order1", second)
+
+    def test_single_unit_cpp_keeps_header_search_and_forced_include(self):
+        # Upstream multipleHomeUnits_cpp. Both headers are required even
+        # by the module discovered during downsweep.
+        src = ("-i -i. -working-dir=cpp-includes CPPIncludes -this-unit-id cpp "
+               "-Iinclude -optP-include -optPinclude/header2.h")
+        self.unit("unitCPPIncludes", src)
+        (argv,) = self.elaborate(["--make", "-unit", "@unitCPPIncludes",
+                                  "-fhide-source-paths"])
+        self.assertEqual(argv.count(BEGIN), 1)
+        self.assertEqual(argv[argv.index(BEGIN) + 1:argv.index(END)], src.split())
+        self.assertIn("-c", argv)
+        self.assertNotIn("--entry", argv)
+
+    def test_single_unit_cpp_inherits_no_link_and_reset(self):
+        for flag in ("-Iinc", "-optP-DFEATURE"):
+            with self.subTest(flag=flag):
+                self.unit("unitA", f"-iold -i -inew Foo -this-unit-id a {flag}")
+                (argv,) = self.elaborate(["--make", "-c", "-unit", "@unitA"])
+                group = argv[argv.index(BEGIN) + 1:argv.index(END)]
+                self.assertEqual(group, ["-i", "-inew", "Foo", "-this-unit-id", "a", flag])
+
+    def test_single_unit_cpp_cannot_hide_foreign_target_or_link(self):
+        for tail in ("Bar.c", "-I@opts", "-optP@opts", "-package-id unknown", "-o app"):
+            with self.subTest(tail=tail):
+                self.unit("unitA", f"Foo -this-unit-id a -Iinc {tail}")
+                with self.assertRaises(ad.AdapterError):
+                    self.elaborate(["--make", "-unit", "@unitA"])
 
     def test_positive_frozen_tokens_and_v0(self):
         self.unit("unitA", '-working-dir=a A -this-unit-id a '

@@ -5614,11 +5614,15 @@ def _mhu_elaborate(forwarded, boot_jar):
     # invocation whose frozen unit token groups GhcdMain collects
     # and MstgCapture hands to pinned ``initMulti`` in one session,
     # so progress, ordering and same-named modules are GHC's own.
-    # The per-unit lane below is preserved verbatim for sole-unit
-    # and link shapes (link shapes already refused above when a
-    # multi-unit argv carries -this-unit-id; other link shapes keep
-    # refusing in production_argv's boot-unit gate).
-    if len(argv_units) > 1 and not any(
+    # A sole unit with CPP options needs initMulti too. Its -I and
+    # -optP arguments are interpreted in that unit's -working-dir,
+    # including for modules discovered later by downsweep. Flattening
+    # into the ordinary --make argv loses that scope. Link shapes and
+    # ordinary single-unit invocations retain their existing paths.
+    unit_cpp = (len(units) == 1 and any(
+        flag.startswith(("-I", "-optP"))
+        for flag in _production_flag_positions(units[0])))
+    if (len(argv_units) > 1 or unit_cpp) and not any(
             _production_link_shape(argv_u) for argv_u in argv_units):
         try:
             # Note [MHU bare -i reset on the same-session lane]:
