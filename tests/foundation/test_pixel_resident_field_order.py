@@ -20,11 +20,12 @@ class ResidentFields(unittest.TestCase):
         if not all(os.environ.get(k) for k in required):
             raise unittest.SkipTest("requires installed compiler and pinned GHC sources")
         cls.ghc, cls.boot, cls.profile, source, cls.native = map(os.environ.get, required)
-        cls.corpus = Path(source) / "testsuite/tests/overloadedrecflds/should_fail"
+        cls.tests = Path(source) / "testsuite/tests"
+        cls.corpus = cls.tests / "overloadedrecflds/should_fail"
 
-    def compare(self, source, name, code):
+    def compare(self, source, name, code, constructors="C | MkS | B | MkR"):
         # Warm the process with a different constructor interning order.
-        seed = "module Earlier where\ndata Earlier = C | MkS | B | MkR\n"
+        seed = f"module Earlier where\ndata Earlier = {constructors}\n"
         adapter = Path(pool.__file__).resolve().with_name("ghc_testsuite_compiler_adapter.py")
         args = SimpleNamespace(target="temurin-jar", hc=str(adapter), dry_run=False)
         sandbox = [pool.SANDBOX, "-f", self.profile]
@@ -71,3 +72,26 @@ data Ant = Ant { x :: Char }
 data A = A
 data Only = Only { x :: Int }
 """, "Single.hs", b"GHC-88993")
+
+    def test_regression_update_parents_after_reverse_interning(self):
+        for path in (self.tests / "typecheck/should_fail/T21444.hs",
+                     self.corpus / "overloadedrecfldsfail01a.hs"):
+            with self.subTest(path=path.name):
+                self.compare(path.read_bytes(), path.name, b"GHC-99339",
+                             constructors="MkT | MkR | MkS")
+
+    def test_positive_update_uses_declaration_order_and_keeps_field_order(self):
+        self.compare(b"""{-# LANGUAGE DuplicateRecordFields #-}
+module Update where
+data Zebra = MkR { left, right :: Int }
+data Ant = MkS { left, right :: Int }
+f x = x { right = 1, left = 2 }
+""", "Update.hs", b"GHC-99339")
+
+    def test_negative_no_common_update_parent(self):
+        self.compare(b"""{-# LANGUAGE DuplicateRecordFields #-}
+module Incompatible where
+data Zebra = MkR { left :: Int }
+data Ant = MkS { right :: Int }
+f x = x { right = 1, left = 2 }
+""", "Incompatible.hs", b"GHC-14392")

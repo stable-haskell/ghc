@@ -93,6 +93,7 @@ import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.TyCo.Rep (Type, scaledThing)
 import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
+import GHC.Types.Id.Info (RecSelParent (..), recSelParentName)
 import GHC.Types.ForeignCall (CCallConv (..), CCallTarget (..), CExportSpec (..), Safety (..))
 import GHC.Types.Name (Name, isExternalName, isFieldName, nameModule_maybe, nameOccName, nameSrcSpan)
 import GHC.Types.Name.Occurrence
@@ -133,7 +134,9 @@ import GHC.Hs.Binds (LHsBinds)
 import GHC.Hs.Decls (CImportSpec (..), ForeignDecl (..), ForeignExport (..), ForeignImport (..), LForeignDecl)
 import GHC.Hs.Extension (GhcRn, GhcTc)
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
-import GHC.Tc.Errors.Types (ArgOrResult (..), IllegalForeignTypeReason (..), TcRnMessage (..), TcRnMessageDetailed (..))
+import GHC.Tc.Errors.Types
+  ( ArgOrResult (..), BadRecordUpdateReason (MultiplePossibleParents)
+  , IllegalForeignTypeReason (..), TcRnMessage (..), TcRnMessageDetailed (..) )
 import GHC.Tc.Gen.Foreign (normaliseFfiType, tcForeignExports', tcForeignImports')
 import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
 import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
@@ -148,7 +151,10 @@ import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
 import GHC.Driver.Config.Logger (initLogFlags)
 import GHC.Driver.Errors (printOrThrowDiagnostics)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage, GhcTcRnMessage))
-import GHC.Types.Error (MessageClass (MCDiagnostic, MCDump), Severity (SevError), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.Error
+  ( MessageClass (MCDiagnostic, MCDump), Severity (SevError)
+  , emptyMessages, errMsgSpan, getMessages, isEmptyMessages, mkMessages
+  , mkUnknownDiagnostic )
 import GHC.Utils.Logger
   ( DumpFormat (FormatCMM), defaultLogActionWithHandles, logHasDumpFlag
   , pushLogHook, putDumpFileMaybe, setLogFlags )
@@ -2401,27 +2407,46 @@ compileOneShotRoot env ms idx = do
 -- the point where a failed one-shot compilation hands its SourceError to
 -- GHC's renderer. Preserve the selected child, spans, context, import
 -- order and every other diagnostic. Name lookup is already complete.
+--
+-- For an ambiguous update, GHC uses the first parent to decide whether
+-- to print "datatypes" or "pattern synonyms". Only reorder data parents
+-- declared in the file containing the update. Keep the user's field list
+-- intact, even when its order differs from the declarations.
 orderFieldDiagnostics :: SourceError -> SourceError
-orderFieldDiagnostics (SourceError messages) = SourceError (fmap order messages)
+orderFieldDiagnostics (SourceError messages) =
+  SourceError (mkMessages (fmap orderEnvelope (getMessages messages)))
   where
-    order (GhcTcRnMessage diagnostic) = GhcTcRnMessage (fields diagnostic)
-    order other = other
+    orderEnvelope msg = fmap (order (errMsgSpan msg)) msg
+    order loc (GhcTcRnMessage diagnostic) = GhcTcRnMessage (fields loc diagnostic)
+    order _ other = other
 
-    fields (TcRnMessageWithInfo units (TcRnMessageDetailed info diagnostic)) =
-      TcRnMessageWithInfo units (TcRnMessageDetailed info (fields diagnostic))
-    fields (TcRnWithHsDocContext context diagnostic) =
-      TcRnWithHsDocContext context (fields diagnostic)
-    fields (TcRnExportedParentChildMismatch parent thing child parents)
+    fields loc (TcRnMessageWithInfo units (TcRnMessageDetailed info diagnostic)) =
+      TcRnMessageWithInfo units (TcRnMessageDetailed info (fields loc diagnostic))
+    fields loc (TcRnWithHsDocContext context diagnostic) =
+      TcRnWithHsDocContext context (fields loc diagnostic)
+    fields loc (TcRnBadRecordUpdate labels (MultiplePossibleParents (p, q, ps)))
+      | let parents = p : q : ps
+      , all isDataParent parents
+      , let first = recSelParentName p
+      , sameFile first (map recSelParentName (q : ps))
+      , srcSpanFileName_maybe loc == srcSpanFileName_maybe (nameSrcSpan first)
+      , a : b : rest <- sortBy byParent parents =
+          TcRnBadRecordUpdate labels (MultiplePossibleParents (a, b, rest))
+    fields _ (TcRnExportedParentChildMismatch parent thing child parents)
       | isFieldName child
       , sameFile parent (child : parents) =
           TcRnExportedParentChildMismatch parent thing child
             (sortBy bySource parents)
-    fields (TcRnAmbiguousName env rdr matches)
+    fields _ (TcRnAmbiguousName env rdr matches)
       | all (\gre -> isLocalGRE gre && isRecFldGRE gre) matches
       , first NE.:| rest <- fmap greName matches
       , sameFile first rest =
           TcRnAmbiguousName env rdr (NE.sortBy (\a b -> bySource (greName a) (greName b)) matches)
-    fields other = other
+    fields _ other = other
+
+    isDataParent (RecSelData _) = True
+    isDataParent (RecSelPatSyn _) = False
+    byParent x y = bySource (recSelParentName x) (recSelParentName y)
 
     bySource x y = leftmost_smallest (nameSrcSpan x) (nameSrcSpan y)
 
