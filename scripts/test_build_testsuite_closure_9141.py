@@ -368,22 +368,24 @@ class TextIoClosureTest(unittest.TestCase):
 
 
 class CompilerSubset914Test(unittest.TestCase):
-    """Exact ten-module ghc-9.14 compiler closure subset.
+    """Exact thirteen-module ghc-9.14 compiler closure subset.
 
     Behavioral triad over ``CLOSURE_SPECS`` and the deferred-unit
-    gate: the ten plain pinned-tree compiler modules are spec'd
+    gate: the thirteen plain pinned-tree compiler modules are spec'd
     as one in-tree batch, every other ghc-9.14 module stays refused,
-    and dropping any one of the ten breaks same-unit binding.
+    and dropping any one of the thirteen breaks same-unit binding.
     No compiler is invoked.
     """
 
-    TEN = {
+    THIRTEEN = {
         "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
         "GHC.Data.StringBuffer", "GHC.Utils.Misc",
         "GHC.Utils.Panic.Plain", "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
         "GHC.Data.Strict", "GHC.Types.SrcLoc",
+        "GHC.Parser.CharClass", "GHC.Parser.Errors.Types",
+        "GHC.Parser.String",
     }
-    # Same-unit imports among the ten, measured from the pinned
+    # Same-unit imports among the thirteen, measured from the pinned
     # compiler sources (importer -> imported). SrcLoc's remaining
     # ghc-9.14 imports (Panic/Outputable/Json) are compile-time only.
     SAME_UNIT_EDGES = {
@@ -401,6 +403,11 @@ class CompilerSubset914Test(unittest.TestCase):
         ("GHC.Types.SrcLoc", "GHC.Data.Strict"),
         ("GHC.Types.SrcLoc", "GHC.Utils.Misc"),
         ("GHC.Types.SrcLoc", "GHC.Data.FastString"),
+        ("GHC.Parser.String", "GHC.Data.StringBuffer"),
+        ("GHC.Parser.String", "GHC.Parser.CharClass"),
+        ("GHC.Parser.String", "GHC.Parser.Errors.Types"),
+        ("GHC.Parser.Errors.Types", "GHC.Data.FastString"),
+        ("GHC.Parser.Errors.Types", "GHC.Types.SrcLoc"),
     }
 
     def _compiler_specs(self, specs=None):
@@ -408,20 +415,20 @@ class CompilerSubset914Test(unittest.TestCase):
         return [s for s in rows if s[1] == "ghc-9.14"]
 
     # --- regression (failing-first) -----------------------------------
-    def test_exact_ten_specs_registered(self) -> None:
+    def test_exact_thirteen_specs_registered(self) -> None:
         specs = self._compiler_specs()
-        self.assertEqual({s[3] for s in specs}, self.TEN)
+        self.assertEqual({s[3] for s in specs}, self.THIRTEEN)
         self.assertEqual({s[3] for s in specs},
                          set(closure.GHC_COMPILER_CLOSURE_MODULES))
-        self.assertEqual(len(specs), 10)
+        self.assertEqual(len(specs), 13)
         for out_name, _unit, src_root, mod_name in specs:
             with self.subTest(module=mod_name):
                 self.assertEqual(
                     out_name, f"ghc-9.14_{mod_name}.jstg.json")
                 self.assertEqual(src_root, "compiler")
         # No duplicate filenames or modules (fail closed).
-        self.assertEqual(len({s[0] for s in specs}), 10)
-        self.assertEqual(len({s[3] for s in specs}), 10)
+        self.assertEqual(len({s[0] for s in specs}), 13)
+        self.assertEqual(len({s[3] for s in specs}), 13)
         self.assertEqual(closure.deferred_closure_offenders(), [])
 
     # --- positive ------------------------------------------------------
@@ -440,7 +447,7 @@ class CompilerSubset914Test(unittest.TestCase):
             ["-XHaskell2010", "-XNoImplicitPrelude"])
         self.assertEqual(closure._plain_flags("ghc-boot-9.14"),
                          ["-XHaskell2010"])
-        # Every same-unit edge among the ten has both endpoints
+        # Every same-unit edge among the thirteen has both endpoints
         # spec'd, and every source resolves in the pinned tree.
         spec_modules = {s[3] for s in self._compiler_specs()}
         for importer, imported in self.SAME_UNIT_EDGES:
@@ -449,7 +456,7 @@ class CompilerSubset914Test(unittest.TestCase):
                 self.assertIn(imported, spec_modules)
         compiler_root = closure.PINNED_SOURCE / "compiler"
         if compiler_root.is_dir():
-            for mod_name in self.TEN:
+            for mod_name in self.THIRTEEN:
                 with self.subTest(module=mod_name):
                     src = closure._in_tree_module_source(
                         "ghc-9.14", compiler_root, mod_name)
@@ -470,8 +477,8 @@ class CompilerSubset914Test(unittest.TestCase):
 
     # --- negative / refusal -------------------------------------------
     def test_non_subset_and_missing_edge_refused(self) -> None:
-        # Any ghc-9.14 module outside the ten offends, alone.
-        for module in ("GHC.Parser.String", "GHC.Types.Name",
+        # Any ghc-9.14 module outside the thirteen offends, alone.
+        for module in ("GHC.Parser.Errors.Basic", "GHC.Types.Name",
                        "GHC.Settings.Config", "GHC.Prelude.Basic",
                        "GHC.Utils.Constants"):
             with self.subTest(module=module):
@@ -479,19 +486,22 @@ class CompilerSubset914Test(unittest.TestCase):
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [row])
-        # Each of the ten alone is admitted by the gate.
-        for module in sorted(self.TEN):
+        # Each of the thirteen alone is admitted by the gate.
+        for module in sorted(self.THIRTEEN):
             with self.subTest(module=module):
                 row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [])
-        # Dropping one ten breaks same-unit binding: its importers'
-        # edges lose their target in the spec set (fail closed by
-        # exact-set inequality, never silently partial). Dropping
-        # Strict breaks SrcLoc's Strict edge (the T19156 shape).
+        # Dropping one thirteen breaks same-unit binding: its
+        # importers' edges lose their target in the spec set (fail
+        # closed by exact-set inequality, never silently partial).
+        # Dropping Strict breaks SrcLoc's Strict edge (T19156);
+        # dropping CharClass/Errors.Types breaks String's edges
+        # (the parser_unit_tests shape).
         for dropped in ("GHC.Data.FastString", "GHC.Utils.Panic.Plain",
-                        "GHC.Data.Strict"):
+                        "GHC.Data.Strict", "GHC.Parser.CharClass",
+                        "GHC.Parser.Errors.Types"):
             with self.subTest(dropped=dropped):
                 rows = [s for s in self._compiler_specs()
                         if s[3] != dropped]
@@ -499,7 +509,7 @@ class CompilerSubset914Test(unittest.TestCase):
                 broken = [(a, b) for a, b in self.SAME_UNIT_EDGES
                           if b == dropped and a in spec_modules]
                 self.assertTrue(broken)
-                self.assertNotEqual(spec_modules, self.TEN)
+                self.assertNotEqual(spec_modules, self.THIRTEEN)
 
     # --- regression: T19156 SrcLoc/Strict providers -------------------
     # Pre-fix (delta119): T19156's `mkRealSrcLoc` external in
@@ -563,14 +573,14 @@ class CompilerSubset914Test(unittest.TestCase):
     # refused Panic.Plain plus every transitive importer (all but
     # FastMutInt). The batch must now carry exactly the oracle
     # global-autogen `-i` root, for ghc-9.14 only, while the emitted
-    # roots stay the exact ten.
+    # roots stay the exact thirteen.
     def test_generated_settings_config_autogen_wiring(self) -> None:
         self.assertEqual(
             set(closure.GHC_COMPILER_GENERATED_DEPENDENCIES),
             {"GHC.Settings.Config"})
         # Compile-time dependency only: never an emitted spec/root.
         self.assertEqual(
-            {s[3] for s in self._compiler_specs()}, self.TEN)
+            {s[3] for s in self._compiler_specs()}, self.THIRTEEN)
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
@@ -636,8 +646,8 @@ class CompilerSubset914Test(unittest.TestCase):
     # recorded an external GHC.Version.cProjectVersion in
     # ghc-boot-9.14 that no closure spec defined, and closure-archive
     # lowering refused it as an unknown callee. The defining
-    # ghc-boot documents must now be spec'd, with the ten roots and
-    # every ordinary ghc-boot row preserved exactly.
+    # ghc-boot documents must now be spec'd, with the thirteen roots
+    # and every ordinary ghc-boot row preserved exactly.
     BOOT_SIX = {
         "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
         "GHC.Serialized", "GHC.Data.SizedSeq",
@@ -674,10 +684,10 @@ class CompilerSubset914Test(unittest.TestCase):
         self.assertEqual(
             set(closure.GHC_BOOT_GENERATED_MODULES),
             {"PackageInfo_ghc_boot"})
-        # Ten compiler roots unchanged; Settings.Config still
+        # Thirteen compiler roots unchanged; Settings.Config still
         # compile-time only (never an emitted ghc-9.14 root).
         self.assertEqual(
-            {s[3] for s in self._compiler_specs()}, self.TEN)
+            {s[3] for s in self._compiler_specs()}, self.THIRTEEN)
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
@@ -786,6 +796,222 @@ class CompilerSubset914Test(unittest.TestCase):
                 oracle_root=root))
             with self.assertRaises(ValueError):
                 closure._ghc_boot_autogen_flags("ghc-boot-9.14", root)
+
+
+    # --- regression: parser_unit_tests StringLexError providers -----
+    # Pre-fix (delta124): parser_unit_tests' `shouldBe` over
+    # `Either StringLexError String` refused
+    # `unknown callee $fShowStringLexError` because neither
+    # GHC.Parser.String nor its reachable providers were spec'd.
+    # 443dbdc31 spec'd Errors.Types whole-module, which then
+    # refused the closure archive on `$fEqRdrName_$c==` (derived
+    # `Eq ParseContext`, whole-module link planning). Positive (+):
+    # the trio are exact compiler/ rows, the canary names the two
+    # StringLexError DFuns plus the Errors.Types worker String
+    # delegates to, and Errors.Types is the sole sliced spec with
+    # exactly the three binds Parser.String references (measured
+    # over closures164: sole consumer, zero foreign ghc-9.14 refs
+    # in the reachable slice). Negative (-): without the generated
+    # Settings.Config source the trio refuses fail-closed.
+    def test_regression_parser_unit_tests_string_providers(self) -> None:
+        by_mod = {s[3]: s for s in self._compiler_specs()}
+        for module in ("GHC.Parser.CharClass",
+                       "GHC.Parser.Errors.Types", "GHC.Parser.String"):
+            with self.subTest(module=module):
+                self.assertEqual(
+                    by_mod[module],
+                    (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
+                     "compiler", module))
+                row = by_mod[module]
+                self.assertEqual(closure.deferred_closure_offenders([row]), [])
+        self.assertEqual(closure.deferred_closure_offenders(), [])
+        self.assertEqual(
+            closure.OOT_REQUIRED_CONTENT["ghc-9.14"],
+            [("ghc-9.14_GHC.Parser.String.jstg.json",
+              '"name":"$fShowStringLexError"'),
+             ("ghc-9.14_GHC.Parser.String.jstg.json",
+              '"name":"$fEqStringLexError"'),
+             ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json",
+              '"name":"$w$cshowsPrec"')])
+        self.assertEqual(
+            closure.SLICED_CLOSURE_SEEDS,
+            {"GHC.Parser.Errors.Types": frozenset(
+                {"$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"})})
+        compiler_root = closure.PINNED_SOURCE / "compiler"
+        if compiler_root.is_dir():
+            for module in ("GHC.Parser.CharClass",
+                           "GHC.Parser.Errors.Types", "GHC.Parser.String"):
+                with self.subTest(source=module):
+                    src = closure._in_tree_module_source(
+                        "ghc-9.14", compiler_root, module)
+                    self.assertIsNotNone(src)
+                    self.assertTrue(src.is_file())
+                    text = src.read_text(encoding="utf-8", errors="ignore")
+                    self.assertNotIn("{-# SOURCE", text)
+                    self.assertNotIn("#include", text)
+                    self.assertNotIn("primop-", text)
+        # Fail-closed Config branch: each of the trio reaches
+        # Panic.Plain transitively, so without the generated
+        # Settings.Config source the batch flags refuse.
+        with tempfile.TemporaryDirectory() as td:
+            absent = Path(td) / "bin" / "ghc"
+            with mock.patch.object(closure, "PINNED_GHC", absent):
+                for modules in ({"GHC.Parser.String"},
+                                {"GHC.Parser.CharClass"},
+                                {"GHC.Parser.Errors.Types"},
+                                {"GHC.Parser.CharClass",
+                                 "GHC.Parser.Errors.Types",
+                                 "GHC.Parser.String"}):
+                    with self.subTest(modules=modules), \
+                            self.assertRaisesRegex(
+                                ValueError, "needs generated source"):
+                        closure._batch_autogen_flags("ghc-9.14", modules)
+
+    # --- behavioral slice triad over Errors.Types-shaped documents --
+    # Synthetic producer-shaped documents (bind groups + string
+    # groups + externals): the reachable closure from the three
+    # Parser.String seeds is kept verbatim, the irrelevant derived
+    # Eq ParseContext bind (foreign $fEqRdrName_$c==) and its
+    # external are dropped, constructors/tycons/interface pass
+    # through, and malformed/missing-seed documents refuse (None).
+    def _errors_types_doc(self) -> dict:
+        own = "GHC.Parser.Errors.Types"
+
+        def ident(name, module=own, entity="binding", unit="ghc-9.14", ns="v"):
+            return {"entity": entity, "module": module, "name": name,
+                    "ns": ns, "unit": unit}
+
+        def bind(name, refs):
+            return {"binder": {"id": ident(name), "reps": ["lifted"]},
+                    "rhs": {"kind": "closure", "refs": refs}}
+
+        return {
+            "version": "2.3-draft", "format": "jstg",
+            "module": {"name": own, "unit": "ghc-9.14"},
+            "interface": {"hash": "abc", "imports": []},
+            "constructors": [{"id": ident("LexError", entity="constructor",
+                                          ns="d")}],
+            "tycons": [{"id": ident("LexErr", entity="tycon", ns="t")}],
+            "externals": [
+                {"id": ident("$fEqRdrName_$c==",
+                             module="GHC.Types.Name.Reader")},
+                {"id": ident("unpackAppendCString#",
+                             module="GHC.Internal.CString")},
+                {"id": ident("TyCon", module="GHC.Internal.Types",
+                             entity="tycon")},
+            ],
+            "bindings": [
+                {"kind": "bind", "rec": False, "binds": [
+                    bind("$tcLexErr", [ident("$tcLexErr1"),
+                                       ident("TyCon",
+                                             module="GHC.Internal.Types",
+                                             entity="tycon")]),
+                    bind("$fEqParseContext_$c==",
+                         [ident("$fEqRdrName_$c==",
+                                module="GHC.Types.Name.Reader")]),
+                    bind("$w$cshowsPrec",
+                         [ident("$fShowLexErr2"),
+                          ident("unpackAppendCString#",
+                                module="GHC.Internal.CString")]),
+                    bind("LexNumEscapeRange", []),
+                ]},
+                {"kind": "bind", "rec": False, "binds": [
+                    bind("$tcLexErr1", [ident("$tcLexErr2")]),
+                ]},
+                {"kind": "string",
+                 "binder": {"id": ident("$tcLexErr2"), "reps": ["addr"]},
+                 "bytes": "00"},
+                {"kind": "string",
+                 "binder": {"id": ident("$fShowLexErr2"), "reps": ["addr"]},
+                 "bytes": "01"},
+                {"kind": "string",
+                 "binder": {"id": ident("$unusedStr"), "reps": ["addr"]},
+                 "bytes": "02"},
+            ],
+        }
+
+    def _binder_names(self, doc) -> set:
+        names = set()
+        for group in doc["bindings"]:
+            if group["kind"] == "bind":
+                for bind in group["binds"]:
+                    names.add(bind["binder"]["id"]["name"])
+            else:
+                names.add(group["binder"]["id"]["name"])
+        return names
+
+    def test_slice_reachable_bindings_behavior(self) -> None:
+        doc = self._errors_types_doc()
+        seeds = closure.SLICED_CLOSURE_SEEDS["GHC.Parser.Errors.Types"]
+        # Regression shape: the whole document carries the
+        # $fEqRdrName_$c== edge that refused closures164.
+        self.assertIn("$fEqParseContext_$c==", self._binder_names(doc))
+        sliced = closure._slice_reachable_bindings(doc, seeds)
+        self.assertIsNotNone(sliced)
+        # Positive (+): exactly the reachable closure, verbatim.
+        self.assertEqual(
+            self._binder_names(sliced),
+            {"$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange",
+             "$tcLexErr1", "$tcLexErr2", "$fShowLexErr2"})
+        by_name = {}
+        for group in doc["bindings"]:
+            if group["kind"] == "bind":
+                for bind in group["binds"]:
+                    by_name[bind["binder"]["id"]["name"]] = bind
+        for group in sliced["bindings"]:
+            if group["kind"] == "bind":
+                for bind in group["binds"]:
+                    self.assertEqual(
+                        bind, by_name[bind["binder"]["id"]["name"]])
+        self.assertEqual(sliced["constructors"], doc["constructors"])
+        self.assertEqual(sliced["tycons"], doc["tycons"])
+        self.assertEqual(sliced["interface"], doc["interface"])
+        ext_names = {(e["id"]["module"], e["id"]["name"])
+                     for e in sliced["externals"]}
+        self.assertEqual(ext_names, {
+            ("GHC.Internal.CString", "unpackAppendCString#"),
+            ("GHC.Internal.Types", "TyCon")})
+        self.assertIsNone(closure._unified_doc_header_error(
+            sliced, "GHC.Parser.Errors.Types", "ghc-9.14"))
+        # Idempotent: slicing the slice changes nothing.
+        again = closure._slice_reachable_bindings(sliced, seeds)
+        self.assertIsNotNone(again)
+        self.assertEqual(again["bindings"], sliced["bindings"])
+        self.assertEqual(again["externals"], sliced["externals"])
+
+    def test_slice_refuses_malformed_documents(self) -> None:
+        seeds = closure.SLICED_CLOSURE_SEEDS["GHC.Parser.Errors.Types"]
+        # Negative (-): a missing seed refuses fail-closed.
+        doc = self._errors_types_doc()
+        doc["bindings"] = [
+            g for g in doc["bindings"]
+            if not (g["kind"] == "bind" and any(
+                b["binder"]["id"]["name"] == "$tcLexErr"
+                for b in g["binds"]))]
+        self.assertIsNone(closure._slice_reachable_bindings(doc, seeds))
+        # Negative (-): malformed shapes refuse, never guess.
+        for bad in (None, {}, {"module": {"name": "M"}},
+                    {"module": {"name": "M"}, "bindings": "nope"},
+                    {"module": {"name": "M"}, "bindings": [
+                        {"kind": "bind", "binds": [{"rhs": {}}]}]},
+                    {"module": {"name": "M"}, "bindings": [
+                        {"kind": "mystery"}]}):
+            with self.subTest(bad=repr(bad)[:40]):
+                self.assertIsNone(
+                    closure._slice_reachable_bindings(bad, seeds))
+        # Negative (-): duplicate top-level binder names refuse.
+        dup = self._errors_types_doc()
+        dup["bindings"].append(
+            {"kind": "string",
+             "binder": {"id": {"entity": "binding",
+                               "module": "GHC.Parser.Errors.Types",
+                               "name": "$tcLexErr2", "ns": "v",
+                               "unit": "ghc-9.14"}, "reps": ["addr"]},
+             "bytes": "ff"})
+        self.assertIsNone(closure._slice_reachable_bindings(dup, seeds))
+        # Negative (-): empty seed set refuses.
+        self.assertIsNone(closure._slice_reachable_bindings(
+            self._errors_types_doc(), frozenset()))
 
 
 class GeneratedInputs(unittest.TestCase):

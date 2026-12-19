@@ -332,11 +332,14 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
     # same-unit; GHCi.BinaryArray batches with the trio).
     "ghci-9.14",
-    # The ten-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
+    # The thirteen-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
     # GHC_COMPILER_CLOSURE_MODULES below): FastString imports the
     # FastMutInt/Misc/Panic.Plain rows, StringBuffer and Ppr import
     # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString,
-    # Ppr imports BufHandle, and SrcLoc imports Strict/Misc/FastString,
+    # Ppr imports BufHandle, SrcLoc imports Strict/Misc/FastString,
+    # and Parser.String imports StringBuffer (spec'd), CharClass and
+    # Parser.Errors.Types (spec'd here; `panic` resolves to
+    # Panic.Plain's defining row through GHC.Utils.Panic's re-export),
     # so the subset compiles as one batch for self-consistent
     # same-unit interface hashes.
     "ghc-9.14",
@@ -663,6 +666,27 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("ghc-heap-9.14_GHC.Exts.Heap.jstg.json", '"name":"getClosureDataFromHeapRep"'),
         ("ghc-heap-9.14_GHC.Exts.Stack.jstg.json", '"name":"stackFrameSize"'),
         ("ghc-heap-9.14_GHC.Exts.Heap.ProfInfo.PeekProfInfo_ProfilingEnabled.jstg.json", '"name":"peekStgTSOProfInfo"'),
+    ],
+    # `ghc-9.14` (parser_unit_tests): Main's `shouldBe` over
+    # `Either StringLexError String` refused
+    # `unknown callee $fShowStringLexError` because the
+    # Parser.String document was absent. `shouldBe` needs both
+    # Show (failure message) and Eq (`==` on the Either), so the
+    # markers name the two DFuns in Parser.String (`$fShowStringLexError`/
+    # `$fEqStringLexError`, deriving (Show,Eq) for StringLexError at
+    # String.hs:39) and the Errors.Types worker the derived Show
+    # delegates to (`$w$cshowsPrec`, see SLICED_CLOSURE_SEEDS: the
+    # sliced Errors.Types document defines that worker, not the
+    # whole-module `$fShowLexErr`/`$fEqLexErr` dictionaries -- no
+    # closure document references those). Anchored `"name":"…"`
+    # markers keep bare substring mentions from satisfying the
+    # canary; a stale-but-present document lacking any DFun trips
+    # the whole-unit in-tree rebuild instead of passing mere
+    # existence forever. Fresh full-batch documents define all three.
+    "ghc-9.14": [
+        ("ghc-9.14_GHC.Parser.String.jstg.json", '"name":"$fShowStringLexError"'),
+        ("ghc-9.14_GHC.Parser.String.jstg.json", '"name":"$fEqStringLexError"'),
+        ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json", '"name":"$w$cshowsPrec"'),
     ],
     # `time-1.15`: `ThreadDelay001` refused `unknown callee
     # $fShowUTCTime` -- the orphan `Show UTCTime` instance DFun lives
@@ -1354,6 +1378,157 @@ def _batch_rebuild_units(
     }
 
 
+# Note [Parser.Errors.Types binding slice]: archive lowering plans a
+# spec'd document whole-module (`planProgramWith` resolves imports
+# from the free idents of *every* bind), so spec'ing
+# GHC.Parser.Errors.Types whole-module (443dbdc31) refused the
+# closure archive on `$fEqRdrName_$c==` -- the derived `Eq
+# ParseContext` (`Maybe RdrName` field, Types.hs:561) -- although
+# nothing in the closure consumes it. Measured over the closures164
+# documents: the sole consumer of Errors.Types binds is
+# GHC.Parser.String, whose document references exactly three
+# Errors.Types binds (`$tcLexErr`, `$w$cshowsPrec`,
+# `LexNumEscapeRange` -- its derived StringLexError Show delegates to
+# the LexErr showsPrec worker; its Eq compares LexErr constructors
+# by tag and references no Errors.Types bind). The reachable slice
+# from those seeds (17 producer binds incl. `string` groups) has
+# zero foreign ghc-9.14 references. `_slice_reachable_bindings`
+# below prunes the producer document to that genuine reachability
+# closure -- bind objects verbatim, constructors/tycons/interface
+# untouched -- at acceptance time; a malformed document or a
+# missing seed fails closed (spec skipped, stamp withheld), never
+# a guessed or invented bind.
+SLICED_CLOSURE_SEEDS: dict[str, frozenset[str]] = {
+    "GHC.Parser.Errors.Types": frozenset({
+        "$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
+}
+
+
+def _collect_ref_idents(obj: object, out: set) -> None:
+    """Collect ``(unit, module, entity, name)`` idents occurring in JSON."""
+    if isinstance(obj, dict):
+        entity = obj.get("entity")
+        name = obj.get("name")
+        if isinstance(entity, str) and isinstance(name, str):
+            out.add((obj.get("unit"), obj.get("module"), entity, name))
+        for value in obj.values():
+            _collect_ref_idents(value, out)
+    elif isinstance(obj, list):
+        for value in obj:
+            _collect_ref_idents(value, out)
+
+
+def _binder_name(binder: object) -> str | None:
+    """Top-level binder name of a bind/string group entry, else None."""
+    if not isinstance(binder, dict):
+        return None
+    ident = binder.get("id")
+    if not isinstance(ident, dict):
+        return None
+    name = ident.get("name")
+    return name if isinstance(name, str) and name else None
+
+
+def _slice_reachable_bindings(doc: object,
+                              seeds: frozenset[str]) -> dict | None:
+    """Prune a producer document to binds reachable from ``seeds``.
+
+    Bind and ``string`` groups are the nodes; a bind's outgoing
+    edges are the same-module ``binding`` idents in its RHS. Kept
+    bind objects are the producer's own, verbatim and in document
+    order; ``constructors``/``tycons``/``interface`` pass through
+    unchanged (kept case splits need the constructor rows), and
+    ``externals`` is pruned to foreign idents the kept binds
+    actually reference. Returns ``None`` (fail closed) on a
+    malformed document, a duplicate top-level binder name, or a
+    seed the document does not define.
+    """
+    if not isinstance(doc, dict):
+        return None
+    mod = doc.get("module")
+    if not isinstance(mod, dict):
+        return None
+    mod_name = mod.get("name")
+    bindings = doc.get("bindings")
+    if not isinstance(mod_name, str) or not mod_name \
+            or not isinstance(bindings, list):
+        return None
+    # name -> (kind, bind-or-None); string groups carry one binder.
+    nodes: dict[str, tuple[str, dict | None]] = {}
+    for group in bindings:
+        if not isinstance(group, dict):
+            return None
+        kind = group.get("kind")
+        if kind == "bind":
+            binds = group.get("binds")
+            if not isinstance(binds, list):
+                return None
+            for bind in binds:
+                if not isinstance(bind, dict):
+                    return None
+                name = _binder_name(bind.get("binder"))
+                if name is None or name in nodes:
+                    return None
+                nodes[name] = ("bind", bind)
+        elif kind == "string":
+            name = _binder_name(group.get("binder"))
+            if name is None or name in nodes:
+                return None
+            nodes[name] = ("string", None)
+        else:
+            return None
+    if not seeds or not seeds.issubset(nodes):
+        return None
+    kept: set[str] = set(seeds)
+    work = list(seeds)
+    foreign: set[tuple[str, str]] = set()
+    while work:
+        name = work.pop()
+        _kind, bind = nodes[name]
+        if bind is None:
+            continue
+        refs: set = set()
+        _collect_ref_idents(bind.get("rhs"), refs)
+        for _unit, ref_mod, entity, ref_name in refs:
+            if not isinstance(ref_mod, str):
+                continue
+            if ref_mod == mod_name:
+                if entity == "binding" and ref_name in nodes \
+                        and ref_name not in kept:
+                    kept.add(ref_name)
+                    work.append(ref_name)
+            else:
+                foreign.add((ref_mod, ref_name))
+    new_bindings: list = []
+    for group in bindings:
+        if group.get("kind") == "bind":
+            kept_binds = [b for b in group["binds"]
+                          if _binder_name(b.get("binder")) in kept]
+            if kept_binds:
+                new_group = dict(group)
+                new_group["binds"] = kept_binds
+                new_bindings.append(new_group)
+        elif _binder_name(group.get("binder")) in kept:
+            new_bindings.append(group)
+    sliced = dict(doc)
+    sliced["bindings"] = new_bindings
+    externals = doc.get("externals")
+    if isinstance(externals, list):
+        kept_externals = []
+        for row in externals:
+            if not isinstance(row, dict) \
+                    or not isinstance(row.get("id"), dict):
+                return None
+            ident = row["id"]
+            key = (ident.get("module"), ident.get("name"))
+            if key in foreign:
+                kept_externals.append(row)
+        sliced["externals"] = kept_externals
+    elif externals is not None:
+        return None
+    return sliced
+
+
 def _check_sync_definitions(doc: object) -> None:
     """STM reexports the primitive TVar wrappers from the pinned boot library."""
     owner = "GHC.Internal.Conc.Sync"
@@ -1839,10 +2014,10 @@ def _ghc_internal_recipe() -> dict[str, str] | None:
 
 GHC_HEAP_UNIT = "ghc-heap-9.14"
 
-# ghc-9.14 compiler-library subset: exactly the ten modules in
+# ghc-9.14 compiler-library subset: exactly the thirteen modules in
 # GHC_COMPILER_CLOSURE_MODULES may be spec'd / emitted; every other
 # compiler/ module stays deferred fail-closed
-# (deferred_closure_offenders). The ten are plain pinned-tree `.hs`
+# (deferred_closure_offenders). The thirteen are plain pinned-tree `.hs`
 # under `compiler/` (none is Hadrian/generated), but they are NOT
 # import-closed: same-unit imports outside the set (GHC.Prelude.Basic,
 # GHC.Utils.Constants, ...) resolve at batch-compile time only, from
@@ -1877,9 +2052,12 @@ GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Utils.Ppr",
     "GHC.Data.Strict",
     "GHC.Types.SrcLoc",
+    "GHC.Parser.CharClass",
+    "GHC.Parser.Errors.Types",
+    "GHC.Parser.String",
 })
 
-# Compile-time-only generated dependencies of the ten-module subset:
+# Compile-time-only generated dependencies of the thirteen-module subset:
 # modules with no pinned-tree `.hs` that the subset's transitive
 # same-unit imports actually reach (measured from the pinned sources:
 # Panic.Plain -> GHC.Settings.Config; no other global-autogen module
@@ -2380,7 +2558,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # GHC.Generics/Data.List, all already provided.
     ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq"),
     # GHC.Version + its autogen dep: GHC.Settings.Config (compile-time
-    # only for the ten-module subset) re-exports module GHC.Version
+    # only for the thirteen-module subset) re-exports module GHC.Version
     # wholly, so Panic.Plain records an external
     # GHC.Version.cProjectVersion (ghc-boot-9.14) that no spec defined
     # and closure-archive lowering refused it as unknown. The
@@ -2470,9 +2648,9 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # interprets `#include` examples in comments of other compiler
     # modules; the compiler include dir (Unique.h, per ghc.cabal.in
     # Include-Dirs: .) resolves via `_oot_generated_includes`. Every
-    # other ghc-9.14 module (e.g.
-    # GHC.Parser.String, needing build-generated primop-*.hs-incl)
-    # stays deferred fail-closed by DEFERRED_CLOSURE_UNITS (w303).
+    # other ghc-9.14 module stays deferred fail-closed by
+    # DEFERRED_CLOSURE_UNITS (w303); the three Parser rows below
+    # are the measured exception, not a reopening of the unit.
     ("ghc-9.14_GHC.Data.FastMutInt.jstg.json", "ghc-9.14", "compiler", "GHC.Data.FastMutInt"),
     ("ghc-9.14_GHC.Utils.Panic.Plain.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Panic.Plain"),
     ("ghc-9.14_GHC.Utils.Misc.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Misc"),
@@ -2491,6 +2669,42 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # only via pinned `-i compiler/`), and Strict (spec'd here, first).
     ("ghc-9.14_GHC.Data.Strict.jstg.json", "ghc-9.14", "compiler", "GHC.Data.Strict"),
     ("ghc-9.14_GHC.Types.SrcLoc.jstg.json", "ghc-9.14", "compiler", "GHC.Types.SrcLoc"),
+    # GHC.Parser.String/CharClass/Errors.Types: parser_unit_tests
+    # imports lexString/lexMultilineString from GHC.Parser.String
+    # and `show`s/`==`s the `Either StringLexError String` result;
+    # pre-fix the String document was absent, so lowering refused
+    # `unknown callee $fShowStringLexError` in Main.main_sat.
+    # True dependency, measured from the pinned sources: String
+    # defines StringLexError deriving (Show, Eq) and reaches
+    # StringBuffer's lexemeToString/nextChar/cur/byteDiff (spec'd
+    # above), CharClass's hexDigit/is_decdigit/is_hexdigit/
+    # is_octdigit/is_space/octDecDigit, and `panic` -- which
+    # resolves to Panic.Plain's defining row through
+    # GHC.Utils.Panic's whole-module re-export of Panic.Plain
+    # (spec'd above). CharClass's reachable slice likewise only
+    # reaches that same Panic.Plain `panic`. String's derived
+    # StringLexError Show delegates to the LexErr showsPrec worker
+    # in GHC.Parser.Errors.Types (`$w$cshowsPrec`); that module is
+    # NOT import-closed (it imports GHC.Hs, Types.Error/Hint, ...
+    # for its other diagnostic types), but exactly like SrcLoc
+    # above those imports are compile-time only via the pinned
+    # `-i compiler/` tree. Unlike 443dbdc31, Errors.Types is NOT
+    # emitted whole-module: its document is pruned at acceptance
+    # to the reachable-bind slice in SLICED_CLOSURE_SEEDS (the
+    # three binds Parser.String references), so the irrelevant
+    # derived `Eq ParseContext` -> `$fEqRdrName_$c==` edge never
+    # reaches archive lowering. None of the three sources carries
+    # CPP/#include/primop-*.hs-incl (plain pinned-tree `.hs`, no
+    # SOURCE knot); their compile-time import of Panic.hs's
+    # <ghcautoconf.h> resolves through the existing ghc-9.14
+    # `_oot_generated_includes` dirs, and all three reach
+    # GHC.Settings.Config transitively (via Panic.Plain), so the
+    # existing fail-closed generated-source branch applies
+    # unchanged. Order: CharClass and Errors.Types before String
+    # (same-unit edges String -> CharClass/Errors.Types).
+    ("ghc-9.14_GHC.Parser.CharClass.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.CharClass"),
+    ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.Errors.Types"),
+    ("ghc-9.14_GHC.Parser.String.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.String"),
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -3021,14 +3235,14 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # out of CLOSURE_SPECS until their real blockers land, and the gate
 # below refuses any spec row naming them (fail closed, no stubs):
 # (1) the compiler library unit ``ghc-9.14`` outside the exact
-# ten-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
+# thirteen-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
 # tests (HieQueries, T11579, unboxedsums_unit_tests, ...) import
 # ``compiler/`` modules (GHC.Types.Name, GHC.Iface.Ext.Types,
 # GHC.Types.Unique, ...) whose sources need build-generated CPP
 # includes (primop-*.hs-incl) absent in out-of-tree compiles, plus
 # the whole compiler import graph; no pure ghc-boot subset provides
 # them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
-# spec'd above). The ten subset modules are exempted by name only;
+# spec'd above). The thirteen subset modules are exempted by name only;
 # any other ghc-9.14 spec row offends.
 # (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
 # defining modules are .hsc sources issuing ccalls
@@ -3666,6 +3880,24 @@ def ensure_testsuite_closure(build: Path | None = None,
                         "%s (%s): frontend emitted invalid document (%s)"
                         % (out_name, unit_id, err))
                     return
+                # Sliced specs (SLICED_CLOSURE_SEEDS): prune the
+                # producer document to its genuine reachable-bind
+                # closure before it moves; a refusal here skips the
+                # spec fail-closed instead of emitting a document
+                # archive lowering would refuse whole-module.
+                seeds = SLICED_CLOSURE_SEEDS.get(mod_name)
+                if seeds is not None:
+                    sliced = _slice_reachable_bindings(doc, seeds)
+                    if sliced is None:
+                        skipped.append(
+                            "%s (%s): sliced document refused "
+                            "(missing seed or malformed bindings)"
+                            % (out_name, unit_id))
+                        return
+                    emitted.write_text(
+                        json.dumps(sliced, separators=(",", ":"),
+                                   sort_keys=True),
+                        encoding="utf-8")
             shutil.move(str(emitted), str(closure_dir / out_name))
             accepted.add(out_name)
 

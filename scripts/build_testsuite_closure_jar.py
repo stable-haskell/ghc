@@ -2042,7 +2042,7 @@ def main() -> int:
     production_boot_jar = resolve_production_boot_jar(args.production_boot_jar)
 
     # Note [w303 deferred closure identities]: a ghc-9.14 compiler
-    # spec outside the exact ten-module subset
+    # spec outside the exact thirteen-module subset
     # (GHC_COMPILER_CLOSURE_MODULES), or a Stats/RTS.Flags spec, must
     # refuse here, fail closed, rather than materialize a document
     # the production lowerer refuses downstream (generated CPP
