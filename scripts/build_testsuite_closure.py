@@ -332,7 +332,7 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
     # same-unit; GHCi.BinaryArray batches with the trio).
     "ghci-9.14",
-    # The thirteen-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
+    # The twenty-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
     # GHC_COMPILER_CLOSURE_MODULES below): FastString imports the
     # FastMutInt/Misc/Panic.Plain rows, StringBuffer and Ppr import
     # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString,
@@ -687,6 +687,13 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("ghc-9.14_GHC.Parser.String.jstg.json", '"name":"$fShowStringLexError"'),
         ("ghc-9.14_GHC.Parser.String.jstg.json", '"name":"$fEqStringLexError"'),
         ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json", '"name":"$w$cshowsPrec"'),
+        # Reject stale slices that omitted a dictionary or an empty
+        # constructor worker. See Note [Dataflow.Label binding slice].
+        ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mkHooplLabel"'),
+        ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"$fEqLabel"'),
+        ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", '"name":"revPostorderFrom"'),
+        ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"Nil","ns":"v"'),
+        ("ghc-9.14_GHC.Data.Word64Set.Internal.jstg.json", '"name":"Nil","ns":"v"'),
     ],
     # `time-1.15`: `ThreadDelay001` refused `unknown callee
     # $fShowUTCTime` -- the orphan `Show UTCTime` instance DFun lives
@@ -1401,6 +1408,28 @@ def _batch_rebuild_units(
 SLICED_CLOSURE_SEEDS: dict[str, frozenset[str]] = {
     "GHC.Parser.Errors.Types": frozenset({
         "$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
+    # Note [Dataflow.Label binding slice]
+    # HooplPostorder needs the Eq and Show dictionaries as well as
+    # mkHooplLabel and the graph traversal. The map and set facades
+    # re-export their operations from the Internal modules below.
+    # Keep the defining bindings, including the Patricia tree helpers,
+    # without pulling in Outputable and its compiler dependencies.
+    "GHC.Cmm.Dataflow.Label": frozenset({
+        "mkHooplLabel", "mapFromList", "mapLookup", "setEmpty",
+        "setMember", "setInsert", "$fEqLabel", "$fShowLabel"}),
+    "GHC.Cmm.Dataflow.Graph": frozenset({
+        "revPostorderFrom", "$fNonLocalBlock"}),
+    "GHC.Data.Word64Map.Strict.Internal": frozenset({"fromList"}),
+    # The optimized clients refer directly to the constructor workers
+    # for the empty map and set. Keeping the empty wrappers alone leaves
+    # their separate value bindings unresolved in local functions.
+    "GHC.Data.Word64Map.Internal": frozenset({
+        "Nil", "lookup", "empty", "link", "nomatch", "zero", "mask",
+        "branchMask", "natFromInt", "intFromNat"}),
+    "GHC.Data.Word64Set.Internal": frozenset({
+        "Nil", "empty", "member", "insert"}),
+    "GHC.Utils.Containers.Internal.BitUtil": frozenset({
+        "highestBitMask", "shiftLL"}),
 }
 
 
@@ -2014,10 +2043,10 @@ def _ghc_internal_recipe() -> dict[str, str] | None:
 
 GHC_HEAP_UNIT = "ghc-heap-9.14"
 
-# ghc-9.14 compiler-library subset: exactly the thirteen modules in
+# ghc-9.14 compiler-library subset: exactly the twenty modules in
 # GHC_COMPILER_CLOSURE_MODULES may be spec'd / emitted; every other
 # compiler/ module stays deferred fail-closed
-# (deferred_closure_offenders). The thirteen are plain pinned-tree `.hs`
+# (deferred_closure_offenders). The twenty are plain pinned-tree `.hs`
 # under `compiler/` (none is Hadrian/generated), but they are NOT
 # import-closed: same-unit imports outside the set (GHC.Prelude.Basic,
 # GHC.Utils.Constants, ...) resolve at batch-compile time only, from
@@ -2055,9 +2084,20 @@ GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Parser.CharClass",
     "GHC.Parser.Errors.Types",
     "GHC.Parser.String",
+    # Dataflow slice for HooplPostorder (see SLICED_CLOSURE_SEEDS):
+    # Label/Graph/Block plus their defining Word64Map/Word64Set
+    # Internal modules and BitUtil. Block is emitted whole-module
+    # (Prelude-only); the other six are sliced at acceptance.
+    "GHC.Cmm.Dataflow.Label",
+    "GHC.Cmm.Dataflow.Graph",
+    "GHC.Cmm.Dataflow.Block",
+    "GHC.Data.Word64Map.Internal",
+    "GHC.Data.Word64Map.Strict.Internal",
+    "GHC.Data.Word64Set.Internal",
+    "GHC.Utils.Containers.Internal.BitUtil",
 })
 
-# Compile-time-only generated dependencies of the thirteen-module subset:
+# Compile-time-only generated dependencies of the twenty-module subset:
 # modules with no pinned-tree `.hs` that the subset's transitive
 # same-unit imports actually reach (measured from the pinned sources:
 # Panic.Plain -> GHC.Settings.Config; no other global-autogen module
@@ -2558,7 +2598,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # GHC.Generics/Data.List, all already provided.
     ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq"),
     # GHC.Version + its autogen dep: GHC.Settings.Config (compile-time
-    # only for the thirteen-module subset) re-exports module GHC.Version
+    # only for the twenty-module subset) re-exports module GHC.Version
     # wholly, so Panic.Plain records an external
     # GHC.Version.cProjectVersion (ghc-boot-9.14) that no spec defined
     # and closure-archive lowering refused it as unknown. The
@@ -2705,6 +2745,15 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-9.14_GHC.Parser.CharClass.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.CharClass"),
     ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.Errors.Types"),
     ("ghc-9.14_GHC.Parser.String.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.String"),
+    # See Note [Dataflow.Label binding slice]. Emit in dependency order.
+    # Block only needs the prelude. Slice the other six modules.
+    ("ghc-9.14_GHC.Utils.Containers.Internal.BitUtil.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Containers.Internal.BitUtil"),
+    ("ghc-9.14_GHC.Data.Word64Set.Internal.jstg.json", "ghc-9.14", "compiler", "GHC.Data.Word64Set.Internal"),
+    ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", "ghc-9.14", "compiler", "GHC.Data.Word64Map.Internal"),
+    ("ghc-9.14_GHC.Data.Word64Map.Strict.Internal.jstg.json", "ghc-9.14", "compiler", "GHC.Data.Word64Map.Strict.Internal"),
+    ("ghc-9.14_GHC.Cmm.Dataflow.Block.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow.Block"),
+    ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow.Label"),
+    ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow.Graph"),
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -3235,14 +3284,14 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # out of CLOSURE_SPECS until their real blockers land, and the gate
 # below refuses any spec row naming them (fail closed, no stubs):
 # (1) the compiler library unit ``ghc-9.14`` outside the exact
-# thirteen-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
+# twenty-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
 # tests (HieQueries, T11579, unboxedsums_unit_tests, ...) import
 # ``compiler/`` modules (GHC.Types.Name, GHC.Iface.Ext.Types,
 # GHC.Types.Unique, ...) whose sources need build-generated CPP
 # includes (primop-*.hs-incl) absent in out-of-tree compiles, plus
 # the whole compiler import graph; no pure ghc-boot subset provides
 # them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
-# spec'd above). The thirteen subset modules are exempted by name only;
+# spec'd above). The twenty subset modules are exempted by name only;
 # any other ghc-9.14 spec row offends.
 # (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
 # defining modules are .hsc sources issuing ccalls

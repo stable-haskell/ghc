@@ -368,24 +368,28 @@ class TextIoClosureTest(unittest.TestCase):
 
 
 class CompilerSubset914Test(unittest.TestCase):
-    """Exact thirteen-module ghc-9.14 compiler closure subset.
+    """Exact twenty-module ghc-9.14 compiler closure subset.
 
     Behavioral triad over ``CLOSURE_SPECS`` and the deferred-unit
-    gate: the thirteen plain pinned-tree compiler modules are spec'd
+    gate: the twenty plain pinned-tree compiler modules are spec'd
     as one in-tree batch, every other ghc-9.14 module stays refused,
-    and dropping any one of the thirteen breaks same-unit binding.
+    and dropping any one of the twenty breaks same-unit binding.
     No compiler is invoked.
     """
 
-    THIRTEEN = {
+    EXPECTED_MODULES = {
         "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
         "GHC.Data.StringBuffer", "GHC.Utils.Misc",
         "GHC.Utils.Panic.Plain", "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
         "GHC.Data.Strict", "GHC.Types.SrcLoc",
         "GHC.Parser.CharClass", "GHC.Parser.Errors.Types",
         "GHC.Parser.String",
+        "GHC.Cmm.Dataflow.Label", "GHC.Cmm.Dataflow.Graph",
+        "GHC.Cmm.Dataflow.Block", "GHC.Data.Word64Map.Internal",
+        "GHC.Data.Word64Map.Strict.Internal", "GHC.Data.Word64Set.Internal",
+        "GHC.Utils.Containers.Internal.BitUtil",
     }
-    # Same-unit imports among the thirteen, measured from the pinned
+    # Same-unit imports among the twenty, measured from the pinned
     # compiler sources (importer -> imported). SrcLoc's remaining
     # ghc-9.14 imports (Panic/Outputable/Json) are compile-time only.
     SAME_UNIT_EDGES = {
@@ -403,6 +407,11 @@ class CompilerSubset914Test(unittest.TestCase):
         ("GHC.Types.SrcLoc", "GHC.Data.Strict"),
         ("GHC.Types.SrcLoc", "GHC.Utils.Misc"),
         ("GHC.Types.SrcLoc", "GHC.Data.FastString"),
+        ("GHC.Cmm.Dataflow.Graph", "GHC.Cmm.Dataflow.Label"),
+        ("GHC.Cmm.Dataflow.Graph", "GHC.Cmm.Dataflow.Block"),
+        ("GHC.Cmm.Dataflow.Label", "GHC.Data.Word64Set.Internal"),
+        ("GHC.Cmm.Dataflow.Label", "GHC.Data.Word64Map.Strict.Internal"),
+        ("GHC.Data.Word64Map.Strict.Internal", "GHC.Data.Word64Map.Internal"),
         ("GHC.Parser.String", "GHC.Data.StringBuffer"),
         ("GHC.Parser.String", "GHC.Parser.CharClass"),
         ("GHC.Parser.String", "GHC.Parser.Errors.Types"),
@@ -415,20 +424,20 @@ class CompilerSubset914Test(unittest.TestCase):
         return [s for s in rows if s[1] == "ghc-9.14"]
 
     # --- regression (failing-first) -----------------------------------
-    def test_exact_thirteen_specs_registered(self) -> None:
+    def test_exact_compiler_specs_registered(self) -> None:
         specs = self._compiler_specs()
-        self.assertEqual({s[3] for s in specs}, self.THIRTEEN)
+        self.assertEqual({s[3] for s in specs}, self.EXPECTED_MODULES)
         self.assertEqual({s[3] for s in specs},
                          set(closure.GHC_COMPILER_CLOSURE_MODULES))
-        self.assertEqual(len(specs), 13)
+        self.assertEqual(len(specs), 20)
         for out_name, _unit, src_root, mod_name in specs:
             with self.subTest(module=mod_name):
                 self.assertEqual(
                     out_name, f"ghc-9.14_{mod_name}.jstg.json")
                 self.assertEqual(src_root, "compiler")
         # No duplicate filenames or modules (fail closed).
-        self.assertEqual(len({s[0] for s in specs}), 13)
-        self.assertEqual(len({s[3] for s in specs}), 13)
+        self.assertEqual(len({s[0] for s in specs}), 20)
+        self.assertEqual(len({s[3] for s in specs}), 20)
         self.assertEqual(closure.deferred_closure_offenders(), [])
 
     # --- positive ------------------------------------------------------
@@ -447,7 +456,7 @@ class CompilerSubset914Test(unittest.TestCase):
             ["-XHaskell2010", "-XNoImplicitPrelude"])
         self.assertEqual(closure._plain_flags("ghc-boot-9.14"),
                          ["-XHaskell2010"])
-        # Every same-unit edge among the thirteen has both endpoints
+        # Every same-unit edge among the twenty has both endpoints
         # spec'd, and every source resolves in the pinned tree.
         spec_modules = {s[3] for s in self._compiler_specs()}
         for importer, imported in self.SAME_UNIT_EDGES:
@@ -456,7 +465,7 @@ class CompilerSubset914Test(unittest.TestCase):
                 self.assertIn(imported, spec_modules)
         compiler_root = closure.PINNED_SOURCE / "compiler"
         if compiler_root.is_dir():
-            for mod_name in self.THIRTEEN:
+            for mod_name in self.EXPECTED_MODULES:
                 with self.subTest(module=mod_name):
                     src = closure._in_tree_module_source(
                         "ghc-9.14", compiler_root, mod_name)
@@ -477,7 +486,7 @@ class CompilerSubset914Test(unittest.TestCase):
 
     # --- negative / refusal -------------------------------------------
     def test_non_subset_and_missing_edge_refused(self) -> None:
-        # Any ghc-9.14 module outside the thirteen offends, alone.
+        # Any ghc-9.14 module outside the twenty offends, alone.
         for module in ("GHC.Parser.Errors.Basic", "GHC.Types.Name",
                        "GHC.Settings.Config", "GHC.Prelude.Basic",
                        "GHC.Utils.Constants"):
@@ -486,14 +495,14 @@ class CompilerSubset914Test(unittest.TestCase):
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [row])
-        # Each of the thirteen alone is admitted by the gate.
-        for module in sorted(self.THIRTEEN):
+        # Each of the twenty alone is admitted by the gate.
+        for module in sorted(self.EXPECTED_MODULES):
             with self.subTest(module=module):
                 row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [])
-        # Dropping one thirteen breaks same-unit binding: its
+        # Dropping a module breaks same-unit binding: its
         # importers' edges lose their target in the spec set (fail
         # closed by exact-set inequality, never silently partial).
         # Dropping Strict breaks SrcLoc's Strict edge (T19156);
@@ -509,7 +518,7 @@ class CompilerSubset914Test(unittest.TestCase):
                 broken = [(a, b) for a, b in self.SAME_UNIT_EDGES
                           if b == dropped and a in spec_modules]
                 self.assertTrue(broken)
-                self.assertNotEqual(spec_modules, self.THIRTEEN)
+                self.assertNotEqual(spec_modules, self.EXPECTED_MODULES)
 
     # --- regression: T19156 SrcLoc/Strict providers -------------------
     # Pre-fix (delta119): T19156's `mkRealSrcLoc` external in
@@ -573,14 +582,14 @@ class CompilerSubset914Test(unittest.TestCase):
     # refused Panic.Plain plus every transitive importer (all but
     # FastMutInt). The batch must now carry exactly the oracle
     # global-autogen `-i` root, for ghc-9.14 only, while the emitted
-    # roots stay the exact thirteen.
+    # roots stay the exact twenty.
     def test_generated_settings_config_autogen_wiring(self) -> None:
         self.assertEqual(
             set(closure.GHC_COMPILER_GENERATED_DEPENDENCIES),
             {"GHC.Settings.Config"})
         # Compile-time dependency only: never an emitted spec/root.
         self.assertEqual(
-            {s[3] for s in self._compiler_specs()}, self.THIRTEEN)
+            {s[3] for s in self._compiler_specs()}, self.EXPECTED_MODULES)
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
@@ -646,7 +655,7 @@ class CompilerSubset914Test(unittest.TestCase):
     # recorded an external GHC.Version.cProjectVersion in
     # ghc-boot-9.14 that no closure spec defined, and closure-archive
     # lowering refused it as an unknown callee. The defining
-    # ghc-boot documents must now be spec'd, with the thirteen roots
+    # ghc-boot documents must now be spec'd, with the twenty roots
     # and every ordinary ghc-boot row preserved exactly.
     BOOT_SIX = {
         "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
@@ -687,7 +696,7 @@ class CompilerSubset914Test(unittest.TestCase):
         # Thirteen compiler roots unchanged; Settings.Config still
         # compile-time only (never an emitted ghc-9.14 root).
         self.assertEqual(
-            {s[3] for s in self._compiler_specs()}, self.THIRTEEN)
+            {s[3] for s in self._compiler_specs()}, self.EXPECTED_MODULES)
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
@@ -832,11 +841,29 @@ class CompilerSubset914Test(unittest.TestCase):
              ("ghc-9.14_GHC.Parser.String.jstg.json",
               '"name":"$fEqStringLexError"'),
              ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json",
-              '"name":"$w$cshowsPrec"')])
+              '"name":"$w$cshowsPrec"'),
+             ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mkHooplLabel"'),
+             ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"$fEqLabel"'),
+             ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", '"name":"revPostorderFrom"'),
+             ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"Nil","ns":"v"'),
+             ("ghc-9.14_GHC.Data.Word64Set.Internal.jstg.json", '"name":"Nil","ns":"v"')])
         self.assertEqual(
             closure.SLICED_CLOSURE_SEEDS,
             {"GHC.Parser.Errors.Types": frozenset(
-                {"$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"})})
+                {"$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
+             "GHC.Cmm.Dataflow.Label": frozenset(
+                 {"mkHooplLabel", "mapLookup", "mapFromList", "setEmpty",
+                  "setInsert", "setMember", "$fEqLabel", "$fShowLabel"}),
+             "GHC.Cmm.Dataflow.Graph": frozenset(
+                 {"revPostorderFrom", "$fNonLocalBlock"}),
+             "GHC.Data.Word64Map.Strict.Internal": frozenset({"fromList"}),
+             "GHC.Data.Word64Map.Internal": frozenset(
+                 {"Nil", "lookup", "empty", "link", "nomatch", "zero",
+                  "mask", "branchMask", "natFromInt", "intFromNat"}),
+             "GHC.Data.Word64Set.Internal": frozenset(
+                 {"Nil", "empty", "member", "insert"}),
+             "GHC.Utils.Containers.Internal.BitUtil": frozenset(
+                 {"highestBitMask", "shiftLL"})})
         compiler_root = closure.PINNED_SOURCE / "compiler"
         if compiler_root.is_dir():
             for module in ("GHC.Parser.CharClass",
