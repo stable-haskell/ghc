@@ -122,7 +122,7 @@ public final class BcoInertCheck {
     ByteArray image = (ByteArray) uf.r[1];
     HsArray tables = (HsArray) uf.r[2];
     check("heap-all tipe BCO", u32(struct, 8) == 23);
-    check("heap-all image split", image.length() == 40 && image.readInt64(32) == 0L);
+    check("heap-all image split", image.length() == 40 && image.readInt64(32) == (5L << 32));
     check("heap-all tables", tables.length() == 3 && tables.read(0) == empty
         && tables.read(1) == empty && tables.read(2) == noPtrs);
     Fiber sf = fiber();
@@ -295,7 +295,22 @@ public final class BcoInertCheck {
     check("drift admit", BcoOps.newBCO(ef, dialectInstrs(), new ByteArray(0), ptrs, 0L,
         new ByteArray(8)) == Abi.RETURN && !((Bco) ef.r[0]).isInert());
     Bco drifted = (Bco) ef.r[0];
+    // stg_newBCOzh stores the whole closure size, including the copied
+    // bitmap. The payload above the split word is a separate bitmap word.
+    Fiber uf = fiber();
+    check("executable unpack", UnpackClosureOps.unpack(uf, drifted) == Abi.RETURN);
+    ByteArray image = (ByteArray) uf.r[1];
+    check("executable size and bitmap", image.length() == 48
+        && image.readInt64(32) == (6L << 32) && image.readInt64(40) == 0L);
+    Fiber sf = fiber();
+    check("executable closureSize agrees", HeapClosureOps.closureSize(sf, drifted) == Abi.RETURN
+        && sf.w[0] == 6);
     drifted.instrs().shrink(0);
+    // Corrupting an aliased table must not change the captured size,
+    // even though execution of the damaged BCO must still fail.
+    Fiber changed = fiber();
+    check("damaged stream preserves size", UnpackClosureOps.unpack(changed, drifted) == Abi.RETURN
+        && ((ByteArray) changed.r[1]).readInt64(32) == (6L << 32));
     Fiber df = fiber();
     check("drift wrap refuses", BcoOps.mkApUpd0(df, drifted) == Abi.FAULT
         && df.faultMessage() != null && df.faultMessage().contains("instrs length 0"));

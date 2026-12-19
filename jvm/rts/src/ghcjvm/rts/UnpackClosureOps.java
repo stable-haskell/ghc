@@ -759,7 +759,7 @@ public final class UnpackClosureOps {
   //   * AP (mkApUpd0 synthetic thunk): `[ordinal, 0, split(0), fun=0]`,
   //     `r[2] = [bco]`.
   //   * BCO: `[ordinal, instrs=0, literals=0, ptrs=0,
-  //     split(arity | bitmapWords<<32), bitmap...]`, `r[2]` the three
+  //     split(arity | sizeInWords<<32), bitmap...]`, `r[2]` the three
   //     tables in slot order (StgBCO).
   //   * ARR_WORDS (ByteArray): `[ordinal, byteLength, dataWords...]`
   //     (last word zero-padded; native carries the payload verbatim).
@@ -1124,7 +1124,9 @@ public final class UnpackClosureOps {
     long[] bitmap = bco.bitmap();
     long[] image = new long[5 + bitmap.length];
     image[0] = carrierOrdinal("BCO");
-    image[4] = (bco.arity() & 0xFFFF_FFFFL) | ((long) bitmap.length << 32);
+    // See stg_newBCOzh in rts/PrimOps.cmm. The high half stores
+    // SIZEOF_StgBCO in words plus the words of the copied bitmap.
+    image[4] = (bco.arity() & 0xFFFF_FFFFL) | ((long) image.length << 32);
     for (int i = 0; i < bitmap.length; i++) {
       image[5 + i] = bitmap[i];
     }
