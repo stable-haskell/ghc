@@ -11582,6 +11582,60 @@ public final class BigNatOps {
   }
 
   /**
+   * Scalar twin of {@link #mulMag2x2} for the {@link #tryMulLimbsCon}
+   * {@code <= 2}-by-{@code <= 2} leg: the identical column arithmetic held in
+   * locals, then exactly one exact-size backing array reaches
+   * {@link #packTrimmed} (the same pattern {@link #addSameSign4} already
+   * uses). The array-returning twin always allocates {@code long[4]}, so a
+   * trimmed {@code eff < 4} product paid a second {@code Arrays.copyOf} in
+   * {@code packTrimmed} (and {@code eff == 1} paid its fresh
+   * {@code long[]{m}} there too); here the trim is known before any array
+   * exists, {@code eff <= 1} routes through {@link #packUnsignedWord} with
+   * its exact high-bit sign rules, and {@code eff >= 2} wraps the fresh
+   * exact array directly. No input array is aliased or mutated, charges are
+   * the single-constructor charges of the pack legs, and {@code sign == 0}
+   * (unreachable from {@code tryMulLimbsCon}, which answers zero earlier)
+   * still answers canonical {@code IS(0)}.
+   */
+  private static Con packMulMag2x2(Fiber f, int sign, long a0, long a1, long b0, long b1,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (sign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    long h00 = Math.unsignedMultiplyHigh(a0, b0);
+    long l01 = a0 * b1;
+    long h01 = Math.unsignedMultiplyHigh(a0, b1);
+    long l10 = a1 * b0;
+    long l11 = a1 * b1;
+    long q0 = a0 * b0;
+    long s = h00 + l01;
+    int c = (Long.compareUnsigned(s, l01) >> 31) & 1;
+    s += l10;
+    c += (Long.compareUnsigned(s, l10) >> 31) & 1;
+    long q1 = s;
+    s = h01 + Math.unsignedMultiplyHigh(a1, b0);
+    int c2 = (Long.compareUnsigned(s, h01) >> 31) & 1;
+    s += l11;
+    c2 += (Long.compareUnsigned(s, l11) >> 31) & 1;
+    long q2 = s + c;
+    c2 += (Long.compareUnsigned(q2, s) >> 31) & 1;
+    long q3 = Math.unsignedMultiplyHigh(a1, b1) + c2;
+    if (q3 != 0L) {
+      return packTrimmed(f, sign, new long[]{q0, q1, q2, q3}, 4, infoIS, infoIP, infoIN);
+    }
+    if (q2 != 0L) {
+      return packTrimmed(f, sign, new long[]{q0, q1, q2}, 3, infoIS, infoIP, infoIN);
+    }
+    if (q1 != 0L) {
+      return packTrimmed(f, sign, new long[]{q0, q1}, 2, infoIS, infoIP, infoIN);
+    }
+    if (q0 != 0L) {
+      return packUnsignedWord(f, sign, q0, infoIS, infoIP, infoIN);
+    }
+    return newIS(f, 0L, infoIS);
+  }
+
+  /**
    * W28F: zero-input-copy magnitude multiply for {@code <= 31}-limb operands
    * (Lane 5D medium window)
    * (the bignum-arith-show 2-limb by 2-limb kernel). Both magnitudes are
@@ -12111,13 +12165,10 @@ public final class BigNatOps {
     }
     // See Note [Single-limb-magnitude Integer fast paths] (Lane 2).
     if (an <= 2 && bn <= 2) {
-      long[] q = mulMag2x2(magLimbOfValid(a, 0), magLimbOfValid(a, 1),
-          magLimbOfValid(b, 0), magLimbOfValid(b, 1));
-      int eff = 4;
-      while (eff > 0 && q[eff - 1] == 0L) {
-        eff--;
-      }
-      return packTrimmed(f, aSign * bSign, q, eff, infoIS, infoIP, infoIN);
+      // Scalar twin: one exact-size backing allocation, no long[4] staging
+      // array plus trimmed copyOf in packTrimmed (see packMulMag2x2).
+      return packMulMag2x2(f, aSign * bSign, magLimbOfValid(a, 0), magLimbOfValid(a, 1),
+          magLimbOfValid(b, 0), magLimbOfValid(b, 1), infoIS, infoIP, infoIN);
     }
     if (an <= MEDIUM_LIMB_CAP && bn <= MEDIUM_LIMB_CAP) {
       return mulMagFast(f, a, b, aSign, bSign, an, bn, infoIS, infoIP, infoIN);
