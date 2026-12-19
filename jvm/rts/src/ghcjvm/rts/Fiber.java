@@ -2876,12 +2876,19 @@ public final class Fiber implements Stack {
   }
 
   public long popW() {
-    return ws[--wsp];
+    // Read before committing the new depth. A malformed pop must not
+    // leave the lane at -1 when the bounds check fails.
+    int p = wsp - 1;
+    long value = ws[p];
+    wsp = p;
+    return value;
   }
 
   public Object popR() {
-    Object o = rs[--rsp];
-    rs[rsp] = null;
+    int p = rsp - 1;
+    Object o = rs[p];
+    rs[p] = null;
+    rsp = p;
     // WO-NOFIB-FIBER-STACK-FAST: truncateCausalToRsp is a no-op when no
     // causal frame is live (its first instruction returns on
     // activeThunkUpdateDepth == 0), so skip the committedR + rsp computation
@@ -2916,10 +2923,13 @@ public final class Fiber implements Stack {
 
   @Override
   public long popWordFrame() {
+    // Check both lane indices before consuming either half of the frame.
     int p = rsp - 1;
+    int w = wsp - 1;
+    long v = ws[w];
     rs[p] = null;
     rsp = p;
-    long v = ws[--wsp];
+    wsp = w;
     if (activeThunkUpdateDepth != 0) {
       truncateCausalToRsp(committedR + rsp);
     }
