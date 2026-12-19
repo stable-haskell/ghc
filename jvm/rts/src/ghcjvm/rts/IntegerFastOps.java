@@ -127,10 +127,49 @@ public final class IntegerFastOps {
     return null;
   }
 
-  /** Effective (non-zero-trimmed) limb count of a validated limb array. */
+  /**
+   * Effective (non-zero-trimmed) limb count of a validated limb array,
+   * without fetching the magnitude (See Note [Trim without a magnitude loan]).
+   */
   private static int effLimbs(ByteArray ba, int n) {
-    return effOfLimbs(BigNatOps.limbsDirect(ba), n);
+    n = Math.min(n, ba.length() >>> 3);
+    int fast = ba.unpinnedEffLimbsOrNeg(n);
+    if (fast >= 0) {
+      return fast;
+    }
+    while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
+      n--;
+    }
+    return n;
   }
+
+  // Note [Trim without a magnitude loan]
+  //
+  // <p>Every fast entry certifies operands through {@link #unwrapValid},
+  // which judged wide constructors by their trimmed limb count alone --
+  // but fetched the whole magnitude first ({@link BigNatOps#limbsDirect}:
+  // a fresh {@code long[]} copy plus a per-limb {@code readInt64} loan
+  // walk for pinned or multi-capability backings) only to scan that copy
+  // top-down for its first non-zero limb. The consuming legs then fetched
+  // the magnitude again, so a hot binary call paid the copy-and-loan walk
+  // at least twice per wide operand before any arithmetic.
+  //
+  // <p>The trim now rides the same two lanes {@code BigNatOps.effLen}
+  // proves equivalent: the unpinned {@code words[]} scan when its bound
+  // admits {@code n} ({@link ByteArray#unpinnedEffLimbsOrNeg}), else a
+  // read-only top-down {@code readInt64} scan that stops at the first
+  // non-zero limb -- one loan for canonical shapes, no temporary storage
+  // on any shape. {@code n} is clamped to the live raw limb count first,
+  // preserving the old {@code min(n, limbs.length)} bound exactly.
+  // Outputs, declines ({@code eff > 0} in {@link #unwrapValid}, the
+  // 1024-limb GCD cap in {@link #wideEffLimbs}), and allocation charges
+  // are bit-identical on every input; limb <em>values</em> still enter
+  // through the single {@code limbsDirect} fetches in the consuming legs,
+  // and the {@link BigInteger} conversion fallback keeps delegating to
+  // {@link BigNatOps#toBigInteger} (its conversion cache and bulk
+  // VarHandle lane already decode a magnitude once, in bulk). No
+  // benchmark, symbol, width, or value special-casing: gating is only on
+  // the backing lane the array already inhabits.
 
   /**
    * Effective limb count of a validated wide ({@code IP}/{@code IN})
@@ -576,38 +615,78 @@ public final class IntegerFastOps {
       Fiber f, int binOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
     int sa = signOf(ca, isInfo, ipInfo);
     int sb = signOf(cb, isInfo, ipInfo);
-    long[] la = null;
-    long[] lb = null;
+    ByteArray ba = null;
+    ByteArray bb = null;
     int ea = 1;
     int eb = 1;
-    long ua;
-    long ub;
+    long ua = 0L;
+    long ub = 0L;
+    // Deferred-loan probe: certify each wide side by its trimmed limb
+    // count alone via effLimbs (read-only trim, no magnitude fetch).
+    // Limb values are fetched only for the leg that decides the answer:
+    // the single-word leg reads one limb per wide side, the |a| <= |b|
+    // shortcut is decided by limb counts when they differ, and only an
+    // equal-length compare inside evalDivMagShort needs the limbs. The
+    // old shape fetched limbsDirect for both wide sides up front, so an
+    // unequal-length fallback -- the common multi-limb profile shape --
+    // paid two magnitude copies (limbsOf loan walks on pinned backings)
+    // just to decline. Bit-identical outputs, declines, and charges.
     if (ca.info == isInfo) {
       ua = unsignedAbs(((Con.W1) ca).w0);
     } else {
-      ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
-      la = BigNatOps.limbsDirect(ba);
-      ea = effOfLimbs(la, ba.length() >>> 3);
+      ba = (ByteArray) ((Con.R1) ca).r0;
+      ea = effLimbs(ba, ba.length() >>> 3);
       if (ea == 0) {
         return null;
       }
-      ua = ea == 1 ? la[0] : 0L;
     }
     if (cb.info == isInfo) {
       ub = unsignedAbs(((Con.W1) cb).w0);
     } else {
-      ByteArray bb = (ByteArray) ((Con.R1) cb).r0;
-      lb = BigNatOps.limbsDirect(bb);
-      eb = effOfLimbs(lb, bb.length() >>> 3);
+      bb = (ByteArray) ((Con.R1) cb).r0;
+      eb = effLimbs(bb, bb.length() >>> 3);
       if (eb == 0) {
         return null;
       }
-      ub = eb == 1 ? lb[0] : 0L;
     }
     if (ea == 1 && eb == 1) {
+      if (ba != null) {
+        ua = singleLimb(ba);
+      }
+      if (bb != null) {
+        ub = singleLimb(bb);
+      }
       return evalDivSingleWord(f, binOp, sa, sb, ua, ub, isInfo, ipInfo, inInfo);
     }
-    return evalDivMagShort(f, binOp, ca, sa, sb, ea, eb, la, lb, isInfo);
+    return evalDivMagShort(f, binOp, ca, sa, sb, ea, eb, ba, bb, isInfo);
+  }
+
+  /**
+   * The one effective limb of a validated wide operand known to trim to
+   * a single limb: the unpinned {@code words[]} view when present, else
+   * exactly one {@code readInt64(0)} -- never a whole-backing copy of a
+   * possibly padded pinned array just to read limb zero. Read-only.
+   */
+  private static long singleLimb(ByteArray ba) {
+    long[] w = ba.wordsIfUnpinned();
+    return w != null && w.length > 0 ? w[0] : ba.readInt64(0);
+  }
+
+  /**
+   * Top-down unsigned compare of two trimmed wide magnitudes of equal
+   * effective length {@code n}, over zero-copy unpinned views when both
+   * sides offer one; otherwise one {@link BigNatOps#limbsDirect} loan
+   * per side (a snapshot copy only on the pinned lane) taken here, at
+   * the only point an equal-length compare actually needs the limbs.
+   * No per-limb volatile reads on the unpinned lane.
+   */
+  private static int compareWideEqual(ByteArray ba, ByteArray bb, int n) {
+    long[] wa = ba.wordsIfUnpinned();
+    long[] wb = bb.wordsIfUnpinned();
+    if (wa != null && wb != null && wa.length >= n && wb.length >= n) {
+      return compareEqualLimbs(wa, wb, n);
+    }
+    return compareEqualLimbs(BigNatOps.limbsDirect(ba), BigNatOps.limbsDirect(bb), n);
   }
 
   /** Unsigned single-word division with exact GHC truncation/floor semantics. */
@@ -651,15 +730,18 @@ public final class IntegerFastOps {
    */
   private static Con evalDivMagShort(
       Fiber f, int binOp, Con ca, int sa, int sb, int ea, int eb,
-      long[] la, long[] lb, Info isInfo) {
+      ByteArray ba, ByteArray bb, Info isInfo) {
     int cmp;
     if (ea != eb) {
       cmp = Integer.compare(ea, eb);
     } else {
-      if (la == null || lb == null) {
+      // Equal effective lengths here are multi-limb on both sides (the
+      // one-limb shape took the single-word leg), so both backings are
+      // present; the null arm is the old defensive fail-closed.
+      if (ba == null || bb == null) {
         return null;
       }
-      cmp = compareEqualLimbs(la, lb, ea);
+      cmp = compareWideEqual(ba, bb, ea);
     }
     if (cmp > 0) {
       return null;
