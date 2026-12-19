@@ -27,8 +27,11 @@ import java.util.Random;
  *   <li><b>NEGATIVE (-) leg</b>: deterministic refusal -- unevaluated
  *   thunks and malformed (wrong-tag, zero-magnitude, null-backing, null)
  *   inputs decline ({@code null}) with registers untouched; zero-magnitude
- *   wide carriers keep the pre-existing decline; trailing-zero-limb
- *   backings stay tolerated via the measured effective length.</li>
+ *   wide carriers keep the pre-existing decline; operands past the
+ *   1024-limb pure-limb cap decline instead of running the unbounded
+ *   {@link BigInteger} fallback inside the synchronous fast call
+ *   (the cap itself still answers); trailing-zero-limb backings stay
+ *   tolerated via the measured effective length.</li>
  * </ol>
  *
  * <p>100% general-purpose shapes (INV-QUAL-006): gating is only on signs,
@@ -273,6 +276,28 @@ public final class IntegerGcdFastPathCheck {
               && f2.r[0] == SENTINEL_R, "malformed=" + malformed.getClass());
     }
     ok("gcd-fast-malformed-declines");
+    // Boundedness: at the 1024-limb pure-limb cap the fast entry
+    // still answers (Stein leg, oracle-checked); past the cap it
+    // declines with registers untouched instead of running the
+    // unbounded BigInteger fallback synchronously (regression:
+    // pre-fix the delegated chain answered these via BigInteger).
+    checkOracle("gcd-fast-cap-answers", patterned(999, 1024), patterned(555, 1024));
+    ok("gcd-fast-cap-answers");
+    Object hugeA = conInteger(patterned(424243, 1025));
+    Object hugeB = conInteger(patterned(777, 1025));
+    Fiber fh1 = fiber();
+    fh1.r[0] = SENTINEL_R;
+    check("gcd-fast-huge-declines",
+        IntegerFastOps.evalGcdOrNull(fh1, hugeA, hugeB, INFO_IS, INFO_IP, INFO_IN) == null
+            && fh1.r[0] == SENTINEL_R,
+        "both-sides-huge");
+    Fiber fh2 = fiber();
+    fh2.r[0] = SENTINEL_R;
+    check("gcd-fast-huge-declines-comm",
+        IntegerFastOps.evalGcdOrNull(fh2, hugeB, hugeA, INFO_IS, INFO_IP, INFO_IN) == null
+            && fh2.r[0] == SENTINEL_R,
+        "both-sides-huge");
+    ok("gcd-fast-huge-declines");
     // Trailing-zero-limb backings stay tolerated via effective length.
     long[] ragged = new long[2];
     ragged[0] = 5L;

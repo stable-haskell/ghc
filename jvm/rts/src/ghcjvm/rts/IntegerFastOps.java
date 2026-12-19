@@ -87,11 +87,25 @@ public final class IntegerFastOps {
   private static final BigInteger TWO_POW_63 = BigInteger.ONE.shiftLeft(63);
 
   /**
+   * Hard raw-backing bound for the synchronous {@link #evalBinaryOrNull}
+   * entry: at most this many 64-bit limbs (8192 bytes) per operand, judged
+   * by {@link ByteArray#length()} alone. Mirrors the existing 1024-limb
+   * numeric limits in {@code BigNatOps} ({@code GCD_LIMB_CAP} and
+   * {@code KNUTH64_DIVIDEND_CAP}); past it the general imported call owns
+   * the operand. See Note [Bounded synchronous binary entry].
+   */
+  private static final int EVAL_BINARY_RAW_LIMB_CAP = 1024;
+
+  /**
    * Unwrap and certify one evaluated {@code Integer} constructor against the
    * exact {@code isInfo}/{@code ipInfo}/{@code inInfo} descriptors without
    * allocating a {@link BigInteger} or wrapper object.
    */
   private static Con unwrapValid(Object obj, Info isInfo, Info ipInfo, Info inInfo) {
+    return unwrapValid(obj, isInfo, ipInfo, inInfo, Integer.MAX_VALUE);
+  }
+
+  private static Con unwrapValid(Object obj, Info isInfo, Info ipInfo, Info inInfo, int maxLimbs) {
     Con c = BigNatOps.unwrapEvaluatedCon(obj);
     if (c == null || c.info == null) {
       return null;
@@ -105,7 +119,7 @@ public final class IntegerFastOps {
         return null;
       }
       int byteLen = ba.length();
-      if (byteLen == 0 || (byteLen & 7) != 0) {
+      if (byteLen == 0 || (byteLen & 7) != 0 || (byteLen >>> 3) > maxLimbs) {
         return null;
       }
       return effLimbs(ba, byteLen >>> 3) > 0 ? c : null;
@@ -116,6 +130,20 @@ public final class IntegerFastOps {
   /** Effective (non-zero-trimmed) limb count of a validated limb array. */
   private static int effLimbs(ByteArray ba, int n) {
     return effOfLimbs(BigNatOps.limbsDirect(ba), n);
+  }
+
+  /**
+   * Effective limb count of a validated wide ({@code IP}/{@code IN})
+   * operand, or {@code 0} for an {@code IS} operand. Only called on
+   * {@code unwrapValid}-certified constructors, so the {@code R1} /
+   * {@code ByteArray} casts are safe.
+   */
+  private static int wideEffLimbs(Con c, Info isInfo) {
+    if (c.info == isInfo) {
+      return 0;
+    }
+    ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    return effLimbs(ba, ba.length() >>> 3);
   }
 
   /**
@@ -171,18 +199,25 @@ public final class IntegerFastOps {
     return limbs[0] == 0L && limbs[1] == 1L;
   }
 
+  // Note [Bounded synchronous binary entry]
+  // Check the raw byte count on the same snapshot as the payload.
+  // Even a padded operand must decline before a trim walk, a backing
+  // copy, or a large arithmetic kernel can delay the next guest poll.
+
   /**
    * Evaluated {@code Integer} binary operator, or {@code null} to run the
    * normal imported call. {@code QUOT}/{@code REM} truncate toward zero;
    * {@code DIV}/{@code MOD} floor toward negative infinity (the {@code
    * r.signum()}/{@code bb.signum()} correction, never Java's truncating
    * {@code divide}/{@code remainder} alone). A zero divisor declines so
-   * {@code divZeroError} runs.
+   * {@code divZeroError} runs. An operand whose raw backing exceeds the
+   * synchronous entry bound declines before any limb scan (See Note
+   * [Bounded synchronous binary entry]).
    */
   public static Con evalBinaryOrNull(
       Fiber f, int binOp, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
-    Con ca = unwrapValid(a, isInfo, ipInfo, inInfo);
-    Con cb = unwrapValid(b, isInfo, ipInfo, inInfo);
+    Con ca = unwrapValid(a, isInfo, ipInfo, inInfo, EVAL_BINARY_RAW_LIMB_CAP);
+    Con cb = unwrapValid(b, isInfo, ipInfo, inInfo, EVAL_BINARY_RAW_LIMB_CAP);
     if (ca == null || cb == null) {
       return null;
     }
@@ -1197,6 +1232,18 @@ public final class IntegerFastOps {
     Con fast = evalGcdFast(f, ca, cb, isInfo, ipInfo, inInfo);
     if (fast != null) {
       return fast;
+    }
+    // Boundedness (see Note [Integer fast calls] in the production
+    // lowerer): past the pure-limb Stein cap the delegated
+    // BigNatOps.integerGcd chain falls back to an unbounded
+    // BigInteger.gcd, which must not run synchronously inside a
+    // fast call. Decline instead; the general imported call owns
+    // arbitrarily large operands. The zero/unit/equal fast legs
+    // above already answered every large shape they decide, so
+    // this guard only ever declines the unbounded remainder.
+    // Threshold mirrors BigNatOps' GCD_LIMB_CAP (1024 limbs).
+    if (wideEffLimbs(ca, isInfo) > 1024 || wideEffLimbs(cb, isInfo) > 1024) {
+      return null;
     }
     Object savedR0 = f.r[0];
     boolean ok = BigNatOps.integerGcd(f, a, b, isInfo, ipInfo, inInfo);

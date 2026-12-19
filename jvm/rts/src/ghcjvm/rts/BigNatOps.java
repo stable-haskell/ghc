@@ -18014,6 +18014,36 @@ public final class BigNatOps {
   }
 
   /**
+   * See Note [Fast decimal rendering at $w$cshowsPrec2]. The compiler
+   * supplies the three linked Integer constructors. An unrelated type
+   * with the same tag and field layout must take the ordinary guest path.
+   * Null output descriptors ({@code infoCons}/{@code infoChar}) decline the
+   * same way: building a null-info spine would publish malformed cells
+   * instead of leaving the guest body to construct its own.
+   */
+  public static boolean cshowsPrec2(
+      Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    if (infoCons == null || infoChar == null) {
+      return false;
+    }
+    Con c = unwrapEvaluatedCon(n);
+    if (c == null || c.info == null) {
+      return false;
+    }
+    if (c instanceof Con.W1) {
+      if (c.info != isInfo) {
+        return false;
+      }
+    } else if ((c.info != ipInfo && c.info != inInfo)
+        || !(c instanceof Con.R1 wide) || !(wide.r0 instanceof ByteArray bytes)
+        || bytes.length() > SHOW_MAX_BYTES) {
+      return false;
+    }
+    return cshowsPrec2(f, p, c, r, infoCons, infoChar);
+  }
+
+  /**
    * {@code $w$cshowsPrec2}: decimal digits of {@code n} onto the (never
    * forced) tail {@code r}, parenthesizing negatives when {@code p > 6}.
    * Oversized limb arrays return {@code false}.

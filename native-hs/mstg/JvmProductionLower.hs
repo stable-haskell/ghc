@@ -2425,7 +2425,20 @@ planModuleWith idx known emitForwarders mm = do
   bootRows <- if baiPresent idx
                 then mapM (archiveCtorRow idx) (if needBoot then bootPinnedCtors else [])
                 else mapM pinnedCtorRow (if needBoot then bootPinnedCtors else [])
-  let ctors = nubOnKey crKey (ctorRows ++ bootRows)
+  -- See Note [Integer fast calls]: a caller module that only applies
+  -- a pinned binary Integer worker (never casing on Integer) may not
+  -- declare the IS/IP/IN rows locally; supply them exactly when such
+  -- an application occurs. Archive present: rows come from the
+  -- archive index, and a missing row declines them all (the fast
+  -- call then declines at emission) rather than refusing the module.
+  integerRows <- if needsIntegerCtor codeBinds
+                  then if baiPresent idx
+                         then case mapM (archiveCtorRow idx) integerBootCtors of
+                                Right rows -> Right rows
+                                Left _ -> Right []
+                         else mapM pinnedCtorRow integerBootCtors
+                  else Right []
+  let ctors = nubOnKey crKey (ctorRows ++ bootRows ++ integerRows)
   Right ModulePlan
     { mpModule = mm
     , mpData = tables
@@ -2495,6 +2508,27 @@ pinnedCtorRow (unit, modName, name, tag, reps) = do
     , crRepArity = toInteger (length reps)
     , crReps = reps
     }
+
+-- | Pinned @Integer@ constructor rows for 'integerFastPlan' (see Note
+-- [Integer fast calls]): @IS Int#@ tag 1, @IP BigNat#@ tag 2,
+-- @IN BigNat#@ tag 3, the pinned GHC 9.14 @data Integer@ order.
+-- Supplied only to plans applying a pinned binary worker (see
+-- 'needsIntegerCtor'); local rows for the same identities dedup by
+-- 'crKey' in 'planModuleWith'.
+integerBootCtors :: [(String, String, String, Integer, [String])]
+integerBootCtors =
+  [ ("ghc-internal", "GHC.Internal.Bignum.Integer", "IS", 1, ["int"])
+  , ("ghc-internal", "GHC.Internal.Bignum.Integer", "IP", 2, ["unlifted"])
+  , ("ghc-internal", "GHC.Internal.Bignum.Integer", "IN", 3, ["unlifted"])
+  ]
+
+-- | Whether any analyzed bind applies a pinned binary @Integer@
+-- worker (exact unit\/module\/namespace\/parent\/ordinal identity via
+-- 'integerBinaryFastOp'), the trigger for 'integerBootCtors'.
+needsIntegerCtor :: [CodeBind] -> Bool
+needsIntegerCtor = any (any isBinary . freeCallees . cbRhs)
+  where
+    isBinary callee = integerBinaryFastOp callee /= Nothing
 
 -- Note [Top-level lifted CAF definition]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5394,11 +5428,22 @@ emitBody ctx localWorker cb = do
           trial <- case mpr0 of
             Just _ -> pureRecTrialOps ctx cb
             Nothing -> pure []
+          -- See Note [Fast decimal rendering at $w$cshowsPrec2]. the exact pinned
+          -- @GHC.Internal.Show@ worker (gate in 'showFastGate') additionally
+          -- prepends the @BigNatOps.cshowsPrec2@ trial of
+          -- 'showFastTrialOps'.  The size-fallback replay below clears
+          -- @prOk@, which disables this trial exactly like the @$pureRec@
+          -- trial, reproducing the exact guest body when widened.
+          showTrial <- if prOk
+            then case showFastGate ctx env cb body of
+                   Just gate -> showFastTrialOps gate
+                   Nothing -> pure []
+            else pure []
           eager <- if elig
             then withCurrentBlock (label, nw, nr, True) (lowerBodyTail ctx env cb body)
             else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
-          pure (trial ++ eager, (mpr0, loopCons0)))
+          pure ((trial ++ showTrial) ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
         -- re-zeroes the same slots except for proven invariant
@@ -5950,6 +5995,111 @@ pureRecTrialOps ctx cb = do
            , CInvokeVirtual "ghcjvm/rts/Fiber" "leaveDirect" "()V"
            , CLoadRef abortSlot, CPushInt 0, CALoadI, CIfNe lEager ]
   pure (legs ++ invoke ++ deliverW [CLoadLong resSlot] ++ [CLabel lEager])
+
+-- Note [Fast decimal rendering at $w$cshowsPrec2]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This is the pinned ghc-internal Show Integer worker. Its identity
+-- is an ABI contract with the boot library, not a rule for arbitrary
+-- code that happens to call integerToString. Check the worker shape
+-- and its demand on the Integer argument before inserting the trial.
+-- The RTS checks the linked Integer descriptors and never forces the
+-- suffix. A miss runs the original body with the original arguments.
+
+-- | The pinned @GHC.Internal.Show@ decimal worker identity.
+showWorkerIdent :: MstgIdent
+showWorkerIdent = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Show")
+  "v" "$w$cshowsPrec2" Nothing Nothing
+
+-- | The pinned list-cons constructor identity (@Info@ for @:@ cells).
+showConsIdent :: MstgIdent
+showConsIdent = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "d" ":" Nothing Nothing
+
+-- | The pinned @$fShowInteger_integerToString'@ callee identity.
+showIntegerToStringIdent :: MstgIdent
+showIntegerToStringIdent =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Show") "v"
+    "$fShowInteger_integerToString'" Nothing Nothing
+
+-- | Pinned @Integer@ constructor identities (body fingerprint).
+showIsIdent, showIpIdent, showInIdent :: MstgIdent
+showIsIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Bignum.Integer") "d" "IS" Nothing Nothing
+showIpIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Bignum.Integer") "d" "IP" Nothing Nothing
+showInIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Bignum.Integer") "d" "IN" Nothing Nothing
+
+-- | Exact gate for the fast decimal trial (see the Note above).
+-- The constructor indices belong to the module whose code is being
+-- emitted. Sharing this lookup also keeps the two numeric trials in
+-- agreement on the unlifted magnitude fields.
+integerCtorIndices :: MCtx -> Maybe (Int, Int, Int)
+integerCtorIndices ctx = (,,)
+  <$> exactCtorIndex ctx showIsIdent 1 ["int"]
+  <*> exactCtorIndex ctx showIpIdent 2 ["unlifted"]
+  <*> exactCtorIndex ctx showInIdent 3 ["unlifted"]
+
+exactCtorIndex :: MCtx -> MstgIdent -> Integer -> [String] -> Maybe Int
+exactCtorIndex ctx con tag reps = case
+    [i | (i, row) <- zip [0 ..] (mcCtors ctx)
+       , crIdent row == con, crTag row == tag, crReps row == reps
+       , crRepArity row == toInteger (length reps)] of
+  [i] -> Just i
+  _ -> Nothing
+
+-- | Load the operands of a checked decimal trial in ABI order.
+showFastGate :: MCtx -> LEnv -> CodeBind -> MstgExpr -> Maybe [COp]
+showFastGate ctx env cb body = case cbRhs cb of
+  MClosure "reentrant" _ [] [precB, nB, rB] _ tyReps _
+    | cbIdent cb == showWorkerIdent
+    , mcMod ctx == "GHC.Internal.Show", mcUnit ctx == "ghc-internal"
+    , cbArity cb == 3 && cbWords cb == 1 && cbRefs cb == 2
+    , cbArgReps cb == ["int", "lifted", "lifted"]
+    , cbRes cb == ResR, cbResReps cb == Just ["lifted"]
+    , map binderRepString [precB, nB, rB]
+        == [Just "int", Just "lifted", Just "lifted"]
+    , tyReps == Just [MstgRep "lifted"]
+    , MCase scrut _ (MAlgAlt ty) _ <- body
+    , ty == MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Bignum.Integer")
+              "t" "Integer" Nothing Nothing
+    , scrut == MVar (binderIdent nB) || scrut == MApp (binderIdent nB) []
+    , all (`elem` exprCtors body) [showIsIdent, showIpIdent, showInIdent]
+    , showIntegerToStringIdent `elem` exprCallees body
+    , Just consIdx <- exactCtorIndex ctx showConsIdent 2 ["lifted", "lifted"]
+    , Just charIdx <- exactCtorIndex ctx charBoxIdent 1 ["word"]
+    , Just (isIx, ipIx, inIx) <- integerCtorIndices ctx
+    , Just (LWParam precSlot) <- lookup (locKey (binderIdent precB)) (leLocs env)
+    , Just (LRParam nSlot) <- lookup (locKey (binderIdent nB)) (leLocs env)
+    , Just (LRParam rSlot) <- lookup (locKey (binderIdent rB)) (leLocs env)
+    -> Just ([CLoadRef 1, CLoadLong precSlot, CLoadRef nSlot, CLoadRef rSlot]
+          ++ concatMap (loadCons ctx) [consIdx, charIdx, isIx, ipIx, inIx])
+  _ -> Nothing
+
+-- See Note [Integer fast calls]. Keep every decline fuel-neutral,
+-- including a runtime miss after the poll. A hit pays for one call.
+integerTrialGate :: String -> [COp]
+integerTrialGate decline =
+  [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+  , CPushLong 0, CLCmp, CIfLe decline ] ++ pureRecPoll decline
+
+integerTrialHit :: [COp]
+integerTrialHit =
+  [ CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+  , CPushLong 1, CLSub, CPutField "ghcjvm/rts/Fiber" "fuel" "J" ]
+
+-- | The @$direct@ trial for the fast decimal worker (see the Note
+-- above): gate poll, one @BigNatOps.cshowsPrec2@ call over the
+-- parameter slots, @RETURN@ on success (the worker already wrote
+-- @f.r[0]@), fallthrough to the exact guest body on decline.
+showFastTrialOps :: [COp] -> GenM [COp]
+showFastTrialOps operands = do
+  lEager <- freshLabel "showfast"
+  pure (integerTrialGate lEager ++ operands
+    ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps" "cshowsPrec2"
+           "(Lghcjvm/rts/Fiber;JLjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Z"
+       , CIfEq lEager ]
+    ++ integerTrialHit ++ [CPushInt 2, CIReturn, CLabel lEager])
 
 -- | Syntactic free variables (by key), with bound keys removed.
 --
@@ -23984,9 +24134,132 @@ lowerMaskTransfer ctx env op args reps = case op of
           ++ show (length args))
     phys = filter (not . isVoidRep) (map repSpelling reps)
 
--- | Resolve lexical variables before looking for linker-supplied values.
+-- Note [Integer fast calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A saturated application of a pinned binary @Integer@ worker
+-- (@ghc-internal\/GHC.Internal.Bignum.Integer\/v@: @integerAdd@,
+-- @integerSub@, @integerMul@, @integerXor@, @integerAnd@,
+-- @integerOr@, @integerQuot@, @integerRem@, @integerDiv@,
+-- @integerMod@, @integerGcd@ -- exactly the pinned GHC 9.14
+-- spellings; the reversed @xorInteger@\/@andInteger@\/@orInteger@
+-- aliases are not pinned workers and never fast-path) in reference
+-- position fast-paths through
+-- @ghcjvm.rts.IntegerFastOps.evalBinaryOrNull(Fiber,int,Object,
+-- Object,Info,Info,Info)Con@, the production ABI the retired Java
+-- compiler's @IntegerCallSiteIntrinsic@\/@Codegen.emitIntegerCallSite@
+-- emitted (opcodes here mirror @IntegerFastOps.ADD@..@GCD@ verbatim).
+-- Declines are synchronous and total: the RTS entry returns @null@
+-- unless both operands are evaluated @IS@\/@IP@\/@IN@ boxes matching
+-- the exact constructor @Info@s supplied here, a zero divisor
+-- declines, and canonical packing (small @IS@, wide @IP@\/@IN@ over
+-- trimmed limbs, exact charges via @BigNatOps.boxIS@\/pack) happens
+-- inside the RTS. Every decline below therefore falls through to
+-- the untouched general call ('lowerAppTailGeneral'), preserving
+-- forcing order, @DivideByZero@, and lazy semantics bit-for-bit:
+--
+-- * Admission ('integerFastPlan') is exact: reference result shape,
+--   two variable actuals, callee unshadowed, a genuine import row
+--   (arity 2, physical args @[lifted,lifted]@, result @[lifted]@),
+--   no same-run linked bind and no statics slot for the identity
+--   (a linked sibling, including a spoofed same-named definition,
+--   is governed by its own body, never bypassed), and singleton
+--   @IS@\/@IP@\/@IN@ constructor rows at tags 1\/2\/3 with the exact
+--   pinned field reps (@IS@ @["int"]@, @IP@\/@IN@ @["unlifted"]@) in
+--   this module's constructor table (local rows, or the triggered
+--   'integerBootCtors'). Any miss declines the whole fast path at
+--   compile time; nothing refuses that the general path would admit.
+-- * Require positive fuel and the same scheduler and observation
+--   gates as the pure-recursive trial. Decline before any large limb
+--   scan or unbounded synchronous work. The fallback handles unevaluated
+--   arguments and zero divisors. Debit only on a hit, then use deliverR
+--   for the normal tail or continuation return.
+
+-- | Binary @Integer@ worker opcode for an exact pinned identity, or
+-- 'Nothing' (mirrors the retired @IntegerCallSiteIntrinsic.binaryOp@
+-- restricted to the pinned GHC 9.14 spellings; the reversed
+-- @xorInteger@\/@andInteger@\/@orInteger@ names are not pinned
+-- workers and decline).
+integerBinaryFastOp :: MstgIdent -> Maybe Int
+integerBinaryFastOp ident
+  | miUnit ident == Just "ghc-internal"
+  , miModule ident == Just "GHC.Internal.Bignum.Integer"
+  , miNamespace ident == "v"
+  , miParent ident == Nothing
+  , miOrdinal ident == Nothing
+  = lookup (miName ident) integerBinaryOps
+  | otherwise = Nothing
+
+-- | @IntegerFastOps@ binary opcodes (ADD=0 SUB=1 MUL=2 XOR=3 AND=4
+-- OR=5 QUOT=6 REM=7 DIV=8 MOD=9 GCD=13).
+integerBinaryOps :: [(String, Int)]
+integerBinaryOps =
+  [ ("integerAdd", 0), ("integerSub", 1), ("integerMul", 2)
+  , ("integerXor", 3), ("integerAnd", 4), ("integerOr", 5)
+  , ("integerQuot", 6), ("integerRem", 7)
+  , ("integerDiv", 8), ("integerMod", 9)
+  , ("integerGcd", 13) ]
+
+-- | Admission for Note [Integer fast calls]: @(opcode, IS index, IP
+-- index, IN index)@ exactly when every compile-time condition there
+-- holds; 'Nothing' declines to the general call.
+integerFastPlan :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape
+                -> Maybe (Int, Int, Int, Int, MstgArg, MstgArg)
+integerFastPlan ctx env callee args res = do
+  opcode <- integerBinaryFastOp callee
+  _ <- if res == ResR then Just () else Nothing
+  (aArg, bArg) <- case args of
+         [aArg, bArg] -> Just (aArg, bArg)
+         _ -> Nothing
+  _ <- case (aArg, bArg) of
+         (MVarArg _, MVarArg _) -> Just ()
+         _ -> Nothing
+  _ <- case lookup (locKey callee) (leLocs env) of
+         Nothing -> Just ()
+         Just _ -> Nothing
+  (_, row) <- matchImportIdx ctx callee
+  _ <- if irArity row == 2
+          && filter (not . isVoidRep) (irArgReps row) == ["lifted", "lifted"]
+          && irResReps row == Just ["lifted"]
+          && Map.notMember (locKey callee) (mcTops ctx)
+          && Map.notMember (locKey callee) (mcOthers ctx)
+          && not (Map.member (LM.identityKey (manifestIdent callee))
+                             (mcStatics ctx))
+         then Just ()
+         else Nothing
+  (isIx, ipIx, inIx) <- integerCtorIndices ctx
+  Just (opcode, isIx, ipIx, inIx, aArg, bArg)
+
+-- | Saturated pinned binary @Integer@ application: the fast leg of
+-- Note [Integer fast calls] over the untouched general call. Every
+-- decline (compile-time 'integerFastPlan', a set runtime gate leg,
+-- or a @null@ RTS result) reaches 'lowerAppTailGeneral' exactly on
+-- the original operands.
 lowerAppTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
-lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) of
+lowerAppTail ctx env callee args res =
+  case integerFastPlan ctx env callee args res of
+    Nothing -> lowerAppTailGeneral ctx env callee args res
+    Just (opcode, isIx, ipIx, inIx, aArg, bArg) -> do
+      aSlot <- freshSlot SRef
+      bSlot <- freshSlot SRef
+      outSlot <- freshSlot SRef
+      lSlow <- freshLabel "intslow"
+      aOps <- lowerRArg ctx env aArg
+      bOps <- lowerRArg ctx env bArg
+      slowOps <- lowerAppTailGeneral ctx env callee args res
+      let call =
+            [ CLoadRef 1, CPushInt opcode, CLoadRef aSlot, CLoadRef bSlot ]
+            ++ loadCons ctx isIx ++ loadCons ctx ipIx ++ loadCons ctx inIx
+            ++ [ CInvokeStatic "ghcjvm/rts/IntegerFastOps" "evalBinaryOrNull"
+                   "(Lghcjvm/rts/Fiber;ILjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Lghcjvm/rts/Con;"
+               , CStoreRef outSlot, CLoadRef outSlot, CIfNull lSlow ]
+      pure (aOps ++ [CStoreRef aSlot] ++ bOps ++ [CStoreRef bSlot]
+        ++ integerTrialGate lSlow ++ call ++ integerTrialHit
+        ++ deliverR [CLoadRef outSlot]
+        ++ [CLabel lSlow] ++ slowOps)
+
+-- | Resolve lexical variables before looking for linker-supplied values.
+lowerAppTailGeneral :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
+lowerAppTailGeneral ctx env callee args res = case lookup (locKey callee) (leLocs env) of
   Just (LJoin expected lab caps formals)
     | null formals && null args -> lowerVarTail ctx env callee res
     | length args == length formals ->
