@@ -15,7 +15,7 @@ tarball-backed src/ batch with cabal_macros CPP; internal leaves via
 the generated-first ghc-internal recipe; ArchOS plain Prelude-only).
 Negative (-): unknown units/modules resolve to nothing, the
 compiler-package (ghc-9.14/ghci) leaves get no shim spec beyond the
-exact 21-module ghc-9.14 subset (GHC.Settings.Config supplies
+exact 22-module ghc-9.14 subset (GHC.Settings.Config supplies
 only the project-name slice), stale docs trip the canaries.
 Public APIs only; no builds.
 
@@ -260,7 +260,7 @@ class Wave30ClosureTest(unittest.TestCase):
 
     def test_negative_no_ghc_ghci_shim_specs(self):
         units = {s[1] for s in btc.CLOSURE_SPECS}
-        # ghc-9.14 carries exactly the 21-module compiler subset;
+        # ghc-9.14 carries exactly the 22-module compiler subset;
         # Settings.Config provides only the project-name slice.
         self.assertEqual(
             {s[3] for s in btc.CLOSURE_SPECS if s[1] == "ghc-9.14"},
@@ -276,6 +276,7 @@ class Wave30ClosureTest(unittest.TestCase):
              "GHC.Cmm.Dataflow.Label",
              "GHC.Cmm.Dataflow.Graph",
              "GHC.Cmm.Dataflow.Block",
+             "GHC.Cmm.Dataflow",
              "GHC.Data.Word64Map.Internal",
              "GHC.Data.Word64Map.Strict.Internal",
              "GHC.Data.Word64Set.Internal",

@@ -368,10 +368,10 @@ class TextIoClosureTest(unittest.TestCase):
 
 
 class CompilerSubset914Test(unittest.TestCase):
-    """Exact 21-module ghc-9.14 compiler closure subset.
+    """Exact 22-module ghc-9.14 compiler closure subset.
 
     Behavioral triad over ``CLOSURE_SPECS`` and the deferred-unit
-    gate: the twenty plain pinned-tree compiler modules and the
+    gate: the twenty-one plain pinned-tree compiler modules and the
     generated Config slice share one in-tree batch. The gate refuses
     all other compiler modules. Every same-unit edge must have both
     endpoints in that set.
@@ -387,11 +387,12 @@ class CompilerSubset914Test(unittest.TestCase):
         "GHC.Parser.CharClass", "GHC.Parser.Errors.Types",
         "GHC.Parser.String",
         "GHC.Cmm.Dataflow.Label", "GHC.Cmm.Dataflow.Graph",
-        "GHC.Cmm.Dataflow.Block", "GHC.Data.Word64Map.Internal",
+        "GHC.Cmm.Dataflow.Block", "GHC.Cmm.Dataflow",
+        "GHC.Data.Word64Map.Internal",
         "GHC.Data.Word64Map.Strict.Internal", "GHC.Data.Word64Set.Internal",
         "GHC.Utils.Containers.Internal.BitUtil",
     }
-    # Same-unit imports among the twenty, measured from the pinned
+    # Same-unit imports among the twenty-one, measured from the pinned
     # compiler sources (importer -> imported). SrcLoc's remaining
     # ghc-9.14 imports (Panic/Outputable/Json) are compile-time only.
     SAME_UNIT_EDGES = {
@@ -409,6 +410,9 @@ class CompilerSubset914Test(unittest.TestCase):
         ("GHC.Types.SrcLoc", "GHC.Data.Strict"),
         ("GHC.Types.SrcLoc", "GHC.Utils.Misc"),
         ("GHC.Types.SrcLoc", "GHC.Data.FastString"),
+        ("GHC.Cmm.Dataflow", "GHC.Cmm.Dataflow.Graph"),
+        ("GHC.Cmm.Dataflow", "GHC.Cmm.Dataflow.Label"),
+        ("GHC.Cmm.Dataflow", "GHC.Cmm.Dataflow.Block"),
         ("GHC.Cmm.Dataflow.Graph", "GHC.Cmm.Dataflow.Label"),
         ("GHC.Cmm.Dataflow.Graph", "GHC.Cmm.Dataflow.Block"),
         ("GHC.Cmm.Dataflow.Label", "GHC.Data.Word64Set.Internal"),
@@ -431,15 +435,15 @@ class CompilerSubset914Test(unittest.TestCase):
         self.assertEqual({s[3] for s in specs}, self.EXPECTED_MODULES)
         self.assertEqual({s[3] for s in specs},
                          set(closure.GHC_COMPILER_CLOSURE_MODULES))
-        self.assertEqual(len(specs), 21)
+        self.assertEqual(len(specs), 22)
         for out_name, _unit, src_root, mod_name in specs:
             with self.subTest(module=mod_name):
                 self.assertEqual(
                     out_name, f"ghc-9.14_{mod_name}.jstg.json")
                 self.assertEqual(src_root, "compiler")
         # No duplicate filenames or modules (fail closed).
-        self.assertEqual(len({s[0] for s in specs}), 21)
-        self.assertEqual(len({s[3] for s in specs}), 21)
+        self.assertEqual(len({s[0] for s in specs}), 22)
+        self.assertEqual(len({s[3] for s in specs}), 22)
         self.assertEqual(closure.deferred_closure_offenders(), [])
 
     # --- positive ------------------------------------------------------
@@ -458,7 +462,7 @@ class CompilerSubset914Test(unittest.TestCase):
             ["-XHaskell2010", "-XNoImplicitPrelude"])
         self.assertEqual(closure._plain_flags("ghc-boot-9.14"),
                          ["-XHaskell2010"])
-        # Every same-unit edge among the twenty has both endpoints
+        # Every same-unit edge among the twenty-one has both endpoints
         # spec'd, and every source resolves in the pinned tree.
         spec_modules = {s[3] for s in self._compiler_specs()}
         for importer, imported in self.SAME_UNIT_EDGES:
@@ -497,7 +501,7 @@ class CompilerSubset914Test(unittest.TestCase):
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [row])
-        # Each of the 21 alone is admitted by the gate.
+        # Each of the 22 alone is admitted by the gate.
         for module in sorted(self.EXPECTED_MODULES):
             with self.subTest(module=module):
                 row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
@@ -584,7 +588,7 @@ class CompilerSubset914Test(unittest.TestCase):
     # refused Panic.Plain plus every transitive importer (all but
     # FastMutInt). The batch must now carry exactly the oracle
     # global-autogen `-i` root, for ghc-9.14 only, while the emitted
-    # roots stay the exact 21.
+    # roots stay the exact 22.
     def test_generated_settings_config_autogen_wiring(self) -> None:
         self.assertEqual(
             set(closure.GHC_COMPILER_GENERATED_DEPENDENCIES),
@@ -657,7 +661,7 @@ class CompilerSubset914Test(unittest.TestCase):
     # recorded an external GHC.Version.cProjectVersion in
     # ghc-boot-9.14 that no closure spec defined, and closure-archive
     # lowering refused it as an unknown callee. The defining
-    # ghc-boot documents must now be spec'd, with the 21 roots
+    # ghc-boot documents must now be spec'd, with the 22 roots
     # and every ordinary ghc-boot row preserved exactly.
     BOOT_SIX = {
         "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
@@ -847,6 +851,11 @@ class CompilerSubset914Test(unittest.TestCase):
              ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mkHooplLabel"'),
              ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"$fEqLabel"'),
              ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", '"name":"revPostorderFrom"'),
+             ("ghc-9.14_GHC.Cmm.Dataflow.jstg.json", '"name":"mkFactBase"'),
+             ("ghc-9.14_GHC.Cmm.Dataflow.jstg.json", '"name":"analyzeCmmFwd"'),
+             ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mapInsert"'),
+             ("ghc-9.14_GHC.Data.Word64Map.Strict.Internal.jstg.json", '"name":"insert"'),
+             ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"foldlWithKey"'),
              ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"Nil","ns":"v"'),
              ("ghc-9.14_GHC.Data.Word64Set.Internal.jstg.json", '"name":"Nil","ns":"v"')])
         self.assertEqual(
@@ -856,13 +865,17 @@ class CompilerSubset914Test(unittest.TestCase):
              "GHC.Settings.Config": frozenset({"cProjectName"}),
              "GHC.Cmm.Dataflow.Label": frozenset(
                  {"mkHooplLabel", "mapLookup", "mapFromList", "setEmpty",
-                  "setInsert", "setMember", "$fEqLabel", "$fShowLabel"}),
+                  "setInsert", "setMember", "$fEqLabel", "$fShowLabel",
+                  "mapEmpty", "mapInsert", "mapInsertWith", "mapFindWithDefault",
+                  "mapFoldlWithKey", "lookupFact"}),
+             "GHC.Cmm.Dataflow": frozenset({"mkFactBase", "analyzeCmmFwd"}),
              "GHC.Cmm.Dataflow.Graph": frozenset(
                  {"revPostorderFrom", "$fNonLocalBlock"}),
-             "GHC.Data.Word64Map.Strict.Internal": frozenset({"fromList"}),
+             "GHC.Data.Word64Map.Strict.Internal": frozenset(
+                 {"fromList", "insert", "insertWith", "findWithDefault"}),
              "GHC.Data.Word64Map.Internal": frozenset(
                  {"Nil", "lookup", "empty", "link", "nomatch", "zero",
-                  "mask", "branchMask", "natFromInt", "intFromNat"}),
+                  "mask", "branchMask", "natFromInt", "intFromNat", "foldlWithKey"}),
              "GHC.Data.Word64Set.Internal": frozenset(
                  {"Nil", "empty", "member", "insert"}),
              "GHC.Utils.Containers.Internal.BitUtil": frozenset(

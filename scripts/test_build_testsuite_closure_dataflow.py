@@ -5,14 +5,14 @@
 HooplPostorder refused ``unknown import ...
 GHC.Cmm.Dataflow.Label mkHooplLabel`` because no Label/Graph (or
 defining Word64Map/Word64Set Internal) document was spec'd.
-Regression: the seven new compiler rows, subset membership, canary
+Regression: the eight compiler rows, subset membership, canary
 markers and seed sets below are exact, and no row offends the
 deferred gate. Positive (+): slicing producer-shaped Label/Graph/
 Word64Map documents with the real seed sets keeps exactly the
 reachable binds (dropping e.g. $fOutputableLabel and its
 Outputable.ppr external). Negative (-): missing seeds and malformed
-documents refuse (None), and a GHC.Cmm.Dataflow spec row still
-offends deferred fail-closed (T20725/WasmControlFlow stay refused).
+documents refuse (None). GHC.Cmm stays outside the subset, as
+does the Outputable instance needed by WasmControlFlow.
 Pure synthetic fixtures; no compiler is invoked.
 """
 from __future__ import annotations
@@ -33,6 +33,7 @@ NEW_MODULES = (
     "GHC.Cmm.Dataflow.Block",
     "GHC.Cmm.Dataflow.Label",
     "GHC.Cmm.Dataflow.Graph",
+    "GHC.Cmm.Dataflow",
 )
 SLICED_MODULES = NEW_MODULES[:4] + NEW_MODULES[5:]
 
@@ -126,14 +127,16 @@ class DataflowClosureTests(unittest.TestCase):
             closure.SLICED_CLOSURE_SEEDS["GHC.Cmm.Dataflow.Label"],
             frozenset({"mkHooplLabel", "mapFromList", "mapLookup",
                        "setEmpty", "setMember", "setInsert",
-                       "$fEqLabel", "$fShowLabel"}))
+                       "$fEqLabel", "$fShowLabel", "mapEmpty", "mapInsert",
+                       "mapInsertWith", "mapFindWithDefault", "mapFoldlWithKey",
+                       "lookupFact"}))
         self.assertEqual(
             closure.SLICED_CLOSURE_SEEDS["GHC.Cmm.Dataflow.Graph"],
             frozenset({"revPostorderFrom", "$fNonLocalBlock"}))
         self.assertEqual(
             closure.SLICED_CLOSURE_SEEDS[
                 "GHC.Data.Word64Map.Strict.Internal"],
-            frozenset({"fromList"}))
+            frozenset({"fromList", "insert", "insertWith", "findWithDefault"}))
         self.assertNotIn("$fOutputableLabel", frozenset().union(*(
             closure.SLICED_CLOSURE_SEEDS[m] for m in SLICED_MODULES)))
         self.assertNotIn("GHC.Cmm.Dataflow.Block",
@@ -151,6 +154,12 @@ class DataflowClosureTests(unittest.TestCase):
             _bind("mapFromList", own, [_ident("fromList", strict),
                                        _ident("lblToUnique", own)]),
             _bind("mapLookup", own, [_ident("lookup", wmap)]),
+            _bind("mapEmpty", own, [_ident("empty", wmap)]),
+            _bind("mapInsert", own, [_ident("insert", strict)]),
+            _bind("mapInsertWith", own, [_ident("insertWith", strict)]),
+            _bind("mapFindWithDefault", own, [_ident("findWithDefault", strict)]),
+            _bind("mapFoldlWithKey", own, [_ident("foldlWithKey", wmap)]),
+            _bind("lookupFact", own, [_ident("mapLookup", own)]),
             _bind("setEmpty", own, [_ident("empty", setmod)]),
             _bind("setMember", own, [_ident("member", setmod)]),
             _bind("setInsert", own, [_ident("insert", setmod)]),
@@ -162,6 +171,9 @@ class DataflowClosureTests(unittest.TestCase):
             _bind("lblToUnique", own, []),
         ], externals=[
             _ident("fromList", strict), _ident("lookup", wmap),
+            _ident("empty", wmap), _ident("insert", strict),
+            _ident("insertWith", strict), _ident("findWithDefault", strict),
+            _ident("foldlWithKey", wmap),
             _ident("empty", setmod), _ident("member", setmod),
             _ident("insert", setmod), _ident("ppr", outable),
             _ident("union", setmod),
@@ -172,7 +184,9 @@ class DataflowClosureTests(unittest.TestCase):
         self.assertIsNotNone(sliced)
         self.assertEqual(_binder_names(sliced), {
             "mkHooplLabel", "mapFromList", "mapLookup", "setEmpty",
-            "setMember", "setInsert", "$fEqLabel", "$fShowLabel", "lblToUnique"})
+            "setMember", "setInsert", "$fEqLabel", "$fShowLabel", "lblToUnique",
+            "mapEmpty", "mapInsert", "mapInsertWith", "mapFindWithDefault",
+            "mapFoldlWithKey", "lookupFact"})
         ext = {(e["id"]["module"], e["id"]["name"])
                for e in sliced["externals"]}
         self.assertNotIn((outable, "ppr"), ext)
@@ -218,6 +232,7 @@ class DataflowClosureTests(unittest.TestCase):
             _bind("intFromNat", wmap, []),
             _bind("nomatch", wmap, [_ident("mask", wmap)]),
             _bind("mask", wmap, [_ident("natFromInt", wmap)]),
+            _bind("foldlWithKey", wmap, []),
             _bind("splitRoot", wmap, [_ident("nomatch", wmap)]),
         ], externals=[
             _ident("highestBitMask",
@@ -229,7 +244,7 @@ class DataflowClosureTests(unittest.TestCase):
         self.assertIsNotNone(sliced2)
         self.assertEqual(_binder_names(sliced2), {
             "Nil", "lookup", "empty", "link", "zero", "branchMask",
-            "natFromInt", "intFromNat", "nomatch", "mask"})
+            "natFromInt", "intFromNat", "nomatch", "mask", "foldlWithKey"})
         ext2 = {(e["id"]["module"], e["id"]["name"])
                 for e in sliced2["externals"]}
         self.assertEqual(ext2, {(
@@ -247,8 +262,7 @@ class DataflowClosureTests(unittest.TestCase):
                     closure._slice_reachable_bindings(bad, seeds))
         self.assertIsNone(closure._slice_reachable_bindings(
             doc, frozenset()))
-        row = ("ghc-9.14_GHC.Cmm.Dataflow.jstg.json", "ghc-9.14",
-               "compiler", "GHC.Cmm.Dataflow")
+        row = ("ghc-9.14_GHC.Cmm.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm")
         self.assertEqual(closure.deferred_closure_offenders([row]), [row])
 
 

@@ -332,7 +332,7 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
     # same-unit; GHCi.BinaryArray batches with the trio).
     "ghci-9.14",
-    # The 21-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
+    # The 22-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
     # GHC_COMPILER_CLOSURE_MODULES below): FastString imports the
     # FastMutInt/Misc/Panic.Plain rows, StringBuffer and Ppr import
     # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString,
@@ -693,6 +693,12 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mkHooplLabel"'),
         ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"$fEqLabel"'),
         ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", '"name":"revPostorderFrom"'),
+        # See Note [Dataflow analysis slice].
+        ("ghc-9.14_GHC.Cmm.Dataflow.jstg.json", '"name":"mkFactBase"'),
+        ("ghc-9.14_GHC.Cmm.Dataflow.jstg.json", '"name":"analyzeCmmFwd"'),
+        ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mapInsert"'),
+        ("ghc-9.14_GHC.Data.Word64Map.Strict.Internal.jstg.json", '"name":"insert"'),
+        ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"foldlWithKey"'),
         ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"Nil","ns":"v"'),
         ("ghc-9.14_GHC.Data.Word64Set.Internal.jstg.json", '"name":"Nil","ns":"v"'),
     ],
@@ -1420,16 +1426,48 @@ SLICED_CLOSURE_SEEDS: dict[str, frozenset[str]] = {
     # without pulling in Outputable and its compiler dependencies.
     "GHC.Cmm.Dataflow.Label": frozenset({
         "mkHooplLabel", "mapFromList", "mapLookup", "setEmpty",
-        "setMember", "setInsert", "$fEqLabel", "$fShowLabel"}),
+        "setMember", "setInsert", "$fEqLabel", "$fShowLabel",
+        # Note [Dataflow analysis slice]: mkFactBase/fixpointAnalysis
+        # also reach these Label map operations (pinned Label.hs:
+        # mapEmpty/mapInsert/mapInsertWith/mapFindWithDefault/
+        # mapFoldlWithKey, and lookupFact = mapLookup). Still no
+        # Outputable bind: $fOutputableLabel stays unseeded.
+        "mapEmpty", "mapInsert", "mapInsertWith", "mapFindWithDefault",
+        "mapFoldlWithKey", "lookupFact"}),
     "GHC.Cmm.Dataflow.Graph": frozenset({
         "revPostorderFrom", "$fNonLocalBlock"}),
-    "GHC.Data.Word64Map.Strict.Internal": frozenset({"fromList"}),
+    # Note [Dataflow analysis slice]
+    # T20725 imports GHC.Cmm.Dataflow and uses mkFactBase and
+    # analyzeCmmFwd (pinned Dataflow.hs). Seeding only those two
+    # reaches analyzeCmm -> fixpointAnalysis -> sortBlocks/
+    # mkDepBlocks/updateFact (Graph.revPostorderFrom, Graph
+    # entryLabel/successors via $fNonLocalBlock, the Label map ops
+    # above, Data.Array and Data.IntSet from their whole-module
+    # specs) and mkFactBase -> getJoined. The rewrite entry points
+    # (rewriteCmmBwd/fixpointRewrite/foldRewriteNodesBwdOO) are not
+    # reachable from these seeds, so GHC.Types.Unique.DSM is never
+    # pulled in; constructors (Changed/NotChanged, OldFact/NewFact,
+    # DataflowLattice, Direction) pass through unchanged for the
+    # client's own constructor references. GHC.Cmm is compile-time
+    # only here (GenCmmGraph/g_entry/g_graph in the pinned source);
+    # its selectors lower to constructor cases, not archive binds.
+    "GHC.Cmm.Dataflow": frozenset({"analyzeCmmFwd", "mkFactBase"}),
+    # Strict map ops the new Label seeds reach (pinned
+    # Word64Map/Strict/Internal.hs defines insert/insertWith/
+    # findWithDefault itself; insertWith reaches insertWithKey and
+    # singleton in the same module). empty/foldlWithKey re-export
+    # from Word64Map.Internal below.
+    "GHC.Data.Word64Map.Strict.Internal": frozenset({
+        "fromList", "insert", "insertWith", "findWithDefault"}),
     # The optimized clients refer directly to the constructor workers
     # for the empty map and set. Keeping the empty wrappers alone leaves
     # their separate value bindings unresolved in local functions.
     "GHC.Data.Word64Map.Internal": frozenset({
         "Nil", "lookup", "empty", "link", "nomatch", "zero", "mask",
-        "branchMask", "natFromInt", "intFromNat"}),
+        "branchMask", "natFromInt", "intFromNat",
+        # Label.mapFoldlWithKey re-exports this defining bind
+        # (Note [Dataflow analysis slice]).
+        "foldlWithKey"}),
     "GHC.Data.Word64Set.Internal": frozenset({
         "Nil", "empty", "member", "insert"}),
     "GHC.Utils.Containers.Internal.BitUtil": frozenset({
@@ -2075,6 +2113,10 @@ GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Cmm.Dataflow.Label",
     "GHC.Cmm.Dataflow.Graph",
     "GHC.Cmm.Dataflow.Block",
+    # T20725 analysis slice (Note [Dataflow analysis slice]):
+    # emitted from the pinned compiler tree and pruned to the
+    # mkFactBase/analyzeCmmFwd reachable binds at acceptance.
+    "GHC.Cmm.Dataflow",
     "GHC.Data.Word64Map.Internal",
     "GHC.Data.Word64Map.Strict.Internal",
     "GHC.Data.Word64Set.Internal",
@@ -2746,6 +2788,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-9.14_GHC.Cmm.Dataflow.Block.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow.Block"),
     ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow.Label"),
     ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow.Graph"),
+    # Note [Dataflow analysis slice]. Emit after Graph/Label/Block.
+    ("ghc-9.14_GHC.Cmm.Dataflow.jstg.json", "ghc-9.14", "compiler", "GHC.Cmm.Dataflow"),
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -3276,14 +3320,14 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # out of CLOSURE_SPECS until their real blockers land, and the gate
 # below refuses any spec row naming them (fail closed, no stubs):
 # (1) the compiler library unit ``ghc-9.14`` outside the exact
-# 21-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
+# 22-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
 # tests (HieQueries, T11579, unboxedsums_unit_tests, ...) import
 # ``compiler/`` modules (GHC.Types.Name, GHC.Iface.Ext.Types,
 # GHC.Types.Unique, ...) whose sources need build-generated CPP
 # includes (primop-*.hs-incl) absent in out-of-tree compiles, plus
 # the whole compiler import graph; no pure ghc-boot subset provides
 # them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
-# spec'd above). The 21 subset modules are exempted by name only;
+# spec'd above). The 22 subset modules are exempted by name only;
 # any other ghc-9.14 spec row offends.
 # (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
 # defining modules are .hsc sources issuing ccalls
