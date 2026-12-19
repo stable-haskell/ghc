@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
@@ -96,6 +99,10 @@ public final class CheckedCValueSafeCheck {
       run("positive.real-return", CheckedCValueSafeCheck::realReturn);
       run("regression.negative-result-is-data", CheckedCValueSafeCheck::negativeResultIsData);
       run("negative.worker-refusal-faults", CheckedCValueSafeCheck::workerRefusalFaults);
+      run("regression.int64-result-high-bits", () -> checkLongResult(0x1_0000_0001L));
+      run("positive.int64-result-extremes", () ->
+          checkLongResult(Long.MIN_VALUE) + " " + checkLongResult(Long.MAX_VALUE));
+      run("negative.int64-wrong-carrier", CheckedCValueSafeCheck::wrongLongResult);
       run("regression.int64-mixed-boundary-valid", CheckedCValueSafeCheck::int64MixedBoundaryValid);
       run("positive.int64-full-signed-downcall", CheckedCValueSafeCheck::int64FullSignedDowncall);
       run("negative.int64-corrupt-shapes", CheckedCValueSafeCheck::int64CorruptShapes);
@@ -154,6 +161,43 @@ public final class CheckedCValueSafeCheck {
 
   private static String uint64Param() {
     return refused("uint64-param", DUMMY_SHA, "probe_fn", "uint64->int8", new long[] {1});
+  }
+
+  // The pinned C function in T18527 always returns zero. Exercise the
+  // same conversion directly with nonzero carriers without adding a test
+  // entry point to the RTS or authorizing another native library.
+  private static long convertLongResult(Object value) {
+    try {
+      MethodHandle convert = MethodHandles.privateLookupIn(
+          CheckedCompanion.class, MethodHandles.lookup()).findStatic(
+              CheckedCompanion.class, "convertResult",
+              MethodType.methodType(long.class, String.class, Object.class));
+      return (long) convert.invokeExact("int64", value);
+    } catch (IllegalStateException refused) {
+      throw refused;
+    } catch (Throwable unexpected) {
+      throw new AssertionError("checked result conversion", unexpected);
+    }
+  }
+
+  private static String checkLongResult(long value) {
+    long actual = convertLongResult(value);
+    if (actual != value) {
+      throw new AssertionError("expected " + value + ", got " + actual);
+    }
+    return Long.toString(actual);
+  }
+
+  private static String wrongLongResult() {
+    try {
+      convertLongResult(Integer.valueOf(1));
+    } catch (IllegalStateException refused) {
+      if (refused.getMessage().contains("returned a non-int64 result")) {
+        return "rejected Integer";
+      }
+      throw refused;
+    }
+    throw new AssertionError("accepted Integer for int64 result");
   }
 
   private static String resultUint64() {
