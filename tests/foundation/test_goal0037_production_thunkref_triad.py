@@ -16,7 +16,7 @@ no ``ofRef2``.
 
 Positive (+): the profile-shaped append program prints the exact
 independent length/checksum oracle on native, Temurin and Graal
-(under ``-Xverify:all``), and ``hs.main.Main`` contains the
+(under ``-Xverify:all``), and ``hs.main.Append`` contains the
 direct ``ghcjvm/rts/Thunk.ofRef2:(Lghcjvm/rts/Info;Ljava/lang/
 Object;Ljava/lang/Object;)Lghcjvm/rts/Thunk;`` call.
 
@@ -41,8 +41,9 @@ OF_REF2 = ("ghcjvm/rts/Thunk.ofRef2:"
            "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)"
            "Lghcjvm/rts/Thunk;")
 
-POSITIVE = """module Main where
-import System.Environment (getArgs)
+# Keep the worker in its own class. The argument parser in Main
+# builds unrelated single-word thunks that must use the array factory.
+APPEND = """module Append (appOuter) where
 {-# NOINLINE appOuter #-}
 appOuter :: String -> String -> String
 appOuter xs ys = go xs ys
@@ -51,6 +52,11 @@ appOuter xs ys = go xs ys
     go :: String -> String -> String
     go [] zs = zs
     go (c : cs) zs = c : go cs zs
+"""
+
+POSITIVE = """module Main where
+import Append (appOuter)
+import System.Environment (getArgs)
 numArg :: String -> Int
 numArg = foldl (\\acc ch -> acc * 10 + (fromEnum ch - 48)) 0
 main :: IO ()
@@ -70,8 +76,7 @@ main = do
 # the base case (its head, if any, prefixes the result), so the
 # recursive sat thunk captures (cs, zs, ws) -- a (0,3) shape that
 # must keep the lane-array Thunk.of arm.
-NEGATIVE = """module Main where
-import System.Environment (getArgs)
+APPEND3 = """module Append (appOuter3) where
 {-# NOINLINE appOuter3 #-}
 appOuter3 :: String -> String -> String -> String
 appOuter3 xs ys ws = go xs ys ws
@@ -82,6 +87,11 @@ appOuter3 xs ys ws = go xs ys ws
       [] -> zs
       (d : _) -> d : zs
     go (c : cs) zs ws = c : go cs zs ws
+"""
+
+NEGATIVE = """module Main where
+import Append (appOuter3)
+import System.Environment (getArgs)
 numArg :: String -> Int
 numArg = foldl (\\acc ch -> acc * 10 + (fromEnum ch - 48)) 0
 main :: IO ()
@@ -120,8 +130,9 @@ class ThunkRefTriad(InstalledCompilerFixture):
         cls.native_ghc, temurin, graal = cls.differential_tools()
         cls.vms = (temurin, graal)
 
-    def _build(self, name, src):
+    def _build(self, name, src, worker):
         land = self.workdir(name)
+        (land / "Append.hs").write_text(worker, encoding="utf-8")
         (land / "Main.hs").write_text(src, encoding="utf-8")
         args = ["-O1", "--make", "--target=jvm", "--rts-abi=production",
                 "--boot-jar", str(self.libexec / "boot.jar"), "--entry", "main",
@@ -129,16 +140,16 @@ class ThunkRefTriad(InstalledCompilerFixture):
         self.compile(self.ghc, args, "app.jar", land)
         return land / "app.jar", land
 
-    def _main_lines(self, jar, land):
+    def _worker_lines(self, jar, land):
         clsdir = land / "cls"
         (clsdir / "hs" / "main").mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(jar) as z:
-            (clsdir / "hs" / "main" / "Main.class").write_bytes(
-                z.read("hs/main/Main.class"))
+            (clsdir / "hs" / "main" / "Append.class").write_bytes(
+                z.read("hs/main/Append.class"))
         res = self.run_program([
             str(self.jdk / "javap"), "-J-Xmx192m",
             "-J-XX:ActiveProcessorCount=2", "-J-XX:-UsePerfData",
-            "-c", "-p", "-s", "-cp", str(clsdir), "hs.main.Main"])
+            "-c", "-p", "-s", "-cp", str(clsdir), "hs.main.Append"])
         self.assertEqual(res.returncode, 0, res.stderr[-2000:])
         return res.stdout.decode()
 
@@ -160,8 +171,8 @@ class ThunkRefTriad(InstalledCompilerFixture):
             self.assertTrue(native.is_file())
         return self.run_program([str(native), *args])
 
-    def _check(self, name, src, cases, expected):
-        jar, land = self._build(name, src)
+    def _check(self, name, src, worker, cases, expected):
+        jar, land = self._build(name, src, worker)
         for case in cases:
             argv = [str(v) for v in case]
             want = expected(*case)
@@ -174,22 +185,22 @@ class ThunkRefTriad(InstalledCompilerFixture):
         return jar, land
 
     def test_regression_append_sat_direct_ofref2(self):
-        jar, land = self._check("regression-thunkref2", POSITIVE,
+        jar, land = self._check("regression-thunkref2", POSITIVE, APPEND,
                                 POSITIVE_CASES[:3], _positive_expected)
-        dis = self._main_lines(jar, land)
+        dis = self._worker_lines(jar, land)
         self.assertIn(OF_REF2, dis)
 
     def test_positive_varied_lengths_exact_oracle(self):
-        jar, land = self._check("positive-thunkref2", POSITIVE,
+        jar, land = self._check("positive-thunkref2", POSITIVE, APPEND,
                                 POSITIVE_CASES, _positive_expected)
-        dis = self._main_lines(jar, land)
+        dis = self._worker_lines(jar, land)
         self.assertIn(OF_REF2, dis)
         self.assertNotIn(ARRAY_OF, dis)
 
     def test_negative_three_ref_capture_keeps_array_of(self):
-        jar, land = self._check("negative-thunkref3", NEGATIVE,
+        jar, land = self._check("negative-thunkref3", NEGATIVE, APPEND3,
                                 NEGATIVE_CASES, _negative_expected)
-        dis = self._main_lines(jar, land)
+        dis = self._worker_lines(jar, land)
         self.assertIn(ARRAY_OF, dis)
         self.assertNotIn("ghcjvm/rts/Thunk.ofRef2:", dis)
 
