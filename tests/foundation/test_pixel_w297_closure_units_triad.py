@@ -86,7 +86,7 @@ class W297Units(unittest.TestCase):
         self.assertEqual(len(pairs), len(set(pairs)))
         self.assertNotIn("GHC.Boot.TH.Bogus", jar.W297_EMITTED_TH_STEMS)
         self.assertNotIn("GHC.Parser.String", jar.W297_EMITTED_TH_STEMS)
-        # Only the exact eight-module ghc-9.14 subset rides compiler/;
+        # Only the exact ten-module ghc-9.14 subset rides compiler/;
         # every other compiler-library module (needing build-generated
         # headers, job-1916 regression) stays unspec'd/deferred.
         self.assertEqual(
@@ -96,7 +96,8 @@ class W297Units(unittest.TestCase):
                 "GHC.SysTools.Ar", "GHC.Data.FastMutInt",
                 "GHC.Data.FastString", "GHC.Data.StringBuffer",
                 "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
-                "GHC.Utils.BufHandle", "GHC.Utils.Ppr")})
+                "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
+                "GHC.Data.Strict", "GHC.Types.SrcLoc")})
         # ghc-boot-9.14 carries exactly the four baseline rows plus
         # the GHC.Version/PackageInfo_ghc_boot pair (full literal rows).
         self.assertEqual(

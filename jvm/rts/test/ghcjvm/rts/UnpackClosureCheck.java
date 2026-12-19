@@ -107,6 +107,42 @@ public final class UnpackClosureCheck {
     return structAddr.readInt32OffAt(offset) & 0xFFFF_FFFFL;
   }
 
+  /**
+   * Expected derived con_desc bytes for one descriptor: only a
+   * trailing {@code #<digits>} ord suffix is stripped (mirroring
+   * {@code StackDecodeItbl.deriveConDesc}); a legitimate {@code #} in
+   * the name ({@code I#}, {@code (,##)}) survives verbatim.
+   */
+  private static byte[] expectedConDesc(Info info) {
+    String name = info.name == null ? "" : info.name;
+    int hash = name.lastIndexOf('#');
+    if (hash >= 0 && hash < name.length() - 1) {
+      boolean ord = true;
+      for (int i = hash + 1; i < name.length(); i++) {
+        char c = name.charAt(i);
+        if (c < '0' || c > '9') {
+          ord = false;
+          break;
+        }
+      }
+      if (ord) {
+        name = name.substring(0, hash);
+      }
+    }
+    return name.getBytes(StandardCharsets.UTF_8);
+  }
+
+  /** Exact TNTC descriptor bytes at {@code struct + 16}: offset word 0, bytes, NUL. */
+  private static boolean descriptorEquals(Addr structAddr, String want) {
+    byte[] bytes = want.getBytes(StandardCharsets.UTF_8);
+    boolean ok = (structAddr.readInt32OffAt(-8) & 0xFFFF_FFFFL) == 0;
+    for (int i = 0; i < bytes.length; i++) {
+      ok &= structAddr.readInt8Off(16 + i) == bytes[i];
+    }
+    ok &= structAddr.readInt8Off(16 + bytes.length) == 0;
+    return ok;
+  }
+
   private static Unpacked expectUnpack(String name, Con value, long ptrs, long nptrs, long type,
       long tag0, long[] words) {
     Fiber f = fiber();
@@ -122,14 +158,19 @@ public final class UnpackClosureCheck {
     ByteArray bytes = (ByteArray) f.r[1];
     HsArray array = (HsArray) f.r[2];
     check(name + " struct native", structAddr.profile() == Addr.Profile.NATIVE);
-    check(name + " struct token", structAddr.token == 0);
+    check(name + " struct token",
+        structAddr.token == StackDecodeItbl.TNTC_PREFIX_BYTES);
     check(name + " struct ptrs", u32(structAddr, 0) == ptrs);
     check(name + " struct nptrs", u32(structAddr, 4) == nptrs);
     check(name + " struct type", u32(structAddr, 8) == type);
     check(name + " struct tag", u32(structAddr, 12) == tag0);
+    // TNTC surroundings: prefix word + struct + con_desc bytes + NUL
+    // (exact descriptor length is linker-supplied; the trailing NUL and
+    // the content are pinned byte-exactly in tnbcSurroundings()).
     check(name + " struct owner open",
         structAddr.owner instanceof NativeSegment seg && !seg.isClosed()
-            && seg.byteSize() == 16);
+            && seg.byteSize() > StackDecodeItbl.TNTC_PREFIX_BYTES + 16
+            && structAddr.readInt8Off(seg.byteSize() - 1 - structAddr.token) == 0);
     check(name + " bytes length", bytes.length() == 8 + 8 * words.length);
     check(name + " bytes frozen", bytes.isFrozen());
     long ordinal = bytes.readInt64(0);
@@ -220,7 +261,9 @@ public final class UnpackClosureCheck {
     check(name + " roundtrip hits", pair != null);
     check(name + " roundtrip struct", pair.structAddr == structAddr);
     check(name + " roundtrip key",
-        pair.keyAddr.token == 16 && pair.keyAddr.owner == structAddr.owner);
+        pair.keyAddr.token == structAddr.token + 16
+            && pair.keyAddr.owner == structAddr.owner
+            && pair.keyAddr.eq(key));
     check(name + " roundtrip tag", pair.nativeTag == type);
     check(name + " struct-token misses", StackDecodeItbl.lookupImageByKey(structAddr) == null);
   }
@@ -247,7 +290,8 @@ public final class UnpackClosureCheck {
     check(name + " struct nptrs", u32(heap.structAddr(), 4) == nonptrs);
     check(name + " struct type", u32(heap.structAddr(), 8) == type);
     check(name + " struct tag", u32(heap.structAddr(), 12) == tag0);
-    check(name + " key token", heap.keyAddr().token == 16);
+    check(name + " key token",
+        heap.keyAddr().token == heap.structAddr().token + 16);
     check(name + " key owner", heap.keyAddr().owner == heap.structAddr().owner);
     check(name + " key minus", heap.keyAddr().minus(heap.structAddr()) == 16);
     expectRoundtrip(name, heap.structAddr(), type);
@@ -327,11 +371,12 @@ public final class UnpackClosureCheck {
     // the same open owner. No heap record => null (no side effect).
     Addr pKey = UnpackClosureOps.canonicalKey(p);
     check("p key present", pKey != null);
-    check("p key token", pKey.token == 16);
+    check("p key token", pKey.token == first.structAddr.token + 16);
     check("p key owner", pKey.owner == first.structAddr.owner);
     check("p key minus", pKey.minus(first.structAddr) == 16);
     Addr qKey = UnpackClosureOps.canonicalKey(q);
-    check("q key present", qKey != null && qKey.token == 16 && qKey.owner == qu.structAddr.owner);
+    check("q key present", qKey != null && qKey.token == qu.structAddr.token + 16
+        && qKey.owner == qu.structAddr.owner);
     check("fresh key null",
         UnpackClosureOps.canonicalKey(pInfo("UC.Fresh", 1)) == null);
   }
@@ -402,6 +447,162 @@ public final class UnpackClosureCheck {
     expectRefused("mismatch-conn-refs",
         Con.make(pInfo("UC.P", 1), new long[] {1, 2, 3}, new Object[] {new Object()}),
         "reference field");
+  }
+
+  /**
+   * Tables-next-to-code surroundings triad (T19156): ghc-heap's
+   * {@code dataConNames} TNTC arm peeks an Int32 at {@code ptr - 8} and
+   * reads the con_desc string at {@code ptr + 16 + offset}. Regression:
+   * that exact read on a constructor struct (pre-fix:
+   * IndexOutOfBoundsException, offset -8 len 4 on a 16-byte segment).
+   * Positive: offset 0, descriptor bytes are the descriptor's own
+   * identity (name-derived, or the explicit linker pkg:Module.Name),
+   * peekItbl fields unchanged, canonical across unpacks. Negative:
+   * reads before the prefix word still fault, prefix/struct/other-
+   * layout addresses miss the key registry, and an unencodable
+   * descriptor refuses materialization.
+   */
+  private static void tntcSurroundings() {
+    Info info = hpInfo("UC.T19156", 1);
+    Con con = Con.make(info, new long[] {INT_BITS, WORD_BITS, DBL_BITS}, new Object[0]);
+    Fiber f = fiber();
+    check("tntc status", UnpackClosureOps.unpack(f, con) == Abi.RETURN);
+    Addr structAddr = (Addr) f.r[0];
+    // Regression: the exact T19156 guest read (Int32 at ptr - 8).
+    long offset = structAddr.readInt32OffAt(-8) & 0xFFFF_FFFFL;
+    check("tntc descriptor offset zero", offset == 0);
+    byte[] want = expectedConDesc(info);
+    for (int i = 0; i < want.length; i++) {
+      check("tntc descriptor byte " + i, structAddr.readInt8Off(16 + offset + i) == want[i]);
+    }
+    check("tntc descriptor nul", structAddr.readInt8Off(16 + offset + want.length) == 0);
+    // Positive: peekItbl struct fields are untouched by the prefix.
+    check("tntc ptrs", u32(structAddr, 0) == 0);
+    check("tntc nptrs", u32(structAddr, 4) == 3);
+    check("tntc type", u32(structAddr, 8) == 7);
+    check("tntc tag", u32(structAddr, 12) == 0);
+    // Positive: explicit linker descriptor (pkg:Module.Name form).
+    Info explicit = Info.constructor("UC.Explicit", 1,
+        new byte[] {Abi.REP_INT}, new String[] {"int"});
+    StackDecodeItbl.ImagePair pair;
+    try {
+      pair = StackDecodeItbl.imageForConstructor(
+          explicit, 0, 1, 0, 3, "pkg-9.14:UC.Explicit");
+    } catch (StackClone.CloneFailedException e) {
+      throw new AssertionError("UnpackClosureCheck: explicit image refused: " + e.getMessage());
+    }
+    check("tntc explicit offset",
+        (pair.structAddr.readInt32OffAt(-8) & 0xFFFF_FFFFL) == 0);
+    byte[] explicitWant = "pkg-9.14:UC.Explicit".getBytes(StandardCharsets.UTF_8);
+    boolean explicitOk = true;
+    for (int i = 0; i < explicitWant.length; i++) {
+      explicitOk &= pair.structAddr.readInt8Off(16 + i) == explicitWant[i];
+    }
+    explicitOk &= pair.structAddr.readInt8Off(16 + explicitWant.length) == 0;
+    check("tntc explicit descriptor", explicitOk);
+    check("tntc explicit roundtrip",
+        StackDecodeItbl.lookupImageByKey(pair.keyAddr) == pair);
+    // Positive: a {@code #ord} suffix is RETAINED in the Info name but
+    // stripped from the pinned native con_desc (pkg:Module.Name form;
+    // see StackDecodeItbl.deriveConDesc), never leaked into the bytes.
+    Info hash = hpInfo("UC.Hash#7", 1);
+    check("tntc hash name retained", "UC.Hash#7".equals(hash.name));
+    Fiber hf = fiber();
+    check("tntc hash status", UnpackClosureOps.unpack(hf,
+        Con.make(hash, new long[] {INT_BITS, WORD_BITS, DBL_BITS}, new Object[0]))
+        == Abi.RETURN);
+    Addr hashStruct = (Addr) hf.r[0];
+    long hashOffset = hashStruct.readInt32OffAt(-8) & 0xFFFF_FFFFL;
+    check("tntc hash offset zero", hashOffset == 0);
+    byte[] hashWant = "UC.Hash".getBytes(StandardCharsets.UTF_8);
+    boolean hashOk = true;
+    for (int i = 0; i < hashWant.length; i++) {
+      hashOk &= hashStruct.readInt8Off(16 + hashOffset + i) == hashWant[i];
+    }
+    hashOk &= hashStruct.readInt8Off(16 + hashOffset + hashWant.length) == 0;
+    check("tntc hash descriptor stripped", hashOk);
+    // Regression: same Info under two descriptors, BOTH call orders.
+    // Canonicality is per (Info, shape, descriptor): explicit-first
+    // and derived-first must each keep both images distinct, cached,
+    // and registry-round-trippable — a descriptor-blind cache would
+    // silently discard the second descriptor in whichever order.
+    // The derived (direct synthetic caller) image stays colon-less by
+    // derivation; only the Linker path refuses to publish that form.
+    Info bothA = Info.constructor("UC.BothA", 1,
+        new byte[] {Abi.REP_INT}, new String[] {"int"});
+    StackDecodeItbl.ImagePair explicitA;
+    StackDecodeItbl.ImagePair derivedA;
+    try {
+      explicitA = StackDecodeItbl.imageForConstructor(
+          bothA, 0, 1, 0, 3, "pkg-9.14:UC.BothA");
+      derivedA = StackDecodeItbl.imageForConstructor(bothA, 0, 1, 0, 3);
+      check("tntc both explicit-first distinct", explicitA != derivedA);
+      check("tntc both explicit-first explicit desc",
+          descriptorEquals(explicitA.structAddr, "pkg-9.14:UC.BothA"));
+      check("tntc both explicit-first derived desc",
+          descriptorEquals(derivedA.structAddr, "UC.BothA"));
+      check("tntc both explicit-first explicit roundtrip",
+          StackDecodeItbl.lookupImageByKey(explicitA.keyAddr) == explicitA);
+      check("tntc both explicit-first derived roundtrip",
+          StackDecodeItbl.lookupImageByKey(derivedA.keyAddr) == derivedA);
+      check("tntc both explicit-first explicit cached",
+          StackDecodeItbl.imageForConstructor(
+              bothA, 0, 1, 0, 3, "pkg-9.14:UC.BothA") == explicitA);
+      check("tntc both explicit-first derived cached",
+          StackDecodeItbl.imageForConstructor(bothA, 0, 1, 0, 3) == derivedA);
+    } catch (StackClone.CloneFailedException e) {
+      throw new AssertionError(
+          "UnpackClosureCheck: same-Info explicit-first refused: " + e.getMessage());
+    }
+    Info bothB = Info.constructor("UC.BothB", 1,
+        new byte[] {Abi.REP_INT}, new String[] {"int"});
+    StackDecodeItbl.ImagePair explicitB;
+    StackDecodeItbl.ImagePair derivedB;
+    try {
+      derivedB = StackDecodeItbl.imageForConstructor(bothB, 0, 1, 0, 3);
+      explicitB = StackDecodeItbl.imageForConstructor(
+          bothB, 0, 1, 0, 3, "pkg-9.14:UC.BothB");
+      check("tntc both derived-first distinct", explicitB != derivedB);
+      check("tntc both derived-first derived desc",
+          descriptorEquals(derivedB.structAddr, "UC.BothB"));
+      check("tntc both derived-first explicit desc",
+          descriptorEquals(explicitB.structAddr, "pkg-9.14:UC.BothB"));
+      check("tntc both derived-first derived roundtrip",
+          StackDecodeItbl.lookupImageByKey(derivedB.keyAddr) == derivedB);
+      check("tntc both derived-first explicit roundtrip",
+          StackDecodeItbl.lookupImageByKey(explicitB.keyAddr) == explicitB);
+      check("tntc both derived-first derived cached",
+          StackDecodeItbl.imageForConstructor(bothB, 0, 1, 0, 3) == derivedB);
+      check("tntc both derived-first explicit cached",
+          StackDecodeItbl.imageForConstructor(
+              bothB, 0, 1, 0, 3, "pkg-9.14:UC.BothB") == explicitB);
+    } catch (StackClone.CloneFailedException e) {
+      throw new AssertionError(
+          "UnpackClosureCheck: same-Info derived-first refused: " + e.getMessage());
+    }
+    // Negative: before the prefix word the span still faults closed.
+    try {
+      structAddr.readInt32OffAt(-16);
+      throw new AssertionError("UnpackClosureCheck: tntc pre-prefix read admitted");
+    } catch (IndexOutOfBoundsException expected) {
+      checks++;
+    }
+    // Negative: prefix address, struct token, and the bare-layout key
+    // offset (struct token + 8) all miss the exact-key registry.
+    check("tntc prefix misses",
+        StackDecodeItbl.lookupImageByKey(structAddr.plus(-8)) == null);
+    check("tntc struct misses", StackDecodeItbl.lookupImageByKey(structAddr) == null);
+    check("tntc wrong-offset misses",
+        StackDecodeItbl.lookupImageByKey(structAddr.plus(8)) == null);
+    // Negative: an unencodable descriptor refuses, never substitutes.
+    Info bad = Info.constructor("UC.BadDesc", 1,
+        new byte[] {Abi.REP_INT}, new String[] {"int"});
+    try {
+      StackDecodeItbl.imageForConstructor(bad, 0, 1, 0, 3, "UC.\uD800");
+      throw new AssertionError("UnpackClosureCheck: unencodable descriptor admitted");
+    } catch (StackClone.CloneFailedException expected) {
+      checks++;
+    }
   }
 
   private static void frozenness() {
@@ -540,8 +741,12 @@ public final class UnpackClosureCheck {
    * the built values are harvested from {@link Linker#staticsSnapshot}
    * and their attached heap records pinned exactly like the goldens.
    * The triple unpacks (stable ordinal, fresh frozen results); the
-   * other three prove the named refusal needles on Linker-built
-   * descriptors.
+   * nullary and narrow legs prove the named refusal needles on
+   * Linker-built descriptors, while the mixed leg proves both arms on
+   * the same linked Info: a guest-valued pointer field unpacks (exact
+   * reference identity in the frozen payload array, zero pointer slot
+   * and words {@code [0, 11, 22]} in the frozen bytes) and a non-guest
+   * pointer refuses with the exact {@code pointer field} needle.
    */
   private static void linkerBuilt() {
     Map<String, byte[]> jar = new HashMap<>();
@@ -622,9 +827,174 @@ public final class UnpackClosureCheck {
     check("linker-p first bytes stable", first.bytes.readInt64(8) == INT_BITS
         && first.bytes.readInt64(16) == WORD_BITS
         && first.bytes.readInt64(24) == DBL_BITS);
+    // Genuine Linker con_desc bytes: the linked P image carries the
+    // pinned native pkg:Module.Name descriptor (unit main, module A)
+    // at struct + 16, offset word 0 at struct - 8, NUL-terminated.
+    check("linker-p info name", "A.P".equals(pCon.info.name));
+    long pOffset = first.structAddr.readInt32OffAt(-8) & 0xFFFF_FFFFL;
+    check("linker-p descriptor offset zero", pOffset == 0);
+    byte[] pDesc = "main:A.P".getBytes(StandardCharsets.UTF_8);
+    boolean pDescOk = true;
+    for (int i = 0; i < pDesc.length; i++) {
+      pDescOk &= first.structAddr.readInt8Off(16 + pOffset + i) == pDesc[i];
+    }
+    pDescOk &= first.structAddr.readInt8Off(16 + pOffset + pDesc.length) == 0;
+    check("linker-p descriptor main:A.P", pDescOk);
     expectRefused("linker-nul", nulCon, "empty");
     expectRefused("linker-i8", i8Con, "narrow lane");
-    expectRefused("linker-mix", mixCon, "pointer field");
+    // Guest-valued pointer field under the SAME linked Mix Info: the
+    // Linker-built static (its lifted arg is the guest Nul constructor)
+    // unpacks — regression for the old expectation that every pointer
+    // field refuses. Exact layout, frozen results, words [0, 11, 22]
+    // after the header ordinal, one payload ref of the guest Con kind.
+    Fiber mixFiber = fiber();
+    check("linker-mix guest status",
+        UnpackClosureOps.unpack(mixFiber, mixCon) == Abi.RETURN);
+    check("linker-mix guest r0 is Addr", mixFiber.r[0] instanceof Addr);
+    check("linker-mix guest r1 is ByteArray", mixFiber.r[1] instanceof ByteArray);
+    check("linker-mix guest r2 is HsArray", mixFiber.r[2] instanceof HsArray);
+    Addr mixStruct = (Addr) mixFiber.r[0];
+    check("linker-mix guest canonical struct",
+        mixStruct == mixCon.info.heapInfo().structAddr());
+    check("linker-mix guest layout", u32(mixStruct, 0) == 1 && u32(mixStruct, 4) == 2
+        && u32(mixStruct, 8) == 1 && u32(mixStruct, 12) == 1);
+    expectRoundtrip("linker-mix guest", mixStruct, 1);
+    ByteArray mixBytes = (ByteArray) mixFiber.r[1];
+    HsArray mixArray = (HsArray) mixFiber.r[2];
+    check("linker-mix guest bytes length", mixBytes.length() == 32);
+    check("linker-mix guest bytes frozen", mixBytes.isFrozen());
+    check("linker-mix guest header ordinal nonzero", mixBytes.readInt64(0) != 0);
+    check("linker-mix guest words", mixBytes.readInt64(8) == 0
+        && mixBytes.readInt64(16) == 11 && mixBytes.readInt64(24) == 22);
+    check("linker-mix guest array length", mixArray.length() == 1);
+    check("linker-mix guest array frozen", mixArray.isFrozen());
+    check("linker-mix guest array guest Con",
+        mixArray.read(0) instanceof Con guest && guest.info == nulCon.info);
+    // Exact reference identity: the very guest instance carried in the
+    // field comes back as the sole payload-array element (==, not equals).
+    Con guestMix = Con.make(mixCon.info, new long[] {11, 22}, new Object[] {nulCon});
+    Fiber guestFiber = fiber();
+    check("linker-mix identity status",
+        UnpackClosureOps.unpack(guestFiber, guestMix) == Abi.RETURN);
+    HsArray guestArray = (HsArray) guestFiber.r[2];
+    ByteArray guestBytes = (ByteArray) guestFiber.r[1];
+    check("linker-mix identity array", guestArray.length() == 1
+        && guestArray.read(0) == nulCon && guestArray.isFrozen());
+    check("linker-mix identity words", guestBytes.readInt64(8) == 0
+        && guestBytes.readInt64(16) == 11 && guestBytes.readInt64(24) == 22
+        && guestBytes.isFrozen() && guestBytes.length() == 32);
+    check("linker-mix identity canonical struct",
+        ((Addr) guestFiber.r[0]) == mixStruct);
+    // Preserved exact refusal: a NON-guest pointer (plain Object) under
+    // the same linked Mix Info still refuses with the pointer needle.
+    expectRefused("linker-mix",
+        Con.make(mixCon.info, new long[] {11, 22}, new Object[] {new Object()}),
+        "pointer field");
+  }
+
+  private static Map<String, Object> conIdFull(String unit, String module, String name) {
+    return Map.of("entity", "constructor", "module", module, "name", name, "ns", "d",
+        "unit", unit);
+  }
+
+  /**
+   * Link ONE static one-INT constructor carrying the given manifest
+   * constructor id at the REAL {@link Linker} and harvest its linked
+   * {@link Info} from {@link Linker#staticsSnapshot} (matched by the
+   * exact pretty Info name). The link itself must stand in every leg;
+   * only descriptor publication may be refused.
+   */
+  private static Info linkOneConstructor(Map<String, Object> conId, String infoName) {
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/main/A.class", module("hs/main/A"));
+    List<Object> bindings = List.of(
+        Map.of("id", bindId("A", "entry"), "refs", List.of(bindId("A", "sX")),
+            "kind", "function", "label", 0, "arity", 1,
+            "arg_reps", List.of("int"), "result_reps", List.of("int")),
+        Map.of("id", bindId("A", "sX"), "refs", List.of(), "kind", "static", "label", 0));
+    List<Object> statics = List.of(
+        Map.of("id", bindId("A", "sX"), "kind", "binding"));
+    List<Object> cons = List.of(
+        Map.of("id", conId, "tag", 1, "field_reps", List.of("int")));
+    List<Object> defs = List.of(
+        Map.of("id", bindId("A", "sX"), "con", conId, "args", List.of(
+            Map.of("word", Long.toString(INT_BITS)))));
+    byte[] manifest = Json.render(Map.ofEntries(
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", "A"),
+        Map.entry("class", "hs/main/A"), Map.entry("bindings", bindings),
+        Map.entry("imports", List.of()), Map.entry("statics", statics),
+        Map.entry("constructors", cons), Map.entry("static_defs", defs)))
+        .getBytes(StandardCharsets.UTF_8);
+    jar.put("hs/main/A.link.json", manifest);
+    Linker linker;
+    try {
+      linker = new Linker(jar);
+      linker.link("A", "entry", 1, List.of("int"), List.of("int"));
+    } catch (Linker.Refused | Loader.Rejected | Json.Refused e) {
+      throw new AssertionError("UnpackClosureCheck: con-desc linker leg refused: "
+          + e.getMessage());
+    }
+    for (Object o : linker.staticsSnapshot()) {
+      if (o instanceof Con c && infoName.equals(c.info.name)) {
+        return c.info;
+      }
+    }
+    throw new AssertionError(
+        "UnpackClosureCheck: con-desc linker leg harvested no constructor " + infoName);
+  }
+
+  /** Positive: a linked descriptor is present and carries the exact bytes. */
+  private static void expectLinkedDesc(String name, Info info, String desc) {
+    Info.HeapInfo heap = info.heapInfo();
+    check(name + " heap present", heap != null);
+    check(name + " descriptor", descriptorEquals(heap.structAddr(), desc));
+    check(name + " roundtrip",
+        StackDecodeItbl.lookupImageByKey(heap.keyAddr()) != null
+            && StackDecodeItbl.lookupImageByKey(heap.keyAddr()).structAddr
+                == heap.structAddr());
+  }
+
+  /** Negative: link stands, but heapInfo() is unavailable and unpack refuses. */
+  private static void expectNoLinkedDesc(String name, Info info) {
+    check(name + " heap unavailable", info.heapInfo() == null);
+    expectRefused(name + "-unpack", Con.make(info, new long[] {1}, new Object[0]),
+        "without heap metadata");
+  }
+
+  /**
+   * Real-linker con_desc publication triad: positive operator,
+   * legitimate-{@code #} and titlecase-module identities publish the
+   * exact pinned bytes; incomplete (empty unit/module) and corrupt
+   * (colon-bearing unit, lowercase-initial module, dotted uppercase
+   * name) identities refuse the descriptor only — the link stands,
+   * {@code heapInfo()} stays unavailable, no derived fallback and no
+   * fake unit is published. Regression: pre-fix the incomplete legs
+   * derived a colon-less descriptor and the corrupt legs published
+   * their encodable-but-unparseable descriptors verbatim.
+   */
+  private static void linkerConDesc() {
+    expectLinkedDesc("linker-desc-operator",
+        linkOneConstructor(conIdFull("main", "A", ":->.+"), "A.:->.+"), "main:A.:->.+");
+    expectLinkedDesc("linker-desc-hash-tuple",
+        linkOneConstructor(conIdFull("main", "A", "(,#)"), "A.(,#)"), "main:A.(,#)");
+    expectLinkedDesc("linker-desc-hash-i",
+        linkOneConstructor(conIdFull("main", "A", "I#"), "A.I#"), "main:A.I#");
+    expectLinkedDesc("linker-desc-titlecase-module",
+        linkOneConstructor(conIdFull("main", "\u01C5bc", "Pt"), "\u01C5bc.Pt"),
+        "main:\u01C5bc.Pt");
+    expectLinkedDesc("linker-desc-deep-module",
+        linkOneConstructor(conIdFull("main", "A.B", "Deep"), "A.B.Deep"), "main:A.B.Deep");
+    expectNoLinkedDesc("linker-desc-incomplete-unit",
+        linkOneConstructor(conIdFull("", "A", "NoUnit"), "A.NoUnit"));
+    expectNoLinkedDesc("linker-desc-incomplete-module",
+        linkOneConstructor(conIdFull("main", "", "NoMod"), ".NoMod"));
+    expectNoLinkedDesc("linker-desc-unit-colon",
+        linkOneConstructor(conIdFull("ma:in", "A", "BadUnit"), "A.BadUnit"));
+    expectNoLinkedDesc("linker-desc-module-lower",
+        linkOneConstructor(conIdFull("main", "a", "BadMod"), "a.BadMod"));
+    expectNoLinkedDesc("linker-desc-dotted-upper-name",
+        linkOneConstructor(conIdFull("main", "A", "Foo.Bar"), "A.Foo.Bar"));
   }
 
   public static void main(String[] args) {
@@ -632,10 +1002,12 @@ public final class UnpackClosureCheck {
       throw new IllegalArgumentException("usage: UnpackClosureCheck");
     }
     positives();
+    tntcSurroundings();
     refusals();
     frozenness();
     heapGoldens();
     linkerBuilt();
+    linkerConDesc();
     unavailable();
     try {
       UnpackClosureOps.unpack(null, new Object());

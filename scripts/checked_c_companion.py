@@ -12,7 +12,8 @@ newline) whose entries bind, by exact plain basename and SHA-256 of
 the manifest-declared staged files for that basename, the prebuilt
 native image
 and its single checked ``ccall`` symbol (legacy signed-integral
-void-result shape, or the integer-returning shape validated by
+void-result shape, the integer-returning shape, or the sole pinned
+pointer shape ``uint8*->uint8`` validated by
 :func:`validate_signature`). A validated
 recipe hands the compiler the explicit plain ``.c`` basename plus
 this index path (``GHC_JVM_TEST_C_INDEX``) for its own independent
@@ -53,7 +54,24 @@ _SIGNATURE_RE = re.compile(
     r'(?:,(?:int8|int16|int32|int64)){0,7}->void'
     r'|(?:int8|int16|int32|int64|uint8|uint16|uint32)'
     r'(?:,(?:int8|int16|int32|int64|uint8|uint16|uint32)){0,9}'
-    r'->(?:int8|int16|int32|int64|uint8|uint16|uint32))')
+    r'->(?:int8|int16|int32|int64|uint8|uint16|uint32))'
+    # Sole pinned pointer shape (exact string only, never a general
+    # pointer grammar): one typed ByteArray parameter spelled
+    # ``uint8*`` (C ``uint8_t *``) and a ``uint8`` result.  No other
+    # pointee, position, arity or result admits; ``void**``, bare
+    # ``addr`` and generic pointers refuse.  This names the consumer
+    # obligation, not a runtime permission: producer-side shape
+    # admission grants no consumer permission, and the Haskell
+    # lowering and Java RTS lanes prove rep ``unlifted`` ByteArray,
+    # pin/unpin lifetime and unsafe (non-callback) classification
+    # (INV-FFI-002) for themselves before consuming any manifest
+    # declaring it.  Admission here is shape-only over provisioned
+    # index data (no fixture or symbol name is matched); the single
+    # pinned pointer case in the provisioned Nix allowlist is
+    # enforced name-free over that data (nix/pixel-c-companions.nix,
+    # Note [One pinned pointer case]), and exact staged-byte hashes
+    # still gate every binding in ``binding_for_libraries``.
+    r'|uint8\*->uint8')
 # Nix base32 alphabet (excludes e, o, t, u), as in the Haskell/Java readers.
 _STORE_DIR_RE = re.compile(r'[0123456789abcdfghijklmnpqrsvwxyz]{32}-ghc-jvm-pixel-c-companions')
 # Haskell isPlainName: alphanumeric first char, [A-Za-z0-9_.-] rest, <=255.
@@ -75,15 +93,20 @@ def validate_signature(signature: object) -> str:
     1..8 of int8/int16/int32/int64 parameters and a void result; or
     the distinct integer-returning shape, 1..10 parameters drawn
     from int8/int16/int32/int64/uint8/uint16/uint32 and a single
-    result drawn from the same seven. Mixed ``void`` tokens refuse,
-    as does any uint64 lane in the integer-returning shape."""
+    result drawn from the same seven; or the sole pinned pointer
+    shape ``uint8*->uint8`` (exact string only: one ``uint8_t *``
+    ByteArray parameter, ``uint8`` result). Mixed ``void`` tokens
+    refuse, as does any uint64 lane in the integer-returning shape
+    and any other pointer spelling (``void**``, ``addr``, ``uint8*``
+    in any other position/arity/result)."""
     if not isinstance(signature, str) \
             or _SIGNATURE_RE.fullmatch(signature) is None:
         raise CheckedCError(
             'checked-C signature must be sole void->void, 1..8 of '
-            'int8,int16,int32,int64 -> void, or 1..10 of '
+            'int8,int16,int32,int64 -> void, 1..10 of '
             'int8,int16,int32,int64,uint8,uint16,uint32 -> one of those '
-            'seven, without spaces: %r' % (signature,))
+            'seven, or the exact pinned uint8*->uint8, without spaces: '
+            '%r' % (signature,))
     return signature
 
 

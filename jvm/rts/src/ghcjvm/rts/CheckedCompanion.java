@@ -71,6 +71,22 @@ import java.util.Set;
  * denies every non-{@code void} result shape and {@link #invokeValue}
  * denies every {@code void} result shape, both before any manifest or
  * image is touched. No other shape is ever accepted on either lane.
+ *
+ * <p>The third, distinct lane ({@link #invokeByteArrayValue}, reached
+ * only through the synchronous {@code MallocOps} door) admits exactly
+ * the one pinned text {@code uint8*->uint8} and nothing else: one
+ * {@code uint8_t*} parameter and a {@code uint8} result. Its carrier is
+ * not a {@code long}: the caller passes the actual guest {@link
+ * ByteArray} object at offset {@code 0}, and this class pins it for
+ * exactly the duration of the downcall, exposes a bounded native
+ * segment over the pinned view at logical offset {@code 0} to C, and
+ * unpins (copying any C writes back) in a {@code finally} when this
+ * call took the pin. No {@code Addr}, closure, array table or other
+ * carrier is accepted, no segment or address ever escapes this class,
+ * and the result rides back as a zero-extended {@code long}
+ * ({@code 0..255}). The {@code long[]} lanes and every safe scheduling
+ * lane refuse this shape outright: a pin lifetime cannot span a park
+ * or a worker queue, so there is deliberately no safe door for it.
  */
 @SuppressWarnings("restricted")
 final class CheckedCompanion {
@@ -108,6 +124,12 @@ final class CheckedCompanion {
    */
   static void invoke(String sha256, String symbol, String signature, long[] args) {
     ParsedSignature parsed = requireWellFormedRequest(sha256, symbol, signature, args);
+    if (parsed.params().contains("uint8*")) {
+      throw refuse(
+          "void checked companion invocation rejects the uint8* pointer shape"
+              + " (synchronous ByteArray carrier door only): "
+              + signature);
+    }
     if (!parsed.result().equals("void")) {
       throw refuse(
           "void checked companion invocation rejects non-void result signature: " + signature);
@@ -194,9 +216,246 @@ final class CheckedCompanion {
   /** Shared by the fiber submission boundary and the worker before lookup. */
   static void checkValueRequest(String sha256, String symbol, String signature, long[] args) {
     ParsedSignature parsed = requireWellFormedRequest(sha256, symbol, signature, args);
+    if (parsed.params().contains("uint8*")) {
+      // The pointer shape has no long[] carrier and no safe door: a
+      // ByteArray pin is valid only inside one synchronous call, never
+      // across a park or a safe-io queue. Refuse here, at the boundary,
+      // before any park, lease or worker leg (and in invokeValue before
+      // any manifest or image is touched).
+      throw refuse(
+          "value checked companion invocation rejects the uint8* pointer shape"
+              + " (synchronous ByteArray carrier door only, no safe lane): "
+              + signature);
+    }
     if (parsed.result().equals("void")) {
       throw refuse(
           "value checked companion invocation rejects void result signature: " + signature);
+    }
+  }
+
+  /**
+   * The ByteArray-carrier door for the exact pinned shape: validate
+   * ({@code sha256}, {@code symbol}, {@code signature}) against the
+   * pinned manifest/image exactly as {@link #invokeValue} does, then
+   * downcall {@code uint8_t * -> uint8_t} once, synchronously, on the
+   * calling thread.
+   *
+   * <p>Caller contract (the whole of it): {@code signature} is exactly
+   * {@code "uint8*->uint8"}; {@code offset} is exactly {@code 0} (the
+   * byte C reads is logical byte {@code 0}); {@code carrier} is the
+   * actual guest {@link ByteArray} object (the {@code unlifted}
+   * {@code MutableByteArray#} value, erased newtypes included -- the
+   * identical object arrives) with a non-empty logical payload, not
+   * concurrently shrunk, resized, unpinned or written by any other
+   * thread for the duration of the call. A frozen carrier is admitted
+   * only when already pinned (canonical native storage); a frozen
+   * unpinned carrier would expose only a detached ephemeral snapshot
+   * whose C writes could never reach guest storage, so it refuses.
+   * The call is {@code ccall unsafe} only: it runs inline, never
+   * parks, never queues on the safe-io lane, and registers no
+   * callback or upcall.
+   *
+   * <p>Lifetime and visibility: no pin is taken until manifest and
+   * image provenance have passed, so a provenance refusal leaves the
+   * carrier bit-for-bit untouched. That manifest/image filesystem
+   * work runs outside the carrier's pin monitor; the carrier state
+   * (non-empty, frozen-only-when-pinned) is then rechecked under the
+   * monitor, so a racing unpin during the I/O window refuses instead
+   * of exposing the detached ephemeral snapshot {@code pin()} returns
+   * for a frozen unpinned alias. The pin (or the borrow of an
+   * existing pin, both marked native-touched exactly as the generic
+   * FFI carrier path does) happens under the carrier's pin monitor,
+   * which is the same monitor that serializes {@code pin()}/
+   * {@code unpin()}/{@code shrink()}/{@code resize()} and drains the
+   * fast-store epoch before the heap-to-native copy in {@code pin()}:
+   * the segment C reads therefore reflects every Haskell write that
+   * happened-before this call, the segment length is the logical
+   * length at pin time re-read under that monitor, and the monitor
+   * is held through the downcall itself (this shape registers no
+   * upcall, so holding it cannot deadlock on a callback), so no
+   * alias can shrink, resize or unpin mid-call and orphan the view
+   * C is reading or writing. The owned pin is released in a
+   * {@code finally} <em>inside the same monitor hold</em> (see {@link
+   * #loanByteArrayForCall}), so no second borrower can pin in the gap
+   * between the downcall returning and the copy-back unpin, and that
+   * monitor-held copy-back makes every C write happen-before any
+   * later Haskell read. The bounded direct segment (length =
+   * logical payload length, base = logical offset {@code 0}) and the
+   * carrier and buffer behind it are held in locals and fenced after
+   * the downcall returns; neither the segment nor its address is
+   * returned, stored, or otherwise allowed to escape, and C receives
+   * only a machine address valid for this one call.
+   *
+   * <p>Every refusal is a deterministic {@code REFUSED:}
+   * {@link IllegalStateException} before any downcall: wrong signature
+   * text, non-zero offset, a null carrier, any carrier that is not a
+   * {@link ByteArray} (in particular any {@code Addr} or closure), an
+   * empty logical payload, a frozen unpinned carrier, or any
+   * manifest/image provenance failure inherited unchanged from the
+   * value lane. The result is the C {@code uint8_t} zero-extended to
+   * {@code 0..255} (a {@code 0xFF} payload byte returns {@code 255},
+   * never {@code -1}).
+   */
+  static long invokeByteArrayValue(
+      String sha256, String symbol, String signature, Object carrier, long offset) {
+    requireSha256(sha256, "requested image sha256");
+    requireCIdentifier(symbol, "symbol");
+    // Exact-text admission; parseCheckedSignature additionally proves
+    // the text is the sole pointer shape in the grammar.
+    if (!"uint8*->uint8".equals(signature)) {
+      throw refuse(
+          "ByteArray checked companion invocation requires exactly uint8*->uint8: "
+              + signature);
+    }
+    parseCheckedSignature(signature);
+    if (offset != 0L) {
+      throw refuse(
+          "ByteArray checked companion invocation admits only offset 0, got " + offset);
+    }
+    if (!(carrier instanceof ByteArray ba)) {
+      throw refuse(
+          "ByteArray checked companion carrier is not a ByteArray: "
+              + (carrier == null ? "null" : carrier.getClass().getName()));
+    }
+    // Fail-fast carrier state under the pin monitor (the same monitor
+    // pin/unpin/shrink serialize on; pinMonitor() is ensurePin()).
+    // The authoritative length is re-read under the monitor at pin
+    // time below, after provenance has passed.
+    synchronized (ba.pinMonitor()) {
+      if (ba.length() <= 0) {
+        throw refuse("ByteArray checked companion carrier has an empty logical payload");
+      }
+      if (ba.isFrozen() && !ba.isPinned()) {
+        throw refuse(
+            "ByteArray checked companion carrier is frozen and unpinned"
+                + " (no canonical native storage to expose)");
+      }
+    }
+
+    Path manifest = pinnedManifestPath();
+    requireRegularReadOnly(manifest, "pinned manifest", false);
+    requireRegularReadOnly(manifest.getParent(), "manifest directory", true);
+    SelectedLibrary selected =
+        parseManifest(readManifestBytes(manifest), sha256, symbol, signature);
+    Path image = manifest.getParent().resolve(selected.image());
+    requireRegularReadOnly(image, "companion image", false);
+    requireImageDigest(image, selected.sha256());
+
+    java.lang.foreign.FunctionDescriptor descriptor =
+        java.lang.foreign.FunctionDescriptor.of(
+            layoutFor(selected.result()), java.lang.foreign.ValueLayout.ADDRESS);
+    // The whole loan interval below (recheck, pin/borrow, mark,
+    // downcall, owned unpin) is the one package-private primitive
+    // loanByteArrayForCall: manifest I/O above ran outside the pin
+    // monitor, and the loan rechecks the carrier state inside it.
+    // The segment is handed only to the downcall inside the body;
+    // it is never returned or stored, so no capability escapes.
+    return loanByteArrayForCall(
+        ba,
+        seg ->
+            convertResult(
+                selected.result(),
+                invokeDowncall(image, selected, descriptor, new Object[] {seg})));
+  }
+
+  /**
+   * The body of one synchronous ByteArray loan: runs on the loaning
+   * thread with the bounded pinned segment valid for exactly that
+   * synchronous apply. The segment must not be stored or used after
+   * {@code apply} returns; production bodies only hand it to the one
+   * downcall.
+   */
+  interface ByteArrayLoanBody {
+    long apply(java.lang.foreign.MemorySegment segment);
+  }
+
+  /**
+   * The actual synchronous loan interval for the ByteArray carrier
+   * door, factored out of {@link #invokeByteArrayValue} so the
+   * production manifest-bound read path and the deterministic checks
+   * exercise exactly the same code. Package-private: no public
+   * surface, and neither the segment nor its address escapes (the
+   * result is the body's {@code long} only).
+   *
+   * <p>Under the carrier's pin monitor, in order: recheck the
+   * non-empty and frozen-only-when-pinned state (the authoritative
+   * recheck after any manifest I/O window, which callers run outside
+   * the monitor); borrow an existing pin or take the pin, marking
+   * native-touched on both branches before the body can run; require
+   * a direct pinned view and a segment span matching the logical
+   * payload re-read under the monitor; then run the body with the
+   * monitor held, so alias shrink/resize/unpin serialize behind the
+   * whole loan. An owned pin is released in a {@code finally} inside
+   * the same monitor hold: copy-back and the pinned-flag clear are
+   * atomic against a second borrower, so no pin can slip into a gap
+   * between the body returning and the unpin. A borrowed pin is
+   * never released here. Any body failure still runs that finally,
+   * so an owned pin is cleaned up on the error path too.
+   */
+  static long loanByteArrayForCall(ByteArray ba, ByteArrayLoanBody body) {
+    java.nio.ByteBuffer buf = null;
+    java.lang.foreign.MemorySegment seg = null;
+    boolean ownedPin = false;
+    synchronized (ba.pinMonitor()) {
+      boolean wasPinned = ba.isPinned();
+      // Recheck under the monitor after the manifest/digest I/O
+      // window in the caller (which deliberately runs outside it):
+      // a racing unpin/shrink on a mutable alias during that window
+      // must refuse here, coherently with the pin below, instead of
+      // letting pin() hand back a detached ephemeral snapshot for a
+      // now frozen-unpinned carrier whose C writes would be lost.
+      if (ba.length() <= 0) {
+        throw refuse("ByteArray checked companion carrier has an empty logical payload");
+      }
+      if (ba.isFrozen() && !wasPinned) {
+        throw refuse(
+            "ByteArray checked companion carrier is frozen and unpinned"
+                + " (no canonical native storage to expose)");
+      }
+      if (wasPinned) {
+        ba.markNativeTouched();
+      }
+      buf = ba.pin();
+      ownedPin = !wasPinned && !ba.isFrozen();
+      try {
+        if (!wasPinned) {
+          // Fresh-pin branch: pin() has just set the shared pinned
+          // flag and materialized the native view, so marking now
+          // installs/marks the canonical owner (or arms the sticky
+          // flag) before the body can run, exactly as the
+          // borrowed-pin branch above. Requires the pin monitor.
+          ba.markNativeTouched();
+        }
+        if (!buf.isDirect()) {
+          throw refuse("ByteArray checked companion pinned view is not native storage");
+        }
+        seg = java.lang.foreign.MemorySegment.ofBuffer(buf);
+        int pinnedLength = ba.length();
+        if (pinnedLength <= 0 || seg.byteSize() != pinnedLength) {
+          throw refuse(
+              "ByteArray checked companion pinned span "
+                  + seg.byteSize()
+                  + " does not match the non-empty logical payload "
+                  + pinnedLength);
+        }
+        // Hold the pin monitor through the body: shrink/resize/
+        // unpin on any alias serialize on this same monitor, so the
+        // bounded segment and its length stay coherent for the whole
+        // loan. Callers register no upcall into the carrier, so the
+        // monitor is reentrant-only here (pin/mark above already
+        // re-enter it) and cannot deadlock on a callback.
+        return body.apply(seg);
+      } finally {
+        java.lang.ref.Reference.reachabilityFence(ba);
+        java.lang.ref.Reference.reachabilityFence(buf);
+        java.lang.ref.Reference.reachabilityFence(seg);
+        if (ownedPin) {
+          // Inside the same monitor hold: the copy-back unpin is
+          // atomic against a second borrower taking the pin before
+          // the owned release lands.
+          ba.unpin();
+        }
+      }
     }
   }
 
@@ -216,7 +475,12 @@ final class CheckedCompanion {
               + parsed.params().size());
     }
     for (int i = 0; i < parsed.params().size(); i++) {
-      requireInRange(parsed.params().get(i), args[i], i);
+      // The sole pointer token carries no long at all; its carrier, pin
+      // and lifetime are validated by invokeByteArrayValue. The long[]
+      // lanes refuse it by name above, before any range question.
+      if (!parsed.params().get(i).equals("uint8*")) {
+        requireInRange(parsed.params().get(i), args[i], i);
+      }
     }
     return parsed;
   }
@@ -289,6 +553,9 @@ final class CheckedCompanion {
    *   <li>value lane: {@code int8|int16|int32|int64|uint8|uint16|uint32}
    *       repeated 1..10 times comma-separated, then {@code ->} and one
    *       result token drawn from the same seven.</li>
+   *   <li>ByteArray lane: the exact text {@code uint8*->uint8} alone
+   *       (one {@code uint8_t*} parameter, {@code uint8} result); no
+   *       other pointer token exists in this grammar.</li>
    * </ul>
    *
    * No spaces anywhere. {@code ->void} (empty params) and any {@code
@@ -312,6 +579,13 @@ final class CheckedCompanion {
     }
     String result = signature.substring(arrow + 2);
     String params = signature.substring(0, arrow);
+    if (signature.equals("uint8*->uint8")) {
+      // The one pinned pointer shape, admitted as an exact string only
+      // (mirroring the manifest validators): one uint8_t* parameter
+      // carried by a pinned ByteArray, one uint8 result. Every other
+      // pointer spelling, position, arity or result refuses below.
+      return new ParsedSignature(List.of("uint8*"), "uint8");
+    }
     if (result.equals("void")) {
       if (params.equals("void")) {
         // Canonical nullary form: the sole "void" token denotes zero
@@ -797,6 +1071,20 @@ final class CheckedCompanion {
       SelectedLibrary selected,
       long[] args,
       java.lang.foreign.FunctionDescriptor descriptor) {
+    Object[] boxed = new Object[args.length];
+    for (int i = 0; i < args.length; i++) {
+      boxed[i] = boxArgument(selected.reps().get(i), args[i]);
+    }
+    Object raw = invokeDowncall(image, selected, descriptor, boxed);
+    java.lang.ref.Reference.reachabilityFence(args);
+    return raw;
+  }
+
+  private static Object invokeDowncall(
+      Path image,
+      SelectedLibrary selected,
+      java.lang.foreign.FunctionDescriptor descriptor,
+      Object[] boxedArgs) {
     java.lang.foreign.SymbolLookup lookup;
     try {
       lookup =
@@ -826,14 +1114,14 @@ final class CheckedCompanion {
     } catch (RuntimeException | LinkageError e) {
       throw refuse("cannot link checked companion downcall for '" + selected.symbol() + "'", e);
     }
-    Object[] callArgs = new Object[args.length + 1];
+    Object[] callArgs = new Object[boxedArgs.length + 1];
     java.lang.foreign.MemorySegment capture =
         java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT);
     int preErrno = DeviceErrno.get();
     CAPTURED_ERRNO.set(capture, 0L, preErrno);
     callArgs[0] = capture;
-    for (int i = 0; i < args.length; i++) {
-      callArgs[i + 1] = boxArgument(selected.reps().get(i), args[i]);
+    for (int i = 0; i < boxedArgs.length; i++) {
+      callArgs[i + 1] = boxedArgs[i];
     }
     MallocOps.markCStdioDirty();
     Object raw;
@@ -847,7 +1135,7 @@ final class CheckedCompanion {
     int postErrno = (int) CAPTURED_ERRNO.get(capture, 0L);
     DeviceErrno.set(postErrno);
     MallocOps.markCStdioDirty();
-    java.lang.ref.Reference.reachabilityFence(args);
+    java.lang.ref.Reference.reachabilityFence(boxedArgs);
     return raw;
   }
 

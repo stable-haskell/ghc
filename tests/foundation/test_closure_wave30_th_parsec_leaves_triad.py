@@ -15,7 +15,7 @@ tarball-backed src/ batch with cabal_macros CPP; internal leaves via
 the generated-first ghc-internal recipe; ArchOS plain Prelude-only).
 Negative (-): unknown units/modules resolve to nothing, the
 compiler-package (ghc-9.14/ghci) leaves get no shim spec beyond the
-exact eight-module ghc-9.14 subset (GHC.Settings.Config stays
+exact ten-module ghc-9.14 subset (GHC.Settings.Config stays
 compile-time-only, never spec'd), stale docs trip the canaries.
 Public APIs only; no builds.
 
@@ -260,7 +260,7 @@ class Wave30ClosureTest(unittest.TestCase):
 
     def test_negative_no_ghc_ghci_shim_specs(self):
         units = {s[1] for s in btc.CLOSURE_SPECS}
-        # ghc-9.14 carries exactly the eight-module compiler subset;
+        # ghc-9.14 carries exactly the ten-module compiler subset;
         # no other compiler/ shim spec, and Settings.Config (a
         # compile-time-only generated dependency) is never spec'd.
         self.assertEqual(
@@ -268,7 +268,8 @@ class Wave30ClosureTest(unittest.TestCase):
             {"GHC.SysTools.Ar", "GHC.Data.FastMutInt",
              "GHC.Data.FastString", "GHC.Data.StringBuffer",
              "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
-             "GHC.Utils.BufHandle", "GHC.Utils.Ppr"})
+             "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
+             "GHC.Data.Strict", "GHC.Types.SrcLoc"})
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in btc.CLOSURE_SPECS})

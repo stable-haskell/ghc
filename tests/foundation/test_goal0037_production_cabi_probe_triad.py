@@ -60,7 +60,9 @@ def logic_block(nix: str) -> str:
     return nix[start:end]
 
 
-def eval_logic(nix: str) -> dict:
+def eval_logic(nix: str, positive=None, negative=None) -> dict:
+    positive = POSITIVE if positive is None else positive
+    negative = NEGATIVE if negative is None else negative
     expr = (
         "let\n" + STUB_LIB + logic_block(nix) + """
   probeFor = sig: let
@@ -74,8 +76,8 @@ def eval_logic(nix: str) -> dict:
          resultType = probeTypeOfFor sig (resultOf sig); };
 in { positive = builtins.map probeFor [ %s ];
      negative = builtins.map (sig: builtins.tryEval sig) [ %s ]; }
-""" % (" ".join(json.dumps(s) for s in POSITIVE),
-       " ".join(json.dumps(s) for s in NEGATIVE)))
+""" % (" ".join(json.dumps(s) for s in positive),
+       " ".join(json.dumps(s) for s in negative)))
     # tryEval needs the checked expression, not the bare string:
     expr = expr.replace("builtins.tryEval sig",
                         "builtins.tryEval (checkedSig sig)")
@@ -134,6 +136,54 @@ class PositiveTest(unittest.TestCase):
         self.assertEqual(legacy64["tokenTypes"], ["signed long"])
         self.assertEqual(legacy64["tokenSizes"], [8])
         self.assertEqual(legacy64["resultType"], "void")
+
+
+class PinnedPointerConfinementTest(unittest.TestCase):
+    """uint8* stays in its exact pinned lane, out of scalar tables.
+
+    Regression: every value-returning shape's probe types/sizes used
+    to carry ``uint8*`` (11 subtest failures), leaking the pointer
+    token into ordinary scalar probes.  Positive (+): only the exact
+    ``uint8*->uint8`` resolves the pointer entry.  Negative (-):
+    ``uint8*`` at any other arity/position/result still refuses.
+    """
+
+    def test_regression_scalar_tables_carry_no_pointer_entry(self):
+        nix = NIX.read_text()
+        s_types, s_sizes = table(nix, "stdintTypes"), table(nix, "stdintSizes")
+        sigs = ["uint8->uint8", "int8->int8", "int64->int64",
+                "uint32,uint16,int8->uint16", "int64,uint32,int64,int64->int64"]
+        out = eval_logic(nix, positive=sigs, negative=[])
+        self.assertEqual(len(out["positive"]), len(sigs))
+        for sig, got in zip(sigs, out["positive"]):
+            with self.subTest(sig=sig):
+                self.assertEqual(got["types"], s_types)
+                self.assertEqual(got["sizes"], s_sizes)
+                self.assertNotIn("uint8*", got["types"])
+                self.assertNotIn("uint8*", got["sizes"])
+
+    def test_positive_pinned_pointer_shape_resolves_pointer_entry(self):
+        nix = NIX.read_text()
+        s_types, s_sizes = table(nix, "stdintTypes"), table(nix, "stdintSizes")
+        out = eval_logic(nix, positive=["uint8*->uint8"], negative=[])
+        got = out["positive"][0]
+        self.assertEqual(got["checked"], "uint8*->uint8")
+        self.assertEqual(got["types"], {**s_types, "uint8*": "uint8_t *"})
+        self.assertEqual(got["sizes"], {**s_sizes, "uint8*": 8})
+        self.assertEqual(got["tokens"], ["uint8*", "uint8"])
+        self.assertEqual(got["tokenTypes"], ["uint8_t *", "uint8_t"])
+        self.assertEqual(got["tokenSizes"], [8, 1])
+        self.assertEqual(got["resultType"], "uint8_t")
+
+    def test_negative_pointer_mutants_refused(self):
+        mutants = ["uint8*->void", "uint8*->uint16", "uint8*->uint8*",
+                   "uint8*,uint8->uint8", "uint8,uint8*->uint8",
+                   "uint8->uint8*", "uint16*->uint16", "uint8**->uint8"]
+        out = eval_logic(NIX.read_text(), positive=[], negative=mutants)
+        self.assertEqual(len(out["negative"]), len(mutants))
+        for sig, got in zip(mutants, out["negative"]):
+            with self.subTest(sig=sig):
+                self.assertFalse(got["success"], sig)
 
 
 class NegativeTest(unittest.TestCase):

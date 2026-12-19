@@ -368,22 +368,24 @@ class TextIoClosureTest(unittest.TestCase):
 
 
 class CompilerSubset914Test(unittest.TestCase):
-    """Exact eight-module ghc-9.14 compiler closure subset.
+    """Exact ten-module ghc-9.14 compiler closure subset.
 
     Behavioral triad over ``CLOSURE_SPECS`` and the deferred-unit
-    gate: the eight plain pinned-tree compiler modules are spec'd
+    gate: the ten plain pinned-tree compiler modules are spec'd
     as one in-tree batch, every other ghc-9.14 module stays refused,
-    and dropping any one of the eight breaks same-unit binding.
+    and dropping any one of the ten breaks same-unit binding.
     No compiler is invoked.
     """
 
-    EIGHT = {
+    TEN = {
         "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
         "GHC.Data.StringBuffer", "GHC.Utils.Misc",
         "GHC.Utils.Panic.Plain", "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
+        "GHC.Data.Strict", "GHC.Types.SrcLoc",
     }
-    # Same-unit imports among the eight, measured from the pinned
-    # compiler sources (importer -> imported).
+    # Same-unit imports among the ten, measured from the pinned
+    # compiler sources (importer -> imported). SrcLoc's remaining
+    # ghc-9.14 imports (Panic/Outputable/Json) are compile-time only.
     SAME_UNIT_EDGES = {
         ("GHC.Data.FastString", "GHC.Data.FastMutInt"),
         ("GHC.Data.FastString", "GHC.Utils.Misc"),
@@ -396,6 +398,9 @@ class CompilerSubset914Test(unittest.TestCase):
         ("GHC.Utils.Ppr", "GHC.Utils.BufHandle"),
         ("GHC.Utils.Ppr", "GHC.Data.FastString"),
         ("GHC.Utils.Ppr", "GHC.Utils.Panic.Plain"),
+        ("GHC.Types.SrcLoc", "GHC.Data.Strict"),
+        ("GHC.Types.SrcLoc", "GHC.Utils.Misc"),
+        ("GHC.Types.SrcLoc", "GHC.Data.FastString"),
     }
 
     def _compiler_specs(self, specs=None):
@@ -403,20 +408,20 @@ class CompilerSubset914Test(unittest.TestCase):
         return [s for s in rows if s[1] == "ghc-9.14"]
 
     # --- regression (failing-first) -----------------------------------
-    def test_exact_eight_specs_registered(self) -> None:
+    def test_exact_ten_specs_registered(self) -> None:
         specs = self._compiler_specs()
-        self.assertEqual({s[3] for s in specs}, self.EIGHT)
+        self.assertEqual({s[3] for s in specs}, self.TEN)
         self.assertEqual({s[3] for s in specs},
                          set(closure.GHC_COMPILER_CLOSURE_MODULES))
-        self.assertEqual(len(specs), 8)
+        self.assertEqual(len(specs), 10)
         for out_name, _unit, src_root, mod_name in specs:
             with self.subTest(module=mod_name):
                 self.assertEqual(
                     out_name, f"ghc-9.14_{mod_name}.jstg.json")
                 self.assertEqual(src_root, "compiler")
         # No duplicate filenames or modules (fail closed).
-        self.assertEqual(len({s[0] for s in specs}), 8)
-        self.assertEqual(len({s[3] for s in specs}), 8)
+        self.assertEqual(len({s[0] for s in specs}), 10)
+        self.assertEqual(len({s[3] for s in specs}), 10)
         self.assertEqual(closure.deferred_closure_offenders(), [])
 
     # --- positive ------------------------------------------------------
@@ -435,7 +440,7 @@ class CompilerSubset914Test(unittest.TestCase):
             ["-XHaskell2010", "-XNoImplicitPrelude"])
         self.assertEqual(closure._plain_flags("ghc-boot-9.14"),
                          ["-XHaskell2010"])
-        # Every same-unit edge among the eight has both endpoints
+        # Every same-unit edge among the ten has both endpoints
         # spec'd, and every source resolves in the pinned tree.
         spec_modules = {s[3] for s in self._compiler_specs()}
         for importer, imported in self.SAME_UNIT_EDGES:
@@ -444,7 +449,7 @@ class CompilerSubset914Test(unittest.TestCase):
                 self.assertIn(imported, spec_modules)
         compiler_root = closure.PINNED_SOURCE / "compiler"
         if compiler_root.is_dir():
-            for mod_name in self.EIGHT:
+            for mod_name in self.TEN:
                 with self.subTest(module=mod_name):
                     src = closure._in_tree_module_source(
                         "ghc-9.14", compiler_root, mod_name)
@@ -465,7 +470,7 @@ class CompilerSubset914Test(unittest.TestCase):
 
     # --- negative / refusal -------------------------------------------
     def test_non_subset_and_missing_edge_refused(self) -> None:
-        # Any ghc-9.14 module outside the eight offends, alone.
+        # Any ghc-9.14 module outside the ten offends, alone.
         for module in ("GHC.Parser.String", "GHC.Types.Name",
                        "GHC.Settings.Config", "GHC.Prelude.Basic",
                        "GHC.Utils.Constants"):
@@ -474,17 +479,19 @@ class CompilerSubset914Test(unittest.TestCase):
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [row])
-        # Each of the eight alone is admitted by the gate.
-        for module in sorted(self.EIGHT):
+        # Each of the ten alone is admitted by the gate.
+        for module in sorted(self.TEN):
             with self.subTest(module=module):
                 row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [])
-        # Dropping one eight breaks same-unit binding: its importers'
+        # Dropping one ten breaks same-unit binding: its importers'
         # edges lose their target in the spec set (fail closed by
-        # exact-set inequality, never silently partial).
-        for dropped in ("GHC.Data.FastString", "GHC.Utils.Panic.Plain"):
+        # exact-set inequality, never silently partial). Dropping
+        # Strict breaks SrcLoc's Strict edge (the T19156 shape).
+        for dropped in ("GHC.Data.FastString", "GHC.Utils.Panic.Plain",
+                        "GHC.Data.Strict"):
             with self.subTest(dropped=dropped):
                 rows = [s for s in self._compiler_specs()
                         if s[3] != dropped]
@@ -492,7 +499,62 @@ class CompilerSubset914Test(unittest.TestCase):
                 broken = [(a, b) for a, b in self.SAME_UNIT_EDGES
                           if b == dropped and a in spec_modules]
                 self.assertTrue(broken)
-                self.assertNotEqual(spec_modules, self.EIGHT)
+                self.assertNotEqual(spec_modules, self.TEN)
+
+    # --- regression: T19156 SrcLoc/Strict providers -------------------
+    # Pre-fix (delta119): T19156's `mkRealSrcLoc` external in
+    # ghc-9.14 was unknown to production lowering because neither
+    # GHC.Types.SrcLoc nor its GHC.Data.Strict dependency (Strict.Just)
+    # was spec'd. Both must now be exact compiler/ rows; Strict is on
+    # the independent-source branch (base imports only, no Config),
+    # SrcLoc on the Config-requiring branch (Misc/Panic -> Plain).
+    def test_regression_t19156_srcloc_strict_specd(self) -> None:
+        by_mod = {s[3]: s for s in self._compiler_specs()}
+        self.assertEqual(
+            by_mod["GHC.Data.Strict"],
+            ("ghc-9.14_GHC.Data.Strict.jstg.json", "ghc-9.14",
+             "compiler", "GHC.Data.Strict"))
+        self.assertEqual(
+            by_mod["GHC.Types.SrcLoc"],
+            ("ghc-9.14_GHC.Types.SrcLoc.jstg.json", "ghc-9.14",
+             "compiler", "GHC.Types.SrcLoc"))
+        self.assertEqual(closure.deferred_closure_offenders(), [])
+        for module in ("GHC.Data.Strict", "GHC.Types.SrcLoc"):
+            row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
+                   "compiler", module)
+            self.assertEqual(closure.deferred_closure_offenders([row]), [])
+        # Pinned sources resolve plainly; neither carries a SOURCE
+        # import (the knot that sank wider compiler sets).
+        compiler_root = closure.PINNED_SOURCE / "compiler"
+        if compiler_root.is_dir():
+            for module in ("GHC.Data.Strict", "GHC.Types.SrcLoc"):
+                src = closure._in_tree_module_source(
+                    "ghc-9.14", compiler_root, module)
+                self.assertIsNotNone(src)
+                self.assertTrue(src.is_file())
+                self.assertNotIn("{-# SOURCE", src.read_text(
+                    encoding="utf-8", errors="ignore"))
+        # Both autogen branches, against an oracle with no generated
+        # Config source: Strict alone needs no Config root, SrcLoc
+        # (alone or with Strict) refuses fail-closed.
+        with tempfile.TemporaryDirectory() as td:
+            absent = Path(td) / "bin" / "ghc"
+            with mock.patch.object(closure, "PINNED_GHC", absent):
+                self.assertEqual(
+                    closure._batch_autogen_flags(
+                        "ghc-9.14", {"GHC.Data.Strict"}), [])
+                self.assertEqual(
+                    closure._batch_autogen_flags(
+                        "ghc-9.14",
+                        {"GHC.Data.Strict", "GHC.Data.FastMutInt",
+                         "GHC.SysTools.Ar"}), [])
+                for modules in ({"GHC.Types.SrcLoc"},
+                                {"GHC.Types.SrcLoc", "GHC.Data.Strict"},
+                                {"GHC.Types.SrcLoc", "GHC.Utils.Misc"}):
+                    with self.subTest(modules=modules), \
+                            self.assertRaisesRegex(
+                                ValueError, "needs generated source"):
+                        closure._batch_autogen_flags("ghc-9.14", modules)
 
     # --- regression: generated Settings.Config source wiring ---------
     # Pre-fix (8332576fd producer): the in-tree batch carried only
@@ -501,14 +563,14 @@ class CompilerSubset914Test(unittest.TestCase):
     # refused Panic.Plain plus every transitive importer (all but
     # FastMutInt). The batch must now carry exactly the oracle
     # global-autogen `-i` root, for ghc-9.14 only, while the emitted
-    # roots stay the exact eight.
+    # roots stay the exact ten.
     def test_generated_settings_config_autogen_wiring(self) -> None:
         self.assertEqual(
             set(closure.GHC_COMPILER_GENERATED_DEPENDENCIES),
             {"GHC.Settings.Config"})
         # Compile-time dependency only: never an emitted spec/root.
         self.assertEqual(
-            {s[3] for s in self._compiler_specs()}, self.EIGHT)
+            {s[3] for s in self._compiler_specs()}, self.TEN)
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
@@ -570,11 +632,11 @@ class CompilerSubset914Test(unittest.TestCase):
 
     # --- regression: cProjectVersion provider (GHC.Version) ----------
     # Pre-fix (delta117 producer): Settings.Config was wired only as a
-    # compile-time source root for the eight, so Panic.Plain's JSTG
+    # compile-time source root for the subset, so Panic.Plain's JSTG
     # recorded an external GHC.Version.cProjectVersion in
     # ghc-boot-9.14 that no closure spec defined, and closure-archive
     # lowering refused it as an unknown callee. The defining
-    # ghc-boot documents must now be spec'd, with the eight roots and
+    # ghc-boot documents must now be spec'd, with the ten roots and
     # every ordinary ghc-boot row preserved exactly.
     BOOT_SIX = {
         "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
@@ -612,10 +674,10 @@ class CompilerSubset914Test(unittest.TestCase):
         self.assertEqual(
             set(closure.GHC_BOOT_GENERATED_MODULES),
             {"PackageInfo_ghc_boot"})
-        # Eight compiler roots unchanged; Settings.Config still
+        # Ten compiler roots unchanged; Settings.Config still
         # compile-time only (never an emitted ghc-9.14 root).
         self.assertEqual(
-            {s[3] for s in self._compiler_specs()}, self.EIGHT)
+            {s[3] for s in self._compiler_specs()}, self.TEN)
         self.assertNotIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
@@ -760,7 +822,7 @@ class GeneratedInputs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.object(closure, "PINNED_GHC", Path(td) / "bin/ghc"):
                 for unit, independent, dependent in (
-                    (closure.GHC_COMPILER_UNIT, {"GHC.Data.FastMutInt", "GHC.SysTools.Ar"},
+                    (closure.GHC_COMPILER_UNIT, {"GHC.Data.FastMutInt", "GHC.SysTools.Ar", "GHC.Data.Strict"},
                      {"GHC.Data.FastString"}),
                     (closure.GHC_BOOT_UNIT, {"GHC.Utils.Encoding", "GHC.Serialized"},
                      {"GHC.Version"}),

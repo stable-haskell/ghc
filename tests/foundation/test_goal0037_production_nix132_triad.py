@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HEX64, IDENT = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SIX = r"(?:int(?:8|16|32|64)|uint(?:8|16|32))"
-SIG = re.compile(r"^((?:void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r")$")
+SIG = re.compile(r"^((?:void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r"|uint8\*->uint8)$")
 # Fixture data (provisioned inputs, mirrored in the derivation allowlist).
 EXPECT_SOURCES = {"T23034_c.c": "cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953", "T23034.h": "c6307a84a7602b3aded17f12b81e03e91b45067b8031222d656f7b17b843657c"}
 EXPECT_SYMBOLS = {"t_printf": "int64,int32,int16,int8->void"}
@@ -43,6 +43,12 @@ NULLARY = [
 T18527_SOURCES = {"T18527FFI.c": "daf90726c9e1e99594767a030c09dc00298b7ea521218cebc79f8e5c147c928f"}
 T18527_SYMBOLS = {"func": "int64,uint32,int64,int64->int64"}
 T18527_DIR = "testsuite/tests/codeGen/should_run"
+# w116: exact pinned input for ffi:T16650a, declared last in
+# nix/pixel-c-companions.nix rawLibraries (12th library), sole carrier
+# of the exact pinned pointer signature.
+T16650A_SOURCES = {"T16650a_c.c": "705659c70f069503442f44ec21db7563f71f5e7af7aaa3e4b604c334812807ce"}
+T16650A_SYMBOLS = {"head_bytearray": "uint8*->uint8"}
+T16650A_DIR = "testsuite/tests/ffi/should_run"
 SUFFIX = "-ghc-jvm-pixel-c-companions"
 
 
@@ -61,6 +67,7 @@ def validate(data: object, base: Path | None) -> dict:
     pins = [(EXPECT_SOURCES, EXPECT_SYMBOLS), (EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [_prim(s, d, y, t) for _, s, d, y, t in PRIMFFI]
     pins.extend((sources, symbols) for _, _, sources, symbols in NULLARY)
     pins.append((T18527_SOURCES, T18527_SYMBOLS))
+    pins.append((T16650A_SOURCES, T16650A_SYMBOLS))
     for lib, (sources, symbols) in zip(data["libraries"], pins[:len(data["libraries"])], strict=True):
         if lib.get("sources") != sources or lib.get("symbols") != symbols:
             raise ValueError("changed pinned inputs")
@@ -148,6 +155,29 @@ class WiringTest(unittest.TestCase):
                        T18527_SOURCES["T18527FFI.c"], '"func" = "int64,uint32,int64,int64->int64"'):
             self.assertIn(needle, nix)
         self.assertLess(nix.index('imageStem = "t25150_c"'), nix.index('imageStem = "T18527FFI_c"'))
+        # Regression (+): the full 12-library manifest (synth11 plus
+        # T16650a_c last, sole uint8*->uint8 carrier) validates.
+        self.assertLess(nix.index('imageStem = "T18527FFI_c"'), nix.index('imageStem = "T16650a_c"'))
+        synth12 = {"version": 1, "libraries": synth11["libraries"] + [
+            {"sources": T16650A_SOURCES, "image": "T16650a_c.dylib", "sha256": "5" * 64,
+             "symbols": T16650A_SYMBOLS}]}
+        validate(synth12, None)
+        self.assertEqual(len(synth12["libraries"]), 12)
+        for needle in ('imageStem = "T16650a_c"', '"T16650a_c.c"',
+                       T16650A_SOURCES["T16650a_c.c"], '"head_bytearray" = "uint8*->uint8"'):
+            self.assertIn(needle, nix)
+        # Negative (-): a tampered 12th library refuses fail-closed,
+        # including every other pointer spelling.
+        for bad_sig in ("uint8->uint8", "void**->uint8", "uint8*->void",
+                        "uint8*,uint8->uint8", "addr->uint8"):
+            bad12 = copy.deepcopy(synth12)
+            bad12["libraries"][11]["symbols"]["head_bytearray"] = bad_sig
+            with self.assertRaises(ValueError):
+                validate(bad12, None)
+        bad12 = copy.deepcopy(synth12)
+        bad12["libraries"][11]["sources"]["T16650a_c.c"] = "0" * 64
+        with self.assertRaises(ValueError):
+            validate(bad12, None)
         # Negative (-): a tampered 11th library refuses fail-closed.
         bad11 = copy.deepcopy(synth11)
         bad11["libraries"][10]["symbols"]["func"] = "int64->int64"
@@ -174,11 +204,12 @@ class ManifestTest(unittest.TestCase):
     def test_positive_manifest_at_actual_nix_path(self):
         self.assertRegex(self.manifest.parent.name, r"^[0-9a-z]{32}-ghc-jvm-pixel-c-companions$")
         data = validate(json.loads(self.manifest.read_text()), self.manifest.parent)
-        self.assertEqual(len(data["libraries"]), 11)
+        self.assertEqual(len(data["libraries"]), 12)
         expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [
             (stem, {s: d}, {y: ",".join([t] * 10) + "->" + t}) for stem, s, d, y, t in PRIMFFI]
         expected.extend((stem, sources, symbols) for stem, _, sources, symbols in NULLARY)
         expected.append(("T18527FFI_c", T18527_SOURCES, T18527_SYMBOLS))
+        expected.append(("T16650a_c", T16650A_SOURCES, T16650A_SYMBOLS))
         for lib, (stem, sources, symbols) in zip(data["libraries"], expected, strict=True):
             self.assertEqual(lib["sources"], sources)
             self.assertEqual(lib["symbols"], symbols)
@@ -194,6 +225,7 @@ class ManifestTest(unittest.TestCase):
                 for name, digest in sources.items():
                     self.assertEqual(sha256(Path(src_root) / directory / name), digest, name)
             for name, digest in T18527_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / T18527_DIR / name), digest, name)
+            for name, digest in T16650A_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / T16650A_DIR / name), digest, name)
 
     def test_negative_tampered_manifests_refused(self):
         good = json.loads(self.manifest.read_text())
@@ -238,6 +270,15 @@ class ManifestTest(unittest.TestCase):
                     "int64, uint32,int64,int64->int64"):
             data = copy.deepcopy(good)
             data["libraries"][10]["symbols"]["func"] = sig
+            cases.append(data)
+        for filename in T16650A_SOURCES:
+            data = copy.deepcopy(good)
+            data["libraries"][11]["sources"][filename] = "0" * 64
+            cases.append(data)
+        for sig in ("uint8->uint8", "void**->uint8", "uint8*->void",
+                    "uint8*,uint8->uint8", "addr->uint8"):
+            data = copy.deepcopy(good)
+            data["libraries"][11]["symbols"]["head_bytearray"] = sig
             cases.append(data)
         with tempfile.TemporaryDirectory(prefix="nix132-") as td:
             base = Path(td)

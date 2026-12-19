@@ -7826,12 +7826,45 @@ public final class Linker {
     final String fUnit = ipeUnit == null || ipeUnit.isEmpty() ? null : ipeUnit;
     final String fModule = ipeModule == null || ipeModule.isEmpty() ? null : ipeModule;
     final String fName = ipeName == null || ipeName.isEmpty() ? null : ipeName;
+    // Native con_desc identity (ghc-heap dataConNames): the explicit
+    // fully-qualified pkg:Module.Name built only from a complete
+    // manifest triple (unit, module, name all carried) that survives
+    // the exact pinned parse round-trip (see conDescRoundTrips).
+    // Stored at struct+16 of the constructor image (Note
+    // [Constructor TNTC Surroundings] in StackDecodeItbl).
+    if (fUnit == null || fModule == null || fName == null) {
+      // Incomplete manifest identity: refuse descriptor publication
+      // only. The link stands and heapInfo() stays unavailable; never
+      // fall back to the Info-name derivation reserved for direct
+      // synthetic StackDecodeItbl callers, and never invent a fake
+      // unit — either would publish a colon-less descriptor the
+      // pinned guest parse collapses to ([], [], input).
+      return;
+    }
+    final String fConDesc = fUnit + ":" + fModule + "." + fName;
+    if (!conDescRoundTrips(fUnit, fModule, fName)) {
+      // Malformed identity (encodability alone admits colon-bearing
+      // units/modules, lowercase-initial modules, and dotted upper
+      // names whose pinned parse shifts a boundary): refuse the
+      // descriptor only; the link stands.
+      return;
+    }
+    // Eager malformed-descriptor refusal at attach (as the THUNK
+    // path prevalidates): an empty/NUL-bearing/unencodable/overlong
+    // explicit descriptor never installs the deferred supplier, so
+    // no image is materialized and no registry entry is published
+    // for it. The link stands; the descriptor stays unavailable.
+    try {
+      StackDecodeItbl.validateConstructorDescriptor(fConDesc);
+    } catch (StackClone.CloneFailedException malformed) {
+      return;
+    }
     final int[] fOffsets = offsets;
     try {
       info.attachHeapInfoLazy(() -> {
         try {
-          StackDecodeItbl.ImagePair image =
-              StackDecodeItbl.imageForConstructor(info, ptrs, nonptrWords, zeroTag, nativeType);
+          StackDecodeItbl.ImagePair image = StackDecodeItbl.imageForConstructor(
+              info, ptrs, nonptrWords, zeroTag, nativeType, fConDesc);
           if (fUnit != null && fModule != null && fName != null) {
             try {
               IpeRegistry.publish(
@@ -7849,6 +7882,41 @@ public final class Linker {
     } catch (IllegalStateException | NullPointerException alreadyAttached) {
       // Descriptor already present; the link stands.
     }
+  }
+
+  /**
+   * Exact pinned {@code dataConNames} round-trip for one complete
+   * manifest triple (ghc-heap {@code Utils.hsc} {@code parse}): split
+   * the candidate {@code unit:module.name} at the first colon, then
+   * consume dotted module segments while each segment starts with a
+   * Haskell {@code isUpper} character ({@link CharPredTables#isUpper}:
+   * uppercase or titlecase); the unconsumed remainder is the
+   * occurrence name. Publishable only when that parse reproduces the
+   * triple exactly — a colon-bearing unit or module, a
+   * lowercase-initial or empty module segment, or a dotted uppercase
+   * name shifts a boundary and is refused. Operator occurrence names
+   * such as {@code :->.+} round-trip because their first character is
+   * not upper, so consumption stops at the module/name dot; names
+   * carrying a legitimate {@code #} are unaffected.
+   */
+  private static boolean conDescRoundTrips(String unit, String module, String name) {
+    if (unit.indexOf(':') >= 0 || module.indexOf(':') >= 0) {
+      return false;
+    }
+    // Check the original boundaries in one pass. Rebuilding every
+    // suffix of a deeply qualified module would cost quadratic space.
+    int start = 0;
+    while (true) {
+      if (start == module.length() || !CharPredTables.isUpper(module.codePointAt(start))) {
+        return false;
+      }
+      int dot = module.indexOf('.', start);
+      if (dot < 0) {
+        break;
+      }
+      start = dot + 1;
+    }
+    return name.indexOf('.') < 0 || !CharPredTables.isUpper(name.codePointAt(0));
   }
 
   /**
