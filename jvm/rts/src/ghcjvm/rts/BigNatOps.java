@@ -11134,8 +11134,44 @@ public final class BigNatOps {
    * magnitude. Call only after {@link #isValidIntCon}.
    */
   // See Note [Cold-leg outlining for C2 inline budgets].
+  //
+  // Canonical validated lane first (the exact conjuncts
+  // IntegerFastOps.wideObs proves): a non-null
+  // {@code ByteArray#wordsIfUnpinned} view proves no Pin was ever
+  // installed on this backing -- by speculation on the birth-fast leg,
+  // by the volatile null read on the other -- and every
+  // shrink/resize/pin/monitor path installs that Pin under its monitor
+  // before mutating the logical length, so the logical length still
+  // equals the final capacity. With the exact shape
+  // {@code capacityPlain() % 8 == 0 && words.length == capacity >>> 3}
+  // the per-limb read is then a plain array load (0 past the end)
+  // with no per-limb {@code length()} call -- no epoch RMWs, no
+  // {@code synchronized (ensurePin())} monitor creation -- and no
+  // repeated capacity/switchpoint evaluation. This is the measured
+  // hot reader (arprof254: ByteArray.ensurePin / ByteArray.length and
+  // magLimbOfValidWide atop both VMs' CPU and allocation profiles);
+  // every doubt (pinned, shrunk, ragged, capacity-mismatched, or BE
+  // backings) falls through to the exact legacy lane below verbatim.
+  // Callers have already validated the operand (see above) and
+  // magnitudes are immutable published payloads, so the view is
+  // borrowed read-only and never escapes or aliases a result.
   private static long magLimbOfValidWide(Con c, int i) {
     ByteArray ba = (ByteArray) ((Con.R1) c).r0;
+    if (HEAP_WORDS_LE) {
+      long[] w = ba.wordsIfUnpinned();
+      if (w != null) {
+        int cap = ba.capacityPlain();
+        if ((cap & 7) == 0 && w.length == (cap >>> 3)) {
+          if (i >= 0 && i < w.length) {
+            return w[i];
+          }
+          if (i >= w.length) {
+            return 0L;
+          }
+          // Negative index: fall through to the exact legacy lane.
+        }
+      }
+    }
     int raw = (ba.isUnpinnedAtBirth() && RtsSwitchPoints.fastSingleCapNoPinOrShrink()
         ? ba.capacity() : ba.length()) >>> 3;
     if (i >= raw) {
