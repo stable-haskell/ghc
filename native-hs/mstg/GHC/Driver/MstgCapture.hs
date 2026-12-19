@@ -17,7 +17,7 @@ import Control.Exception (Exception, IOException, SomeException, bracket, fromEx
 import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (find, group, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
+import Data.List (find, group, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortBy, sortOn, stripPrefix)
 import qualified Data.ByteString as BS
 import qualified Data.Map as Map
 import qualified Data.Set as Set
@@ -94,7 +94,7 @@ import GHC.Core.TyCo.Rep (Type, scaledThing)
 import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
 import GHC.Types.ForeignCall (CCallConv (..), CCallTarget (..), CExportSpec (..), Safety (..))
-import GHC.Types.Name (isExternalName, nameModule_maybe, nameOccName)
+import GHC.Types.Name (Name, isExternalName, isFieldName, nameModule_maybe, nameOccName, nameSrcSpan)
 import GHC.Types.Name.Occurrence
   ( OccName
   , fieldOcc_maybe
@@ -107,9 +107,9 @@ import GHC.Types.Name.Occurrence
   )
 import GHC.Types.Unique (getUnique, hasKey)
 import GHC.Types.Name.Env (mkNameEnv)
-import GHC.Types.Name.Reader (GlobalRdrElt)
+import GHC.Types.Name.Reader (GlobalRdrElt, greName, isLocalGRE, isRecFldGRE)
 import GHC.Types.SourceFile (HscSource (..))
-import GHC.Types.SrcLoc (getLoc, mkGeneralLocated, unLoc)
+import GHC.Types.SrcLoc (getLoc, leftmost_smallest, mkGeneralLocated, srcSpanFileName_maybe, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, moduleNameString, moduleUnit)
@@ -133,7 +133,7 @@ import GHC.Hs.Binds (LHsBinds)
 import GHC.Hs.Decls (CImportSpec (..), ForeignDecl (..), ForeignExport (..), ForeignImport (..), LForeignDecl)
 import GHC.Hs.Extension (GhcRn, GhcTc)
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
-import GHC.Tc.Errors.Types (ArgOrResult (..), IllegalForeignTypeReason (..), TcRnMessage (..))
+import GHC.Tc.Errors.Types (ArgOrResult (..), IllegalForeignTypeReason (..), TcRnMessage (..), TcRnMessageDetailed (..))
 import GHC.Tc.Gen.Foreign (normaliseFfiType, tcForeignExports', tcForeignImports')
 import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
 import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
@@ -147,14 +147,14 @@ import GHC.Version (cProjectVersion)
 import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
 import GHC.Driver.Config.Logger (initLogFlags)
 import GHC.Driver.Errors (printOrThrowDiagnostics)
-import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage, GhcTcRnMessage))
 import GHC.Types.Error (MessageClass (MCDiagnostic, MCDump), Severity (SevError), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Utils.Logger
   ( DumpFormat (FormatCMM), defaultLogActionWithHandles, logHasDumpFlag
   , pushLogHook, putDumpFileMaybe, setLogFlags )
 import System.IO (IOMode (WriteMode), hFlush, hPutStr, stderr, withFile)
 import System.IO.Error (isDoesNotExistError)
-import GHC.Types.SourceError (throwErrors)
+import GHC.Types.SourceError (SourceError (..), throwErrors)
 
 -- Note [Capture driver sources]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -747,7 +747,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
       -- messager runs. Render it with the active session's language,
       -- colour and diagnostic flags, then use the normal failure path.
       reportSourceError err = do
-        G.printException err
+        -- See Note [Local field diagnostics in a resident compiler].
+        G.printException (orderFieldDiagnostics err)
         pure (G.Failed, [], [], sources)
   outcome <- try (G.runGhc (Just libdir) $ G.handleSourceError reportSourceError $ do
     -- Note [Final STG and binary stdout]
@@ -2388,6 +2389,48 @@ compileOneShotRoot env ms idx = do
       if seenError && code == ExitFailure 1
         then throwIO ReportedOneShotFailure
         else throwIO code
+
+-- Note [Local field diagnostics in a resident compiler]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The field namespace carries a FastString unique for the constructor.
+-- An earlier compilation may have interned these strings in a different
+-- order. OccEnv enumeration then changes the order of alternatives inside
+-- one diagnostic. Sorting the message envelopes cannot fix that.
+--
+-- Order only local record-field candidates from a single source file, at
+-- the point where a failed one-shot compilation hands its SourceError to
+-- GHC's renderer. Preserve the selected child, spans, context, import
+-- order and every other diagnostic. Name lookup is already complete.
+orderFieldDiagnostics :: SourceError -> SourceError
+orderFieldDiagnostics (SourceError messages) = SourceError (fmap order messages)
+  where
+    order (GhcTcRnMessage diagnostic) = GhcTcRnMessage (fields diagnostic)
+    order other = other
+
+    fields (TcRnMessageWithInfo units (TcRnMessageDetailed info diagnostic)) =
+      TcRnMessageWithInfo units (TcRnMessageDetailed info (fields diagnostic))
+    fields (TcRnWithHsDocContext context diagnostic) =
+      TcRnWithHsDocContext context (fields diagnostic)
+    fields (TcRnExportedParentChildMismatch parent thing child parents)
+      | isFieldName child
+      , sameFile parent (child : parents) =
+          TcRnExportedParentChildMismatch parent thing child
+            (sortBy bySource parents)
+    fields (TcRnAmbiguousName env rdr matches)
+      | all (\gre -> isLocalGRE gre && isRecFldGRE gre) matches
+      , first NE.:| rest <- fmap greName matches
+      , sameFile first rest =
+          TcRnAmbiguousName env rdr (NE.sortBy (\a b -> bySource (greName a) (greName b)) matches)
+    fields other = other
+
+    bySource x y = leftmost_smallest (nameSrcSpan x) (nameSrcSpan y)
+
+    sameFile :: Name -> [Name] -> Bool
+    sameFile first rest =
+      case srcSpanFileName_maybe (nameSrcSpan first) of
+        Nothing -> False
+        Just file -> all (\n -> nameModule_maybe n == nameModule_maybe first
+                         && srcSpanFileName_maybe (nameSrcSpan n) == Just file) rest
 
 -- Note [Stock one-shot for bare boot-only roots]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
