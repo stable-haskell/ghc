@@ -11128,49 +11128,43 @@ public final class BigNatOps {
       ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
 
   /**
+   * Borrow a read-only limb view of a published, immutable magnitude.
+   * A non-null {@link ByteArray#wordsIfUnpinned} proves that no pin
+   * has been installed. Since every shrink or resize installs the pin
+   * before changing logical length, the capacity still describes the
+   * live bytes. Verify whole little-endian limbs before using the view.
+   * Callers never let the array escape or alias a result.
+   */
+  private static long[] canonicalWideWordsOrNull(ByteArray ba) {
+    if (!HEAP_WORDS_LE) {
+      return null;
+    }
+    long[] w = ba.wordsIfUnpinned();
+    if (w == null) {
+      return null;
+    }
+    int cap = ba.capacityPlain();
+    return ((cap & 7) == 0 && w.length == (cap >>> 3)) ? w : null;
+  }
+
+  /**
    * W28F: limb {@code i} of a valid {@code Con}'s magnitude without
    * allocation (0 past the end). Matches {@link #magLimbsCons} limb for
    * limb, including the {@code Long.MIN_VALUE}-as-{@code 2^63} unsigned
    * magnitude. Call only after {@link #isValidIntCon}.
    */
   // See Note [Cold-leg outlining for C2 inline budgets].
-  //
-  // Canonical validated lane first (the exact conjuncts
-  // IntegerFastOps.wideObs proves): a non-null
-  // {@code ByteArray#wordsIfUnpinned} view proves no Pin was ever
-  // installed on this backing -- by speculation on the birth-fast leg,
-  // by the volatile null read on the other -- and every
-  // shrink/resize/pin/monitor path installs that Pin under its monitor
-  // before mutating the logical length, so the logical length still
-  // equals the final capacity. With the exact shape
-  // {@code capacityPlain() % 8 == 0 && words.length == capacity >>> 3}
-  // the per-limb read is then a plain array load (0 past the end)
-  // with no per-limb {@code length()} call -- no epoch RMWs, no
-  // {@code synchronized (ensurePin())} monitor creation -- and no
-  // repeated capacity/switchpoint evaluation. This is the measured
-  // hot reader (arprof254: ByteArray.ensurePin / ByteArray.length and
-  // magLimbOfValidWide atop both VMs' CPU and allocation profiles);
-  // every doubt (pinned, shrunk, ragged, capacity-mismatched, or BE
-  // backings) falls through to the exact legacy lane below verbatim.
-  // Callers have already validated the operand (see above) and
-  // magnitudes are immutable published payloads, so the view is
-  // borrowed read-only and never escapes or aliases a result.
   private static long magLimbOfValidWide(Con c, int i) {
     ByteArray ba = (ByteArray) ((Con.R1) c).r0;
-    if (HEAP_WORDS_LE) {
-      long[] w = ba.wordsIfUnpinned();
-      if (w != null) {
-        int cap = ba.capacityPlain();
-        if ((cap & 7) == 0 && w.length == (cap >>> 3)) {
-          if (i >= 0 && i < w.length) {
-            return w[i];
-          }
-          if (i >= w.length) {
-            return 0L;
-          }
-          // Negative index: fall through to the exact legacy lane.
-        }
+    long[] cw = canonicalWideWordsOrNull(ba);
+    if (cw != null) {
+      if (i >= 0 && i < cw.length) {
+        return cw[i];
       }
+      if (i >= cw.length) {
+        return 0L;
+      }
+      // Negative index: fall through to the exact legacy lane.
     }
     int raw = (ba.isUnpinnedAtBirth() && RtsSwitchPoints.fastSingleCapNoPinOrShrink()
         ? ba.capacity() : ba.length()) >>> 3;
@@ -11224,6 +11218,25 @@ public final class BigNatOps {
       int tag = c.info.tag;
       if (tag != 2 && tag != 3) {
         return ((long) PROBE_INVALID) << 32;
+      }
+      // Canonical validated lane (see canonicalWideWordsOrNull): the
+      // proven view's raw limb count is capacity >>> 3, judged before
+      // the top-down trim, exactly as the legacy lane below judges
+      // length() >>> 3 -- with no length() call, so a monitor-virgin
+      // canonical backing installs no Pin on this read-only question.
+      // eff == 0 (all-zero or empty proven view) declines exactly as
+      // the legacy len == 0 / effLen == 0 conjunctions do; every other
+      // backing shape falls through to that lane verbatim.
+      long[] w = canonicalWideWordsOrNull(ba);
+      if (w != null) {
+        int eff = w.length;
+        while (eff > 0 && w[eff - 1] == 0L) {
+          eff--;
+        }
+        if (eff == 0) {
+          return ((long) PROBE_INVALID) << 32;
+        }
+        return (((long) (tag == 2 ? 1 : -1)) << 32) | (eff & 0xFFFFFFFFL);
       }
       int len = ba.length();
       if (len == 0 || (len & 7) != 0) {
