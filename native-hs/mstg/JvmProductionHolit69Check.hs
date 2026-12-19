@@ -12,7 +12,7 @@
 -- rep list only.
 --
 -- * Regression (R): verbatim @RubbishLit [\"lifted\"]@ (T23914
---   @$wp@) as sole higher-order argument emits @apply1R@.
+--   @$wp@) as sole higher-order argument emits the @applyRef@ PIC.
 -- * Positive (+): word + @RubbishLit [\"lifted\"]@ composes to
 --   @apply2WR@.
 -- * Negative (-): word (@word@\/@int@\/@int32@\/@word64@), @addr@,
@@ -24,6 +24,7 @@
 -- -inative-hs/jstg JvmProductionHolit69Check.hs
 module Main (main) where
 
+import Data.Word (Word8)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -88,13 +89,36 @@ laneNeedle = "higher-order argument lane unknown"
 has :: String -> Either String ProductionProgram -> Bool
 has needle (Right prog) = needle `isInfixOf` bytesOf prog
 has _ (Left _) = False
+-- | Exact dynamic outcome for a sole-ref apply to the unknown @f@:
+-- one class carries the @applyRef@ PIC site (bootstrap handle, site
+-- name/descriptor, @BootstrapMethods@ entry and the @invokedynamic@
+-- opcode past its header) and no class retains static @apply1R@.
+picClass :: (String, BS.ByteString) -> Bool
+picClass (_, bs) =
+  let s = map (toEnum . fromIntegral) (BS.unpack bs)
+  in all (`isInfixOf` s)
+       [ "bootstrapRef", "applyRef", "ghcjvm/rts/ApplyBootstrap"
+       , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+       , "BootstrapMethods" ]
+       && indyOpcode (drop 8 (BS.unpack bs))
+dynPic :: Either String ProductionProgram -> Bool
+dynPic (Right prog) =
+  any picClass (prodClasses prog)
+    && not ("apply1R" `isInfixOf` bytesOf prog)
+dynPic (Left _) = False
+-- | JVMS @invokedynamic@ (@0xBA@, pool index, two zero bytes),
+-- scanned past the 8-byte class header (magic contains @0xBA@).
+indyOpcode :: [Word8] -> Bool
+indyOpcode (186 : _ : _ : 0 : 0 : _) = True
+indyOpcode (_ : rest) = indyOpcode rest
+indyOpcode [] = False
 refusedLane :: Either String ProductionProgram -> Bool
 refusedLane (Left why) = laneNeedle `isInfixOf` why
 refusedLane (Right _) = False
 checks :: [(String, Bool)]
 checks =
   [ -- (R) verbatim Pixel regression: T23914 RubbishLit ["lifted"]
-    ("R-t23914-rubbish-lifted", has "apply1R" (run1 (withF (app [rub "lifted"]))))
+    ("R-t23914-rubbish-lifted", dynPic (run1 (withF (app [rub "lifted"]))))
     -- (+) composition keeps lane order
   , ("+word-rubbish-lifted-apply2WR", has "apply2WR" (run1 (withF (app [xA, rub "lifted"]))))
     -- (-) every other rubbish shape keeps the lane-unknown refusal

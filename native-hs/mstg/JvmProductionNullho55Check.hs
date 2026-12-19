@@ -8,7 +8,7 @@
 -- argument; 'hoLaneOfArg' classified number\/char literals only, so
 -- the @Addr@-producing rows 'lowerRArg' already proves refused here.
 --
--- * Regression (+): @f nullAddr#@ emits @apply1R@ over
+-- * Regression (+): @f nullAddr#@ emits the @applyRef@ PIC over
 --   @Addr.nullAddr@, @f x nullAddr#@ emits @apply2WR@, and a wider
 --   application pushes the literal as a @pushR@ surplus frame.
 -- * Positive (+): the other well-established address literals take
@@ -16,11 +16,14 @@
 --   function labels @free@\/@libdwPoolRelease@\/@backtraceFree@ emit
 --   their RTS address calls, and a pinned read-only data label is
 --   classified (any downstream slot refusal is not a lane refusal).
--- * Negative (-): string, float-bits, rubbish and unpinned or
+-- * Positive (+): canonical FloatBits use the word lane, never the PIC.
+-- * Negative (-): malformed FloatBits reject at the literal check.
+--   Strings, rubbish and unpinned or
 --   wrong-kind label literals keep the lane-unknown refusal; no
 --   broad allow.
 module Main (main) where
 
+import Data.Word (Word8)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -89,16 +92,44 @@ laneNeedle = "higher-order argument lane unknown"
 has :: String -> Either String ProductionProgram -> Bool
 has needle (Right prog) = needle `isInfixOf` bytesOf prog
 has _ (Left _) = False
+-- | Exact dynamic outcome for a sole-ref apply to the unknown @f@:
+-- one class carries the @applyRef@ PIC site (bootstrap handle, site
+-- name/descriptor, @BootstrapMethods@ entry and the @invokedynamic@
+-- opcode past its header) and no class retains static @apply1R@.
+picClass :: (String, BS.ByteString) -> Bool
+picClass (_, bs) =
+  let s = map (toEnum . fromIntegral) (BS.unpack bs)
+  in all (`isInfixOf` s)
+       [ "bootstrapRef", "applyRef", "ghcjvm/rts/ApplyBootstrap"
+       , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+       , "BootstrapMethods" ]
+       && indyOpcode (drop 8 (BS.unpack bs))
+dynPic :: Either String ProductionProgram -> Bool
+dynPic (Right prog) =
+  any picClass (prodClasses prog)
+    && not ("apply1R" `isInfixOf` bytesOf prog)
+dynPic (Left _) = False
+-- | JVMS @invokedynamic@ (@0xBA@, pool index, two zero bytes),
+-- scanned past the 8-byte class header (magic contains @0xBA@).
+indyOpcode :: [Word8] -> Bool
+indyOpcode (186 : _ : _ : 0 : 0 : _) = True
+indyOpcode (_ : rest) = indyOpcode rest
+indyOpcode [] = False
 refusedLane :: Either String ProductionProgram -> Bool
 refusedLane (Left why) = laneNeedle `isInfixOf` why
 refusedLane (Right _) = False
 notLaneRefused :: Either String ProductionProgram -> Bool
 notLaneRefused (Left why) = not (laneNeedle `isInfixOf` why)
 notLaneRefused (Right _) = True
+badFloat :: String -> Bool
+badFloat bits = case run1 (withF (app [MLitArg (FloatBits bits)])) of
+  Left why -> ("bad FloatBits word argument " ++ bits) `isInfixOf` why
+  Right _ -> False
+
 checks :: [(String, Bool)]
 checks =
   [ -- (R) regression: genuine NullAddrLit through the HO lane
-    ("R-nulladdr-apply1R", has "apply1R" (run1 (withF (app [nullA]))))
+    ("R-nulladdr-apply1R", dynPic (run1 (withF (app [nullA]))))
   , ("R-nulladdr-op", has "nullAddr" (run1 (withF (app [nullA]))))
   , ("R-nulladdr-apply2WR", has "apply2WR" (run1 (withF (app [xA, nullA]))))
   , ("R-nulladdr-surplus-frame", has "pushR" (run1 (withF (app [xA, nullA, nullA]))))
@@ -111,7 +142,11 @@ checks =
   , ("+word-control", has "apply1W" (run1 (withF (app [xA]))))
     -- (-) no broad allow: unproved literal shapes keep the refusal
   , ("-stringlit", refusedLane (run1 (withF (app [strA]))))
-  , ("-floatbits", refusedLane (run1 (withF (app [f32A]))))
+  , ("R-floatbits-word", has "apply1W" (run1 (withF (app [f32A]))))
+  , ("+floatbits-not-ref", case run1 (withF (app [f32A])) of
+        Right prog -> not ("bootstrapRef" `isInfixOf` bytesOf prog)
+        Left _ -> False)
+  , ("-floatbits-malformed", all badFloat ["3F800000", "3f80000", "3f8000000"])
   , ("-rubbish-addr", refusedLane (run1 (withF (app [rubA]))))
   , ("-unpinned-label", refusedLane (run1 (withF (app [ghostA]))))
   , ("-free-as-data", refusedLane (run1 (withF (app [freeDataA]))))

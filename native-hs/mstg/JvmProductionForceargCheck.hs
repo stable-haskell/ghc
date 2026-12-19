@@ -8,7 +8,8 @@
 -- shape" refusal -- the slot may hold an unevaluated thunk, so it
 -- is forced through the RTS enter protocol, never delivered as
 -- already-WHNF; (+) a one-argument lifted apply still lowers via
--- @apply1R@; (-) a zero-arg lifted closure in word position and a
+-- the @applyRef@ PIC (formerly the static @apply1R@ site); (-) a
+-- zero-arg lifted closure in word position and a
 -- zero-arg call to an unknown callee refuse fail-closed.
 -- The emitted archive's owner class is Loader-checked by the
 -- integrator's pinned-RTS leg (@Loader.check@); this check asserts
@@ -17,6 +18,7 @@
 -- -inative-hs/jstg JvmProductionForceargCheck.hs (not run this wave).
 module Main (main) where
 
+import Data.Word (Word8)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -105,9 +107,31 @@ hasEnter (Right classes) =
   not (null classes) && "enterForCaseReturn" `isInfixOf` emitted classes
 hasEnter (Left _) = False
 
-hasApply1R :: Either String [(String, BS.ByteString)] -> Bool
-hasApply1R (Right classes) = "apply1R" `isInfixOf` emitted classes
-hasApply1R (Left _) = False
+-- | Exact dynamic outcome for the sole lifted apply to the unknown
+-- formal @g@: one class carries the @applyRef@ PIC site (bootstrap
+-- handle, site name/descriptor, @BootstrapMethods@ entry and the
+-- @invokedynamic@ opcode past its header) and no class retains the
+-- static @apply1R@ entry. @Left@ (a refusal) never satisfies this.
+hasApplyPic :: Either String [(String, BS.ByteString)] -> Bool
+hasApplyPic (Right classes) =
+  any picClass classes && not ("apply1R" `isInfixOf` emitted classes)
+hasApplyPic (Left _) = False
+
+picClass :: (String, BS.ByteString) -> Bool
+picClass (_, bs) =
+  let s = map (toEnum . fromIntegral) (BS.unpack bs)
+  in all (`isInfixOf` s)
+       [ "bootstrapRef", "applyRef", "ghcjvm/rts/ApplyBootstrap"
+       , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+       , "BootstrapMethods" ]
+       && indyOpcode (drop 8 (BS.unpack bs))
+
+-- | JVMS @invokedynamic@ (@0xBA@, pool index, two zero bytes),
+-- scanned past the 8-byte class header (magic contains @0xBA@).
+indyOpcode :: [Word8] -> Bool
+indyOpcode (186 : _ : _ : 0 : 0 : _) = True
+indyOpcode (_ : rest) = indyOpcode rest
+indyOpcode [] = False
 
 leftHas :: String -> Either String [(String, BS.ByteString)] -> Bool
 leftHas needle (Left why) = needle `isInfixOf` why
@@ -116,7 +140,7 @@ leftHas _ (Right _) = False
 checks :: [(String, Bool)]
 checks =
   [ ("R-bool-zero-arg-force", hasEnter (archive boolMod))
-  , ("+one-arg-apply", hasApply1R (archive apply1Mod))
+  , ("+one-arg-apply", hasApplyPic (archive apply1Mod))
   , ("-zero-arg-word-position",
       leftHas "zero-argument lifted closure in word position"
         (archive wordMod))

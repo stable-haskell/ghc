@@ -12,7 +12,7 @@
 -- tops.
 --
 -- * Regression (+): @f chr@ (pinned boot import, arity 1) and
---   @f breakpoint@ (sibling-module top) emit @apply1R@ over
+--   @f breakpoint@ (sibling-module top) emit the @applyRef@ PIC over
 --   @Pap.ofFunction@; @f x <fn>@ emits @apply2WR@.
 -- * Positive (+): an own-module top function object likewise;
 --   a word parameter shadowing the import identity stays word
@@ -34,6 +34,7 @@
 --   float-rep @RubbishLit@) keep the lane-unknown refusal.
 module Main (main) where
 
+import Data.Word (Word8)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -133,6 +134,29 @@ laneNeedle = "higher-order argument lane unknown"
 has :: String -> Either String ProductionProgram -> Bool
 has needle (Right prog) = needle `isInfixOf` bytesOf prog
 has _ (Left _) = False
+-- | Exact dynamic outcome for a sole-ref apply to the unknown @f@:
+-- one class carries the @applyRef@ PIC site (bootstrap handle, site
+-- name/descriptor, @BootstrapMethods@ entry and the @invokedynamic@
+-- opcode past its header) and no class retains static @apply1R@.
+picClass :: (String, BS.ByteString) -> Bool
+picClass (_, bs) =
+  let s = map (toEnum . fromIntegral) (BS.unpack bs)
+  in all (`isInfixOf` s)
+       [ "bootstrapRef", "applyRef", "ghcjvm/rts/ApplyBootstrap"
+       , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+       , "BootstrapMethods" ]
+       && indyOpcode (drop 8 (BS.unpack bs))
+dynPic :: Either String ProductionProgram -> Bool
+dynPic (Right prog) =
+  any picClass (prodClasses prog)
+    && not ("apply1R" `isInfixOf` bytesOf prog)
+dynPic (Left _) = False
+-- | JVMS @invokedynamic@ (@0xBA@, pool index, two zero bytes),
+-- scanned past the 8-byte class header (magic contains @0xBA@).
+indyOpcode :: [Word8] -> Bool
+indyOpcode (186 : _ : _ : 0 : 0 : _) = True
+indyOpcode (_ : rest) = indyOpcode rest
+indyOpcode [] = False
 refusedLane :: Either String ProductionProgram -> Bool
 refusedLane (Left why) = laneNeedle `isInfixOf` why
 refusedLane (Right _) = False
@@ -142,13 +166,13 @@ refusedWith _ (Right _) = False
 checks :: [(String, Bool)]
 checks =
   [ -- (R) import function object: pinned-boot chr as HO argument
-    ("R-import-apply1R", has "apply1R" (run1 (withF (app [chrA]))))
+    ("R-import-apply1R", dynPic (run1 (withF (app [chrA]))))
   , ("R-import-pap", has "ofFunction" (run1 (withF (app [chrA]))))
   , ("R-import-apply2WR", has "apply2WR" (run1 (withF (app [xA, chrA]))))
     -- (R) sibling-module top function object (breakpoint shape)
-  , ("R-sibling-apply1R", has "apply1R" (run2 (withF (app [bpA]))))
+  , ("R-sibling-apply1R", dynPic (run2 (withF (app [bpA]))))
     -- (+) own-module top function object
-  , ("+own-apply1R", has "apply1R" (run1 (withF (app [ownA]))))
+  , ("+own-apply1R", dynPic (run1 (withF (app [ownA]))))
   , ("+own-apply2WR", has "apply2WR" (run1 (withF (app [xA, ownA]))))
     -- (+) word shadow of the import identity stays on the word lane
   , ("+shadow-word", has "apply1W" runShadow)

@@ -30,6 +30,7 @@
 -- JvmProductionDivergentCafCheck.hs
 module Main (main) where
 
+import Data.Word (Word8)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -128,11 +129,30 @@ ok :: Out -> Bool
 ok (Right (classes, jar)) =
   not (null classes) && BS.take 4 jar == BS.pack [80, 75, 3, 4]
 ok (Left _) = False
-applied :: Out -> Bool
-applied (Right (classes, _)) =
-  "apply1R" `isInfixOf` map (toEnum . fromIntegral)
-    (concatMap (BS.unpack . snd) classes)
-applied (Left _) = False
+-- | Exact static outcome: @foo@ applies the same-module CAF cell
+-- through the CAF-cell caller (@lowerHigherOrderTail False@ in
+-- 'JvmProductionLower': a proven @Thunk@ cell, never the generic
+-- unknown-callee PIC route), so this input emits the static
+-- @Apply.apply1R@ entry and must never intern the @applyRef@ PIC
+-- bootstrap or an @invokedynamic@ opcode. A disjunction of the two
+-- needles would silently accept a wrong-route regression.
+appliedStatic :: Out -> Bool
+appliedStatic (Right (classes, _)) =
+  let bytes :: String
+      bytes = map (toEnum . fromIntegral)
+        (concatMap (BS.unpack . snd) classes)
+  in "apply1R" `isInfixOf` bytes
+       && not ("bootstrapRef" `isInfixOf` bytes)
+       && not ("applyRef" `isInfixOf` bytes)
+       && not (any (indyOpcode . drop 8 . BS.unpack . snd) classes)
+appliedStatic (Left _) = False
+-- | JVMS @invokedynamic@ (@0xBA@) followed by a pool index and the
+-- two mandatory zero bytes, scanned past the 8-byte class header
+-- (whose magic @0xCAFEBABE@ contains a spurious @0xBA@).
+indyOpcode :: [Word8] -> Bool
+indyOpcode (186 : _ : _ : 0 : 0 : _) = True
+indyOpcode (_ : rest) = indyOpcode rest
+indyOpcode [] = False
 uninferrable :: Out -> Bool
 uninferrable (Left why) = "uninferrable result reps" `isInfixOf` why
 uninferrable (Right _) = False
@@ -155,17 +175,16 @@ cafBindCaptured = MstgBind (bnd retId "lifted")
 checks :: [(String, Bool)]
 checks =
   [ ("R-reppoly-caf-chain"
-    , ok rUndef && applied rUndef)
+    , ok rUndef && appliedStatic rUndef)
   , ("-local-proof-does-not-publish-bottom-caf"
     , case rUndef of
         Right (_, jar) -> not ("\"dead_end\":true" `isInfixOf`
                                    map (toEnum . fromIntegral) (BS.unpack jar))
         Left _ -> False)
   , ("+err-caf-chain"
-    , ok rErr && applied rErr)
+    , ok rErr && appliedStatic rErr)
   , ("+tick-wrapped-tail"
-    , ok (runUndef (chain retBind
-        (omitBind fooId [dB] (MTick "t" fooApp)) [absent0Undef] undefMan)))
+    , ok rTick && appliedStatic rTick)
   , ("-zero-arg-caf-app"
     , uninferrable (runUndef (chain retBind
         (omitBind fooId [dB] (MApp retId [])) [absent0Undef] undefMan)))
@@ -225,6 +244,8 @@ checks =
   where
     rUndef = runUndef (chain retBind fooBind [absent0Undef] undefMan)
     rErr = runErr (chain retErrBind fooBind [absent0Err] errMan)
+    rTick = runUndef (chain retBind
+      (omitBind fooId [dB] (MTick "t" fooApp)) [absent0Undef] undefMan)
 main :: IO ()
 main = do
   let failures = [n | (n, okv) <- checks, not okv]

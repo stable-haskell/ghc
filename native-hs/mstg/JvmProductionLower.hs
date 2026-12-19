@@ -1119,6 +1119,7 @@ data Cp
   | CpMethodref Int Int
   | CpMethodHandle Int Int
   | CpDynamic Int Int
+  | CpInvokeDynamic Int Int
   deriving (Eq, Ord, Show)
 
 data Pool = Pool
@@ -1204,6 +1205,7 @@ freezePool pool = do
     freeze (CpMethodref c n, _) = Right (10 : putU2 c ++ putU2 n)
     freeze (CpMethodHandle kind ref, _) = Right (15 : fromIntegral kind : putU2 ref)
     freeze (CpDynamic bsm nat, _) = Right (17 : putU2 bsm ++ putU2 nat)
+    freeze (CpInvokeDynamic bsm nat, _) = Right (18 : putU2 bsm ++ putU2 nat)
 
 putU2 :: Int -> [Word8]
 putU2 n = [fromIntegral ((n `shiftR` 8) .&. 0xFF), fromIntegral (n .&. 0xFF)]
@@ -23688,7 +23690,7 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
         | otherwise -> do
             ops <- staticSlotLoad ctx callee
             slotId <- freshSlot SRef
-            transfer <- lowerHigherOrderTail ctx env (LRJava slotId) args res
+            transfer <- lowerHigherOrderTail False ctx env (LRJava slotId) args res
             pure (ops ++ [CStoreRef slotId] ++ transfer)
     Just slot -> case (args, res) of
       ([], ResR) -> deliverR <$> staticSlotLoad ctx callee
@@ -23727,7 +23729,7 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
                 refuseGen ("arity mismatch calling " ++ show (length args)
                   ++ " against logical arity " ++ show arity
                   ++ " (local bind result is not proven lifted)")
-          _ -> lowerHigherOrderTail ctx env loc args res
+          _ -> lowerHigherOrderTail True ctx env loc args res
 
     -- Note [Oversaturated known calls]
     -- A dictionary selector often takes just its dictionary and
@@ -25917,7 +25919,7 @@ lowerCallTail ctx env callee args res = do
         else Right ())
       lanes <- mapM prefixLane (zip args argReps)
       papSlot <- freshSlot SRef
-      transfer <- applyLanes ctx env papSlot (zip args lanes)
+      transfer <- applyLanes False ctx env papSlot (zip args lanes)
       pure (papInfoOps
         ++ [ CInvokeStatic "ghcjvm/rts/Pap" "ofFunction"
                "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
@@ -26610,8 +26612,8 @@ hoFrameOps ctx env (arg, lane) = do
 -- as if already in WHNF. A word result from a lifted slot is a lane
 -- mismatch and fails closed, mirroring 'lowerVarTail'; multi-result
 -- Result registers are filled by the callee.
-lowerHigherOrderTail :: MCtx -> LEnv -> Loc -> [MstgArg] -> ResShape -> GenM [COp]
-lowerHigherOrderTail ctx env loc args res = case loc of
+lowerHigherOrderTail :: Bool -> MCtx -> LEnv -> Loc -> [MstgArg] -> ResShape -> GenM [COp]
+lowerHigherOrderTail picEligible ctx env loc args res = case loc of
   LRJava slot -> hoApply slot
   LRParam slot -> hoApply slot
   _ -> refuseGen "higher-order call shape"
@@ -26622,13 +26624,41 @@ lowerHigherOrderTail ctx env loc args res = case loc of
           else refuseGen "zero-argument lifted closure in word position"
       | otherwise = do
           lanes <- mapM (hoLaneOfArg ctx env) args
-          applyLanes ctx env slot (zip args lanes)
+          applyLanes picEligible ctx env slot (zip args lanes)
 
-applyLanes :: MCtx -> LEnv -> Int -> [(MstgArg, HoLane)] -> GenM [COp]
-applyLanes ctx env target pairedArgs = applyTo target pairedArgs
+-- | The @picEligible@ flag admits exactly one shape to the
+-- @invokedynamic@ PIC: the paired arguments are exactly
+-- @[(a, HoR)]@, a sole reference-lane argument (no word lane and
+-- no trailing void), applied to a slot target (the @apply1R@
+-- form). The flag is set only by the @lowerAppTail@ generic
+-- caller, on its @Right loc@ leg: 'resolveApplication' returned
+-- @Right loc@ for a lexical callee whose location is not an
+-- @LFun@, so the admitted targets are exactly the
+-- 'LRParam'\/'LRJava' slots 'lowerHigherOrderTail' accepts --
+-- formal parameters and let\/case\/grab-bound locals, including
+-- recorded known binds applied at or under their arity or with
+-- proved oversaturation (an unproved known-bind oversaturation
+-- refuses above that caller). This is not unknown-callee-only:
+-- a slot-bound local whose bind is known still reaches the PIC
+-- here, while @LFun@ callees take the direct and
+-- oversaturated-known legs instead. The CAF-cell caller (a
+-- proven @Thunk@ cell, never a @Pap@) and the known-callee
+-- underapplication caller (a fresh @Pap.ofFunction@ prefix,
+-- statically undersaturated) pass 'False' and keep the static
+-- @Apply@ entries. Every other paired shape stays static even
+-- when the flag is set: @[HoR,HoV]@ rides @applyRefVoid@,
+-- two-lane shapes ride @apply2**@, and wider shapes push
+-- surplus @ApplyFrame@s under the static head apply.
+applyLanes :: Bool -> MCtx -> LEnv -> Int -> [(MstgArg, HoLane)] -> GenM [COp]
+applyLanes picEligible ctx env target pairedArgs = applyTo target pairedArgs
   where
     applyTo slot paired = case paired of
             [(a, HoW)] -> hoHead slot (a, HoW) []
+            [(a, HoR)] | picEligible -> do
+              aops <- lowerRArg ctx env a
+              GenM (\st -> Right
+                ([CLoadRef 1, CLoadRef slot] ++ aops
+                  ++ [CInvokeDynamicApplyRef, CIReturn], st))
             [(a, HoR)] -> hoHead slot (a, HoR) []
             [pair@(_, HoV)] -> hoHead slot pair []
             [(a, HoW), (_, HoV)] -> do
@@ -26774,6 +26804,7 @@ data COp
   | CL2F | CL2D | CF2L | CD2L | CF2D | CD2F
   | CIReturn | CAReturn | CReturn | CLReturn
   | CLdcCondy String String String
+  | CInvokeDynamicApplyRef
   | CFault Int String
   deriving (Eq, Show)
 
@@ -26923,6 +26954,9 @@ stackDelta op = case op of
   CReturn -> Right 0
   CLReturn -> Right (-2)
   CLdcCondy _ _ _ -> Right 1
+  -- Same stack signature as the static @apply1R@ it replaces:
+  -- @(Fiber,Object,Object)int@ pops three words, pushes the status.
+  CInvokeDynamicApplyRef -> Right (-2)
   CFault _ _ -> Right 0
   where
     callDelta desc = do
@@ -27037,6 +27071,7 @@ opSize off op = case op of
   CReturn -> 1
   CLReturn -> 1
   CLdcCondy _ _ _ -> 3
+  CInvokeDynamicApplyRef -> 5
   CFault s _ -> Closure.localSlotSize s + 7
 
 -- | Lay out offsets for one method's ops in a single forward pass
@@ -27179,9 +27214,9 @@ data FrameKind = SameFrame | AppendFrame [(Int, SlotType)]
 -- short branches are widened first (Note [Branch widening]). Fails
 -- closed on missing labels, nonempty stacks at labels, or stack
 -- underflow.
-encodeCMethod :: Pool -> String -> CMethod
+encodeCMethod :: Pool -> Int -> String -> CMethod
               -> Either String ([Word8], [(Int, Int, Bool)], Int, Pool, [BsmKey])
-encodeCMethod pool _owner cm = do
+encodeCMethod pool indyBsmIdx _owner cm = do
   let placed = layoutOps (widenBranches (cmOps cm))
   let labelAt = Map.fromList [(name, off) | (off, CLabel name) <- placed]
   -- Total end offset in one strict pass: the accumulator after the
@@ -27189,7 +27224,7 @@ encodeCMethod pool _owner cm = do
   -- empty layout, no partial, no lazy fold).
   let endOff = endOffset placed
   mapM_ (checkLabel labelAt endOff) (concatMap (opTargets . snd) placed)
-  let initSt = WalkSt 0 0 (-1) False [] pool []
+  let initSt = WalkSt 0 0 (-1) False [] pool [] indyBsmIdx
   (bytes, st1) <- walk cm placed labelAt endOff initSt
   Right (bytes, reverse (walkFrames st1), walkMax st1, walkPool st1, walkBsms st1)
   where
@@ -27279,6 +27314,7 @@ data WalkSt = WalkSt
   , walkFrames :: [(Int, Int, Bool)]
   , walkPool :: Pool
   , walkBsms :: [BsmKey]
+  , walkIndyBsmIdx :: Int
   }
 
 -- | Encode placed ops to bytes.
@@ -27301,7 +27337,7 @@ walk cm ((off, op) : rest) labelAt endOff st = do
       max1 = max (walkMax st1) peak
   let st2 = st1 { walkDepth = depth1, walkMax = max1 }
   st3 <- checkReturn off op st2
-  (bytes, pool1, bsms1) <- encodeOpAt off op labelAt (walkPool st3)
+  (bytes, pool1, bsms1) <- encodeOpAt off (walkIndyBsmIdx st3) op labelAt (walkPool st3)
   (restBytes, st4) <- walk cm rest labelAt endOff
     (st3 { walkPool = pool1, walkBsms = walkBsms st3 ++ bsms1 })
   Right (bytes ++ restBytes, st4)
@@ -27449,14 +27485,41 @@ internCondy pool unit modName symbol = do
   (natIdx, pool9) <- internNameAndType "code" "Ljava/lang/Object;" pool8
   Right (intern (CpDynamic 0 natIdx) pool9)
 
+-- | The one admitted @invokedynamic@ shape (ADR 0012 §1a): site name
+-- @applyRef@, call-site descriptor identical to the static
+-- @Apply.apply1R@ signature, bootstrapped by
+-- @ApplyBootstrap.bootstrapRef@ with the exact three-parameter
+-- linkage descriptor and no static arguments. No other bootstrap
+-- name or descriptor is ever interned here.
+applyRefSiteName :: String
+applyRefSiteName = "applyRef"
+
+applyRefSiteDesc :: String
+applyRefSiteDesc = "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+
+applyRefBootstrapDesc :: String
+applyRefBootstrapDesc =
+  "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+
+-- | Intern the single @invokedynamic@ shape: @InvokeDynamic@ on the
+-- @ApplyBootstrap.bootstrapRef@ handle at the class-wide bootstrap
+-- table index supplied by the assembler.
+internIndyApplyRef :: Int -> Pool -> Either String (Int, Pool)
+internIndyApplyRef bsmIdx pool = do
+  (bsmRef, pool1) <- methodRef pool "ghcjvm/rts/ApplyBootstrap"
+    "bootstrapRef" applyRefBootstrapDesc
+  let (_, pool2) = intern (CpMethodHandle 6 bsmRef) pool1
+  (natIdx, pool3) <- internNameAndType applyRefSiteName applyRefSiteDesc pool2
+  Right (intern (CpInvokeDynamic bsmIdx natIdx) pool3)
+
 -- | Encode one placed instruction at its laid-out offset. Pool
 -- loads use the wide forms (@ldc_w@ via 'shortLdcPool', @ldc2_w@
 -- for longs) whose fixed three-byte length matches 'opSize' at
 -- every pool index; the single condy shape uses bootstrap table
 -- index 0 and is deduplicated by the class assembler.
-encodeOpAt :: Int -> COp -> Map.Map String Int -> Pool
+encodeOpAt :: Int -> Int -> COp -> Map.Map String Int -> Pool
            -> Either String ([Word8], Pool, [BsmKey])
-encodeOpAt off op labelAt pool = case op of
+encodeOpAt off indyBsmIdx op labelAt pool = case op of
   CLabel _ -> Right ([], pool, [])
   CGoTo t -> gotoBranch 0xA7 t
   CGoToW t -> branchW t
@@ -27582,6 +27645,13 @@ encodeOpAt off op labelAt pool = case op of
     (dynIdx, pool1) <- internCondy pool unit modName symbol
     (bytes, pool2) <- shortLdcPool 0x12 dynIdx pool1
     Right (bytes, pool2, [BsmKey unit modName symbol])
+  -- JVMS @invokedynamic@ (@0xBA@): pool index then two zero bytes.
+  -- The bootstrap index is fixed class-wide by 'assembleClosureClass'
+  -- (0 with no condy entry, 1 after it); the emitted @BootstrapMethods@
+  -- entry itself is interned there, mirroring the condy shape.
+  CInvokeDynamicApplyRef -> do
+    (indyIdx, pool1) <- internIndyApplyRef indyBsmIdx pool
+    Right ([0xBA] ++ putU2 indyIdx ++ [0, 0], pool1, [])
   CFault slot msg -> do
     (msgIdx, pool1) <- internString msg pool
     (bytes, pool2) <- shortLdcPool 0x12 msgIdx pool1
@@ -27635,9 +27705,9 @@ encodeOpAt off op labelAt pool = case op of
 -- ---------------------------------------------------------------------------
 
 -- | Assemble one closure-tier method into @method_info@ bytes.
-assembleMethod :: String -> Pool -> CMethod -> Either String ([Word8], Pool, [BsmKey])
-assembleMethod owner pool cm = do
-  (code, frameSpecs, maxStack, pool1, bsms) <- encodeCMethod pool "" cm
+assembleMethod :: String -> Pool -> Int -> CMethod -> Either String ([Word8], Pool, [BsmKey])
+assembleMethod owner pool indyBsmIdx cm = do
+  (code, frameSpecs, maxStack, pool1, bsms) <- encodeCMethod pool indyBsmIdx "" cm
   let maxLocals0 = cmParamSlots cm + sum (map (slotSize . snd) (cmLocals cm))
   Closure.checkU2Limit "production-rts: max_stack" maxStack
   Closure.checkU2Limit "production-rts: max_locals" maxLocals0
@@ -27673,7 +27743,16 @@ assembleClosureClass :: String -> [(String, String)] -> [CMethod] -> BsmKey
 assembleClosureClass owner fields methods bsm evidence = do
   Closure.checkU2Limit "production-rts: field count" (length fields)
   Closure.checkU2Limit "production-rts: method count" (length methods)
-  (methodBytesList, pool1, bsms) <- assembleAll emptyPool methods
+  -- Bootstrap-table layout is decided before any method encodes, by
+  -- scanning the ops themselves: the condy entry (when any condy op
+  -- is present) keeps its historical index 0, and the apply PIC entry
+  -- (when any 'CInvokeDynamicApplyRef' op is present) follows at the
+  -- next index. Classes with neither, or with only the condy entry,
+  -- therefore keep byte-identical tables and pool interning order.
+  let hasCondyOps = any (any isCondyOp . cmOps) methods
+      hasIndyOps = any (any isIndyOp . cmOps) methods
+      indyBsmIdx = if hasCondyOps then 1 else 0
+  (methodBytesList, pool1, bsms) <- assembleAll emptyPool methods indyBsmIdx
   -- All bootstrap keys must agree: a single linear scan decides
   -- emptiness, unanimity, and conflict directly instead of allocating
   -- a deduplicated copy with 'nub' first (identical outcomes).
@@ -27688,7 +27767,7 @@ assembleClosureClass owner fields methods bsm evidence = do
   (thisIdx, pool2) <- internClass owner pool1
   (superIdx, pool3) <- internClass "ghcjvm/rts/Code" pool2
   (fieldBytesList, pool4) <- assembleFields pool3 fields
-  (bsmAttr, pool5) <- assembleBsm pool4 bsm (not (null bsms))
+  (bsmAttr, pool5) <- assembleBsm pool4 bsm (not (null bsms)) hasIndyOps
   (fwdAttr, pool6) <- assembleForwarders pool5 evidence
   poolBytes <- freezePool pool6
   let header = [0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x45]
@@ -27702,11 +27781,15 @@ assembleClosureClass owner fields methods bsm evidence = do
         ++ putU2 attrCount ++ bsmAttr ++ fwdAttr
   Right (BS.pack body)
   where
-    assembleAll pool [] = Right ([], pool, [])
-    assembleAll pool (m : rest) = do
-      (bytes, pool1, bsms1) <- assembleMethod owner pool m
-      (restBytes, pool2, bsms2) <- assembleAll pool1 rest
+    assembleAll pool [] _ = Right ([], pool, [])
+    assembleAll pool (m : rest) idx = do
+      (bytes, pool1, bsms1) <- assembleMethod owner pool idx m
+      (restBytes, pool2, bsms2) <- assembleAll pool1 rest idx
       Right (bytes : restBytes, pool2, bsms1 ++ bsms2)
+    isCondyOp (CLdcCondy _ _ _) = True
+    isCondyOp _ = False
+    isIndyOp CInvokeDynamicApplyRef = True
+    isIndyOp _ = False
 
 -- | Assemble @private final@ fields.
 assembleFields :: Pool -> [(String, String)] -> Either String ([[Word8]], Pool)
@@ -27718,23 +27801,39 @@ assembleFields pool ((name, desc) : rest) = do
   Right ((putU2 0x0012 ++ putU2 nameIdx ++ putU2 descIdx ++ putU2 0)
            : restBytes, pool3)
 
--- | Assemble the single-entry @BootstrapMethods@ attribute (or nothing
--- when the class uses no condy).
-assembleBsm :: Pool -> BsmKey -> Bool -> Either String ([Word8], Pool)
-assembleBsm pool _ False = Right ([], pool)
-assembleBsm pool (BsmKey unit modName symbol) True = do
-  (bsmRef, pool1) <- methodRef pool "ghcjvm/rts/LinkerCondyBootstrap"
-    "bootstrap"
-    "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"
-  let (mhIdx, pool2) = intern (CpMethodHandle 6 bsmRef) pool1
-  (unitIdx, pool3) <- internString unit pool2
-  (modIdx, pool4) <- internString modName pool3
-  (symIdx, pool5) <- internString symbol pool4
-  (nameIdx, pool6) <- internUtf8 "BootstrapMethods" pool5
-  let entry = putU2 mhIdx ++ putU2 3
-        ++ putU2 unitIdx ++ putU2 modIdx ++ putU2 symIdx
-      body = putU2 1 ++ entry
-  Right (putU2 nameIdx ++ putU4 (length body) ++ body, pool6)
+-- | Assemble the @BootstrapMethods@ attribute (or nothing when the
+-- class uses neither dynamic shape). The condy entry, when present,
+-- is interned and emitted first exactly as before (index 0, three
+-- string arguments); the apply PIC entry follows with no static
+-- arguments. A condy-only or no-site class is therefore
+-- byte-identical to the single-entry form.
+assembleBsm :: Pool -> BsmKey -> Bool -> Bool -> Either String ([Word8], Pool)
+assembleBsm pool _ False False = Right ([], pool)
+assembleBsm pool key hasCondy hasIndy = do
+  (condyEntry, pool1) <- condyBsmEntry pool key hasCondy
+  (indyEntry, pool2) <- indyBsmEntry pool1 hasIndy
+  (nameIdx, pool3) <- internUtf8 "BootstrapMethods" pool2
+  let entries = [e | Just e <- [condyEntry, indyEntry]]
+      body = putU2 (length entries) ++ concat entries
+  Right (putU2 nameIdx ++ putU4 (length body) ++ body, pool3)
+  where
+    condyBsmEntry p _ False = Right (Nothing, p)
+    condyBsmEntry p (BsmKey unit modName symbol) True = do
+      (bsmRef, pool1) <- methodRef p "ghcjvm/rts/LinkerCondyBootstrap"
+        "bootstrap"
+        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"
+      let (mhIdx, pool2) = intern (CpMethodHandle 6 bsmRef) pool1
+      (unitIdx, pool3) <- internString unit pool2
+      (modIdx, pool4) <- internString modName pool3
+      (symIdx, pool5) <- internString symbol pool4
+      pure (Just (putU2 mhIdx ++ putU2 3
+        ++ putU2 unitIdx ++ putU2 modIdx ++ putU2 symIdx), pool5)
+    indyBsmEntry p False = Right (Nothing, p)
+    indyBsmEntry p True = do
+      (bsmRef, pool1) <- methodRef p "ghcjvm/rts/ApplyBootstrap"
+        "bootstrapRef" applyRefBootstrapDesc
+      let (mhIdx, pool2) = intern (CpMethodHandle 6 bsmRef) pool1
+      pure (Just (putU2 mhIdx ++ putU2 0), pool2)
 
 -- | See Note [Class-Bound Forwarding Evidence] in JvmEmitVerify.
 -- The digest binds the same UTF-8 bytes written as the sibling entry.

@@ -8,7 +8,8 @@
 -- argument in a reference-scrutinee tail both refused (or linked
 -- through the wrong descriptor) when the result shape chose the
 -- lane. (+) one/two/three-argument shapes emit the exact
--- @apply1W\/R@, @applyVoid@, @applyWordVoid@\/@applyRefVoid@,
+-- @apply1W@, the sole-ref @applyRef@ PIC (surplus-head @apply1R@ stays
+-- static), @applyVoid@, @applyWordVoid@\/@applyRefVoid@,
 -- @apply2WW\/WR\/RW\/RR@ entries and @ApplyFrame@ pushes; nullary
 -- force is preserved. (-) unknown-rep literals, unbound-variable
 -- arguments, non-function callees, and string literals refuse.
@@ -16,6 +17,7 @@
 -- -inative-hs/driver -inative-hs/jstg JvmProductionArgapplyCheck.hs
 module Main (main) where
 
+import Data.Word (Word8)
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -80,6 +82,29 @@ lacks :: String -> Either String ProductionProgram -> Bool
 lacks needle r = case r of
   Right prog -> not (needle `isInfixOf` bytesOf prog)
   Left _ -> False
+-- | Exact dynamic outcome for a sole-ref apply to the unknown @f@:
+-- one class carries the @applyRef@ PIC site (bootstrap handle, site
+-- name/descriptor, @BootstrapMethods@ entry and the @invokedynamic@
+-- opcode past its header) and no class retains static @apply1R@.
+picClass :: (String, BS.ByteString) -> Bool
+picClass (_, bs) =
+  let s = map (toEnum . fromIntegral) (BS.unpack bs)
+  in all (`isInfixOf` s)
+       [ "bootstrapRef", "applyRef", "ghcjvm/rts/ApplyBootstrap"
+       , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+       , "BootstrapMethods" ]
+       && indyOpcode (drop 8 (BS.unpack bs))
+dynPic :: Either String ProductionProgram -> Bool
+dynPic (Right prog) =
+  any picClass (prodClasses prog)
+    && not ("apply1R" `isInfixOf` bytesOf prog)
+dynPic (Left _) = False
+-- | JVMS @invokedynamic@ (@0xBA@, pool index, two zero bytes),
+-- scanned past the 8-byte class header (magic contains @0xBA@).
+indyOpcode :: [Word8] -> Bool
+indyOpcode (186 : _ : _ : 0 : 0 : _) = True
+indyOpcode (_ : rest) = indyOpcode rest
+indyOpcode [] = False
 isL :: Either String ProductionProgram -> Bool
 isL (Left _) = True; isL (Right _) = False
 app :: [MstgArg] -> MstgExpr
@@ -90,7 +115,8 @@ lit1 = MLitArg (NumberLit "int" "1"); voidA = MVarArg voidGlobal
 checks :: [(String, Bool)]
 checks =
   [ -- (R) lane from argument, never from result shape
-    ("R-ref-arg-word-result", has "apply1R" rRefArgW && lacks "apply1W" rRefArgW)
+    ("R-ref-arg-word-result", dynPic rRefArgW
+      && lacks "apply1W" rRefArgW && lacks "apply1R" rRefArgW)
   , ("R-word-arg-ref-scrut", has "apply1W" rWordArgR && lacks "apply1R" rWordArgR)
     -- (+) exact Apply entries per argument lane(s)
   , ("+apply1W", has "apply1W" (run (withF (app [xA]))))
