@@ -5400,8 +5400,9 @@ emitBody ctx localWorker cb = do
       -- Note [Bounded pure-recursive $direct trial]
       -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       -- A FUNCTION block passing the narrow 'pureRecGate' (one
-      -- reentrant, capture-free, word-only self-recursive numeric
-      -- worker; see 'genPureRec') additionally lowers a
+      -- reentrant, word-only self-recursive numeric worker whose
+      -- only materialized captures are invariant word lanes plus
+      -- the self lane; see 'genPureRec') additionally lowers a
       -- @$pureRec@ sibling and prepends a guarded trial to its
       -- exact eager @$direct@ ops: on the entry guards and a
       -- @Fiber.tryEnterDirect@ grant the trial invokes the sibling
@@ -5519,9 +5520,9 @@ gbNameOf ctx cb = mcMod ctx ++ "." ++ Closure.escapeBase (miName (cbIdent cb))
 -- Note [Bounded pure-recursive siblings ($pureRec)]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- One true pure total numeric self-recursive worker -- the
--- measured tak shape: a reentrant, capture-free closure over
--- int\/word formals returning one word, whose body is only
--- numeric literals, whitelisted straight-line primops (see
+-- measured tak shape: a reentrant closure over int\/word
+-- formals returning one word, whose body is only numeric
+-- literals, whitelisted straight-line primops (see
 -- 'prPrimops'), primitive cases over them, and saturated calls
 -- to itself alone (@MApp@ or a depth-valid @MPureRecCall@; the
 -- claimed reps are never trusted, the bind's own lanes are
@@ -5534,6 +5535,20 @@ gbNameOf ctx cb = mcMod ctx ++ "." ++ Closure.escapeBase (miName (cbIdent cb))
 -- constructor, selector or foreign node at all.  Generation
 -- re-validates every node again and is speculative: any refusal
 -- discards the sibling and its trial, never the module.
+--
+-- A local recursive worker lifted by 'workerWithCaptures' keeps
+-- its original logical arity ('cbArity') while its captures ride
+-- as leading binders: the gate derives that prefix from the
+-- arity gap and admits only int\/word capture lanes plus the
+-- one self reference lane (the recursive @Pap@ knot, dropped in
+-- the sibling, whose self-calls invoke it directly).  Declared
+-- free variables admit only as the self key or a leading
+-- formal; every other capture -- a reference capture, a void
+-- lane, a free variable that is not a formal -- keeps the exact
+-- eager @localPap@ block.  Inside the sibling the invariant
+-- word prefix reloads unchanged on every nested call and is
+-- never committed by a tail loop-back, so a captured bound
+-- costs one leading lane, exactly as in the @$direct@ frame.
 --
 -- Inside the sibling, a self-tail call loops back to the loop
 -- head in parameter slots (constant Java stack); a nested
@@ -5694,24 +5709,55 @@ prShape selfKey arity bound expr = case expr of
 
 -- | The narrow @$pureRec@ gate over a planned bind (see Note
 -- [Bounded pure-recursive siblings ($pureRec)]): a reentrant,
--- capture-free closure, not dead-ended, over exactly its word
--- lanes of int\/word formals returning one int\/word result,
--- whose body passes 'prShape' with at least one nested self-call.
--- Tail-only loops need no speculative recursion or abort state.
+-- not dead-ended closure over int\/word formals returning one
+-- int\/word result, whose body passes 'prShape' with at least
+-- one nested self-call.  Tail-only loops need no speculative
+-- recursion or abort state.
+--
+-- A 'workerWithCaptures' worker keeps the original logical
+-- arity ('cbArity') while captures ride as leading binders, so
+-- the formal count is 'cbArity' and the capture prefix is the
+-- arity gap.  Prefix lanes admit only int\/word reps plus the
+-- single self reference lane (binder key equal to the bind's
+-- own key, the recursive @Pap@ knot); formals admit only
+-- int\/word reps.  Declared free variables admit only as the
+-- self key or a formal of this bind -- an open top-level rhs
+-- whose free variable is not a formal keeps the eager path
+-- (and the archive still refuses it as a top-level closure).
+-- The shape walker's bound set excludes the self key, so the
+-- self lane can never be read as a word argument.
 pureRecGate :: CodeBind -> MstgExpr -> Bool
 pureRecGate cb body = case cbRhs cb of
   MClosure upd _ccs free args _rhsBody _treps deadEnd ->
-    let bound0 = Set.fromList (map (locKey . binderIdent) args)
+    let selfKey = locKey (cbIdent cb)
+        formalArity = cbArity cb
+        prefixLen = length args - formalArity
+        (prefixArgs, formalArgs) = splitAt prefixLen args
+        prefixReps = take prefixLen (cbArgReps cb)
+        formalReps = drop prefixLen (cbArgReps cb)
+        bound0 = Set.fromList (map (locKey . binderIdent) args)
+        bound = Set.delete selfKey bound0
         resOk Nothing = True
         resOk (Just reps) = prSingleIntRep reps
-    in upd == "reentrant" && null free && deadEnd /= Just True
-       && cbRefs cb == 0 && cbRes cb == ResW
-       && cbWords cb == length args && cbArity cb == length args
+        prefixOk (binder, rep)
+          | prIntWordRep rep = True
+          | Set.member rep refLaneReps
+          , locKey (binderIdent binder) == selfKey = True
+          | otherwise = False
+        refPrefix = length [() | rep <- prefixReps
+                                , Set.member rep refLaneReps]
+        wordLanes = length [() | rep <- cbArgReps cb, prIntWordRep rep]
+    in upd == "reentrant" && deadEnd /= Just True
+       && prefixLen >= 0 && formalArity == length formalArgs
+       && all (\fv -> locKey fv == selfKey
+                       || Set.member (locKey fv) bound0) free
+       && cbRes cb == ResW && resOk (cbResReps cb)
        && length (cbArgReps cb) == length args
-       && all prIntWordRep (cbArgReps cb)
-       && resOk (cbResReps cb)
+       && all prefixOk (zip prefixArgs prefixReps)
+       && all prIntWordRep formalReps
+       && refPrefix <= 1 && cbRefs cb == refPrefix && cbWords cb == wordLanes
        && maybe False (>= 1)
-            (prShape (locKey (cbIdent cb)) (length args) bound0 body)
+            (prShape selfKey formalArity bound body)
   _ -> False
 
 -- | @$pureRec@ generation configuration: the sibling identity,
@@ -5723,6 +5769,7 @@ data PrCfg = PrCfg
   , prDescC :: String
   , prSelfK :: LocKey
   , prArityC :: Int
+  , prPrefixC :: Int
   , prDepthC :: Int
   , prAbortC :: Int
   , prFuelTmpC :: Int
@@ -5749,6 +5796,10 @@ prArgOps _cfg env arg = case arg of
 -- invoke with @depth - 1@ over the shared abort cell, abort
 -- propagation, result left on the stack.  The depth\/abort
 -- parameters ride slots fixed by 'pureRecDepthSlot'\/'pureRecAbortSlot'.
+-- Actuals are the formal suffix only ('prArityC'); any invariant
+-- materialized capture prefix ('prPrefixC' leading word lanes)
+-- reloads unchanged from its own parameter slots ahead of them,
+-- exactly the @$direct@ frame layout the trial loads.
 prNestedOps :: MCtx -> PrCfg -> LEnv -> [MstgArg] -> GenM [COp]
 prNestedOps _ctx cfg env args
   | length args /= prArityC cfg =
@@ -5756,9 +5807,11 @@ prNestedOps _ctx cfg env args
   | otherwise = do
       argOps <- mapM (prArgOps cfg env) args
       rtemp <- freshSlot SLong
+      let capOps = concatMap (\i -> [CLoadLong (wParamSlot i)])
+                     [0 .. prPrefixC cfg - 1]
       pure ([ CLoadInt (prDepthC cfg), CIfLe (prAbortLabC cfg)
             , CLoadRef 0, CLoadRef 1 ]
-          ++ concat argOps
+          ++ capOps ++ concat argOps
           ++ [ CLoadInt (prDepthC cfg), CI2L, CPushLong 1, CLSub, CL2I
              , CLoadRef (prAbortC cfg)
              , CInvokeVirtual (prOwnerC cfg) (prNameC cfg) (prDescC cfg)
@@ -5767,9 +5820,11 @@ prNestedOps _ctx cfg env args
              , CIfNe (prAbortLabC cfg), CLoadLong rtemp ])
 
 -- | A self-tail call in a @$pureRec@ body: snapshot the actuals
--- into temporaries, commit them to the parameter slots, and
--- loop back to the head (constant Java stack, no depth charge;
--- the head tick charges fuel exactly once per iteration).
+-- into temporaries, commit them to the formal parameter slots
+-- (behind any invariant capture prefix, whose slots are never
+-- committed and so survive the loop-back unchanged), and loop
+-- back to the head (constant Java stack, no depth charge; the
+-- head tick charges fuel exactly once per iteration).
 prLoopBackOps :: PrCfg -> LEnv -> [MstgArg] -> GenM [COp]
 prLoopBackOps cfg env args
   | length args /= prArityC cfg =
@@ -5779,7 +5834,7 @@ prLoopBackOps cfg env args
       argOps <- mapM (prArgOps cfg env) args
       let snap = concat [ops ++ [CStoreLong t] | (ops, t) <- zip argOps temps]
           commit = concat [ [CLoadLong t, CStoreLong (wParamSlot i)]
-                          | (i, t) <- zip [0 ..] temps ]
+                          | (i, t) <- zip [prPrefixC cfg ..] temps ]
       pure (snap ++ commit ++ [CGoTo (prLoopLabC cfg)])
 
 -- | A value-position @$pureRec@ expression: leaves one @long@
@@ -5902,7 +5957,8 @@ genPureRec ctx cb body
             , prNameC = pureRecName (cbLabel cb)
             , prDescC = pureRecDesc nw
             , prSelfK = locKey (cbIdent cb)
-            , prArityC = nw
+            , prArityC = cbArity cb
+            , prPrefixC = nw - cbArity cb
             , prDepthC = pureRecDepthSlot nw
             , prAbortC = pureRecAbortSlot nw
             , prFuelTmpC = -1

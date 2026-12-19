@@ -19,6 +19,20 @@
 --   exact eager path (no sibling emitted); a depth-0 nested
 --   call and an unknown callee refuse the whole module
 --   fail-closed, exactly as the eager transfer refuses them.
+-- * Regression (materialized captures, genuine local path): a
+--   reentrant recursive let-no-escape worker capturing one
+--   invariant word (@lim@) -- lifted by 'workerWithCaptures'
+--   with the capture as a leading word formal, the self @Pap@
+--   knot as the one reference lane, and formal-suffix self-call
+--   actuals -- emits the sibling (the prefix reloads invariant
+--   on nested calls and survives tail loop-backs).  The earlier
+--   invalid open top-level rhs spelling of this shape refuses
+--   the whole module at the archive check, as it always has.
+-- * Negative (captures): the same local worker additionally
+--   capturing a reference refuses the gate on the exact eager
+--   @localPap@ path, and an undersaturated nested self-call
+--   (fewer actuals than formals) refuses the gate with the
+--   module still compiling eagerly.
 -- * Accounting (regression): the sibling charges @cell[1]@
 --   every activation with no fast-path skip/refill helper
 --   emitted, polls gates per 4096-step quantum, and arms the
@@ -59,6 +73,66 @@ mkMod name args body res = MstgModule
     bind = MstgBind (MstgBinder (top name) [MstgRep "lifted"] (Just False))
       (MClosure "reentrant" "dont-care" [] args body
         (fmap (map MstgRep) res) Nothing)
+limId, wId, rId :: MstgIdent
+limId = loc "lim" 30
+wId = loc "w" 40
+rId = loc "r" 50
+-- | The tak worker body over the local self @w@: self-call
+-- actuals are the formal suffix only; any capture rides the
+-- lifted worker's invariant leading lanes, never the actuals.
+localTakBody :: MstgExpr
+localTakBody = takBody (\args -> MApp wId args)
+-- | Genuine recursive let-no-escape module: a top-level entry
+-- over the given outer formals binds the reentrant worker @w@
+-- (declared free: itself plus the captures its body really
+-- uses, the exact GHC capture-list shape) and tail-applies it
+-- saturated over the three tak formals.
+mkLocalMod :: [MstgIdent] -> [MstgBinder] -> MstgExpr -> MstgModule
+mkLocalMod free outerArgs workerBody = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [], mstgTyCons = [], mstgExternals = []
+  , mstgItems = [MBindGroup False [entryBind]] }
+  where
+    entryBind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [] outerArgs
+        (MLetNoEscape True [workerBind]
+          (MApp wId [arg xId, arg yId, arg zId]))
+        (Just [MstgRep "int"]) Nothing)
+    workerBind = MstgBind (MstgBinder wId [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "dont-care" free takArgs workerBody
+        (Just [MstgRep "int"]) Nothing)
+limB :: MstgBinder
+limB = b "lim" ["int"] 30
+-- (+) worker capturing the invariant word @lim@ (scrutinee use).
+capLocalBody :: MstgExpr
+capLocalBody =
+  primCase (MVar limId) (b "lv" ["int"] 31) [defAlt localTakBody]
+-- (-) the same worker additionally capturing the reference @r@.
+refCapLocalBody :: MstgExpr
+refCapLocalBody =
+  primCase (MVar limId) (b "lv" ["int"] 31)
+    [defAlt (MCase (MVar rId) (b "rv" ["lifted"] 51) MPolyAlt
+      [MstgAlt MDefaultAlt [] localTakBody])]
+-- (-) an undersaturated nested self-application (two actuals
+-- for three formals) under a polymorphic scrutinee case.
+undersatLocalBody :: MstgExpr
+undersatLocalBody =
+  primCase (MVar limId) (b "lv" ["int"] 31)
+    [defAlt (MCase (MApp wId [arg xId, arg yId]) (b "pw" ["lifted"] 52)
+      MPolyAlt [MstgAlt MDefaultAlt [] localTakBody])]
+-- | Invalid open top-level rhs: a declared free variable that
+-- is not a formal (and not a qualified global) of a top bind.
+mkOpenMod :: MstgModule
+mkOpenMod = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [], mstgTyCons = [], mstgExternals = []
+  , mstgItems = [MBindGroup False [bind]] }
+  where
+    bind = MstgBind (MstgBinder (top "takW") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [loc "ghost" 99] takArgs
+        (takBody appCall) (Just [MstgRep "int"]) Nothing)
 arg :: MstgIdent -> MstgArg
 arg = MVarArg
 xId, yId, zId :: MstgIdent
@@ -199,3 +273,26 @@ main = do
   expectRefused "unknown-callee"
     (mkMod "takW" takArgs
       (takBody (\args -> MApp (top "noSuchWorker") args)) (Just ["int"]))
+  -- (+) regression: genuine recursive let-no-escape worker
+  -- capturing one invariant word.  Pre-fix the gate refused on
+  -- @null free@ (and then on the arity gap) although
+  -- 'workerWithCaptures' already materializes the capture as a
+  -- leading word lane the trial loads; formal-suffix self-call
+  -- actuals now admit with the prefix reloading invariantly.
+  expectPureRec "materialized-capture-local"
+    (mkLocalMod [wId, limId] (limB : takArgs) capLocalBody)
+  -- (-) the same worker capturing a reference beside the word
+  -- refuses the gate; the module still compiles on the exact
+  -- eager recursive @localPap@ path.
+  expectNoPureRec "ref-capture-local"
+    (mkLocalMod [wId, limId, rId]
+      (limB : b "r" ["lifted"] 50 : takArgs) refCapLocalBody)
+  -- (-) an undersaturated nested self-application is not a
+  -- saturated formal-suffix call: the gate refuses and the
+  -- module still compiles eagerly.
+  expectNoPureRec "undersaturated-local"
+    (mkLocalMod [wId, limId] (limB : takArgs) undersatLocalBody)
+  -- (-) the invalid open top-level spelling (declared free
+  -- variable that is not a formal) refuses fail-closed at the
+  -- archive check, never a sibling over a dangling capture.
+  expectRefused "open-top-level" mkOpenMod
