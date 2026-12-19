@@ -69,8 +69,10 @@ _SIGNATURE_RE = re.compile(
     # index data (no fixture or symbol name is matched); the single
     # pinned pointer case in the provisioned Nix allowlist is
     # enforced name-free over that data (nix/pixel-c-companions.nix,
-    # Note [One pinned pointer case]), and exact staged-byte hashes
+    # Note [Two pinned pointer cases]), and exact staged-byte hashes
     # still gate every binding in ``binding_for_libraries``.
+    # (Two pinned cases of this shape are provisioned; the shape
+    # itself stays sole.)
     r'|uint8\*->uint8')
 # Nix base32 alphabet (excludes e, o, t, u), as in the Haskell/Java readers.
 _STORE_DIR_RE = re.compile(r'[0123456789abcdfghijklmnpqrsvwxyz]{32}-ghc-jvm-pixel-c-companions')
@@ -205,7 +207,11 @@ def parse_index(raw: bytes) -> list[dict]:
         validate_signature(signature)
         # Unambiguous index (mirrors Haskell uniqueImages/uniqueCSources and
         # the Java duplicate-sha256 refusal): no image, digest, or .c name
-        # may repeat across libraries.
+        # may repeat across libraries.  A repeated .c-source digest under
+        # distinct names is not refused here (Haskell/Java admit it, and
+        # binding still requires the exact staged bytes for the requested
+        # plain basename); the Nix provisioning guard alone requires
+        # distinct .c hashes for the two pinned pointer cases.
         c_name = next(n for n in checked_sources if n.endswith('.c'))
         if image in seen_images or row['sha256'] in seen_sha or c_name in seen_c:
             raise CheckedCError('checked-C index libraries must be unambiguous')

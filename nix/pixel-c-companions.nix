@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# twelve, in this order: the T23034 ccall companion first, then the
+# thirteen, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
 # all.T order, then the two w314 headerful/headerless void->void
 # companions T7040_c and t25150_c, then the w78 headerless mixed-width
 # value companion T18527FFI_c, then the w116 headerless typed-pointer
-# companion T16650a_c).  Inputs are only the flake-pinned
+# companion T16650a_c, then its sibling typed-pointer companion
+# UnliftedNewtypesByteArrayOffset_c).  Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -246,19 +247,39 @@ let
     # for exactly the call and copied back/unpinned in a finally
     # (roots/lifetime registered for the traversal), C seeing only
     # the machine address of the pinned view at logical offset 0, and
-    # the ``uint8`` result read back as Word8.  The sibling
-    # UnliftedNewtypesByteArrayOffset fixture (same C shape through
-    # an erased unlifted newtype, distinct .c bytes/hash) and
-    # T16650b's ``void**`` shape deliberately stay undeclared here:
-    # one pinned case only, no arbitrary pointer escape.  The
-    # single-case policy is enforced name-free over this provisioned
-    # data by checkedPinnedPointerCases below (count of the exact
-    # shape; no fixture or symbol name is matched).
+    # the ``uint8`` result read back as Word8.  T16650b's ``void**``
+    # shape deliberately stays undeclared here: no arbitrary pointer
+    # escape.  The sibling UnliftedNewtypesByteArrayOffset fixture
+    # below is the second and last pinned case of the exact shape
+    # (same C shape through an erased unlifted newtype, distinct .c
+    # bytes/hash/stem).  The two-case policy is enforced name-free
+    # over this provisioned data by checkedPinnedPointerCases below
+    # (count of the exact shape plus distinct stem/.c-name/.c-hash
+    # and the same symbol across the pair; no fixture name matched).
     {
       imageStem = "T16650a_c";
       dir = "testsuite/tests/ffi/should_run";
       sources = {
         "T16650a_c.c" = "705659c70f069503442f44ec21db7563f71f5e7af7aaa3e4b604c334812807ce";
+      };
+      symbols = {
+        "head_bytearray" = "uint8*->uint8";
+      };
+    }
+    # Exact pinned input for ffi:UnliftedNewtypesByteArrayOffset
+    # (foreign import ccall unsafe "head_bytearray" ::
+    # MutableByteArray# RealWorld -> IO Word8 and MyArray# -> IO
+    # Word8 through an erased unlifted newtype; the C definition is
+    # uint8_t head_bytearray(uint8_t *arr) over <stdint.h>,
+    # headerless).  Same symbol and exact signature as T16650a_c,
+    # distinct stem, .c basename and .c hash, so selection by the
+    # supplied plain .c name plus staged-byte hash is independent:
+    # neither entry can launder the other's bytes via basename.
+    {
+      imageStem = "UnliftedNewtypesByteArrayOffset_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "UnliftedNewtypesByteArrayOffset_c.c" = "2266b811a3538988246150692d032e7b5686f51b1c6510b753c3e6929d2d2724";
       };
       symbols = {
         "head_bytearray" = "uint8*->uint8";
@@ -315,29 +336,54 @@ let
     if legacyVoid || valueReturn || sig == pinnedPointerSig
     then sig
     else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, 1..10 parameters from int8/int16/int32/int64/uint8/uint16/uint32 and a result from the same seven tokens, or the exact pinned uint8*->uint8";
-  # Note [One pinned pointer case in provisioned data]: checkedSig
+  # Note [Two pinned pointer cases in provisioned data]: checkedSig
   # above is deliberately shape-only -- it admits the exact pinned
   # string for any symbol, exactly like the Python and Haskell
   # signature validators, because those lanes are data-driven schema
   # checks over provisioned index data (no fixture or symbol name is
-  # hardcoded there).  The one-pinned-case policy for the pointer
+  # hardcoded there).  The two-pinned-case policy for the pointer
   # shape lives here, at the provisioning authority that owns the
   # allowlist data: the total count of symbols carrying the exact
-  # pinned shape across all provisioned entries must be at most one.
-  # The count matches the shape text only -- no imageStem, source or
-  # symbol name is compared -- so a second pointer case refuses at
-  # eval time whatever it is called, while every scalar shape keeps
-  # its existing data-driven admission.  Hash-pinned sources, the
-  # ABI probe binding the actual C definition to
-  # ``uint8_t (*)(uint8_t *)``, and each consumer's exact
-  # sha/symbol/signature revalidation remain the other gates.
+  # pinned shape across all provisioned entries must be at most two,
+  # each pointer-carrying entry must carry exactly one such symbol,
+  # and when two cases are present they must be independently
+  # selectable -- distinct image stems, distinct .c basenames and
+  # distinct .c hashes -- while naming the same symbol, so an
+  # unrelated symbol, a duplicated identity or a cross-paired
+  # name/hash refuses at eval time whatever the entries are called,
+  # while every scalar shape keeps its existing data-driven
+  # admission.  Hash-pinned sources, the ABI probe binding the
+  # actual C definition to ``uint8_t (*)(uint8_t *)``, and each
+  # consumer's exact sha/symbol/signature revalidation (plus the
+  # global image/.c-name/image-sha uniqueness downstream) remain
+  # the other gates.
+  pointerSymbolsOf = entry:
+    lib.filter (s: entry.symbols.${s} == pinnedPointerSig) (builtins.attrNames entry.symbols);
+  pointerEntriesOf = entries:
+    lib.filter (entry: pointerSymbolsOf entry != [ ]) entries;
+  pointerCSourceOf = entry:
+    builtins.head (lib.filter (n: lib.hasSuffix ".c" n) (builtins.attrNames entry.sources));
   pinnedPointerCaseCount = entries:
     builtins.foldl' (n: entry: n + builtins.foldl'
       (m: s: m + (if entry.symbols.${s} == pinnedPointerSig then 1 else 0))
       0 (builtins.attrNames entry.symbols)) 0 entries;
   checkedPinnedPointerCases = entries:
-    if pinnedPointerCaseCount entries <= 1 then entries
-    else throw "pixel-c-companions: refusing more than one 'uint8*->uint8' entry in provisioned allowlist data: the exact pinned pointer case is single by provisioning policy (counted over the data by shape text only; no fixture or symbol name is matched)";
+    let
+      ptrs = pointerEntriesOf entries;
+      count = pinnedPointerCaseCount entries;
+      distinct = values: lib.length (lib.unique values) == lib.length values;
+      pairOk = count < 2 || (
+        distinct (map (entry: entry.imageStem) ptrs)
+        && distinct (map pointerCSourceOf ptrs)
+        && distinct (map (entry: entry.sources.${pointerCSourceOf entry}) ptrs)
+        && lib.all (entry: builtins.head (pointerSymbolsOf entry)
+          == builtins.head (pointerSymbolsOf (builtins.head ptrs))) ptrs);
+    in
+    if count <= 2
+      && lib.all (entry: lib.length (pointerSymbolsOf entry) == 1) ptrs
+      && pairOk
+    then entries
+    else throw "pixel-c-companions: refusing provisioned 'uint8*->uint8' pointer cases outside the two pinned cases: at most two entries, exactly one such symbol per entry, and a pair must have distinct image stems, .c basenames and .c hashes while naming the same symbol (counted over the data by shape and identity only; no fixture name is matched)";
   # Note [Probe tables follow the signature grammar, never headers]:
   # a void result is the legacy grammar and always probes through the
   # signed cTypes/cSizes spellings (including int64->"signed long", so a
@@ -439,7 +485,13 @@ let
       } > "$stage/probe-${symbol}.c"
       $CC -std=c11 -Wall -Wextra -Werror=incompatible-pointer-types -Werror=implicit-function-declaration -fsyntax-only -I"$stage" "$stage/probe-${symbol}.c"
     '') (lib.attrNames entry.symbols)}
-    $CC -std=c11 -O2 -fPIC -Wall -Wextra -Werror=incompatible-pointer-types -Werror=implicit-function-declaration ${if stdenv.hostPlatform.isDarwin then "-dynamiclib -install_name @rpath/${entry.image} -Wl,-undefined,error" else "-shared -Wl,--no-undefined"} -I"$stage" -o "$out/${entry.image}" "$stage/${entry.cSource}"
+    # Each image embeds its own basename (Darwin -install_name above,
+    # Linux -soname): the two pinned pointer sources differ only by
+    # a comment, so without it their Linux images could be
+    # byte-identical and the downstream duplicate-image-sha256
+    # refusal would poison the whole manifest.  Genuinely identical
+    # images under one basename still refuse downstream.
+    $CC -std=c11 -O2 -fPIC -Wall -Wextra -Werror=incompatible-pointer-types -Werror=implicit-function-declaration ${if stdenv.hostPlatform.isDarwin then "-dynamiclib -install_name @rpath/${entry.image} -Wl,-undefined,error" else "-shared -Wl,-soname,${entry.image} -Wl,--no-undefined"} -I"$stage" -o "$out/${entry.image}" "$stage/${entry.cSource}"
   '';
 
   # -- Post-fixup fragment: hash the final (stripped/re-signed) image --

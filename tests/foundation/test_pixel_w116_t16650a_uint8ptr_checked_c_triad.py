@@ -13,13 +13,15 @@ only integral/void tokens, so the fixture's exact shape
 even had it been declared.  Positive (+): the exact pinned upstream
 T16650a_c.c is declared hash-pinned under the sole exact pointer
 signature ``uint8*->uint8`` and binds through the real Python
-validator, and the full twelve-library allowlist still parses
+validator, and the full thirteen-library allowlist still parses
 canonically.  Negative (-): every other pointer spelling (``void**``,
 bare ``addr``, ``uint8*`` at any other arity/position/result, other
-pointees), the sibling fixtures deliberate left undeclared
-(UnliftedNewtypesByteArrayOffset_c.c, T16650b_c.c), a manifest
-carrying a ``void**`` entry (poisons parse_index fail-closed), and
-tampered staged sources all refuse.
+pointees), the sibling fixture deliberately left undeclared
+(T16650b_c.c), a manifest carrying a ``void**`` entry (poisons
+parse_index fail-closed), and tampered staged sources all refuse.
+The sibling UnliftedNewtypesByteArrayOffset_c.c is declared as the
+second pinned case of the same shape by its own triad
+(test_pixel_unlifted_bytearray_offset_checked_c_triad.py).
 
 Scope note: this lane owns only the Python/Nix producer+validator
 side.  The Haskell lowering and Java RTS lanes admit the same exact
@@ -34,11 +36,13 @@ Haskell and Nix ``checkedSig`` is shape-only over provisioned data
 -- no fixture or symbol name is matched, so a synthetic second
 pointer entry with distinct stem/symbol/source validates in the
 Python lane by design and still refuses on tampered bytes.  The
-single pinned pointer case is instead enforced name-free at Nix
-provisioning time by counting that exact shape over the allowlist
-data (``checkedPinnedPointerCases``); two such cases -- in two
-entries or two symbols of one entry -- refuse at eval time
-whatever they are called.
+two pinned pointer cases are instead enforced name-free at Nix
+provisioning time over the allowlist data
+(``checkedPinnedPointerCases``): at most two cases, exactly one
+such symbol per entry, and a pair must have distinct stems, .c
+names and .c hashes while naming the same symbol; a third case,
+two symbols in one entry, an unrelated symbol or a duplicated
+identity refuses at eval time whatever they are called.
 """
 from __future__ import annotations
 import hashlib, importlib.util, json, os, re, shutil, subprocess, tempfile, unittest
@@ -92,6 +96,8 @@ _STUB_LIB = """
   lib = {
     splitString = sep: s: builtins.filter builtins.isString (builtins.split sep s);
     hasAttr = builtins.hasAttr;
+    hasSuffix = suffix: s: builtins.substring (builtins.stringLength s - builtins.stringLength suffix) (builtins.stringLength suffix) s == suffix;
+    filter = builtins.filter;
     length = builtins.length;
     all = pred: list: builtins.foldl' (acc: x: acc && pred x) true list;
     optional = cond: v: if cond then [ v ] else [ ];\n    unique = list: builtins.foldl' (acc: x: if builtins.elem x acc then acc else acc ++ [ x ]) [ ] list;
@@ -102,18 +108,28 @@ def _nix_pointer_case_counts():
     start = NIX.index("  cTypes = {")
     logic = NIX[start:NIX.index("  checkedSource")]
     expr = ("let\n" + _STUB_LIB + logic + """
+  pair = sym: stem: cname: chash: { imageStem = stem;
+    sources = { "${cname}" = chash; }; symbols = { "${sym}" = "uint8*->uint8"; }; };
   cases = {
     none = [ { symbols = { f = "int64->int64"; }; } ];
     one = [ { symbols = { synthetic_head = "uint8*->uint8"; }; } ];
-    two_entries = [ { symbols = { synthetic_head = "uint8*->uint8"; }; }
-                    { symbols = { other_head = "uint8*->uint8"; }; } ];
+    valid_pair = [ (pair "head_bytearray" "a_c" "a_c.c" "hash-a")
+                   (pair "head_bytearray" "b_c" "b_c.c" "hash-b") ];
+    two_entries = [ (pair "synthetic_head" "a_c" "a_c.c" "hash-a")
+                    (pair "other_head" "b_c" "b_c.c" "hash-b") ];
+    dup_pair = [ (pair "head_bytearray" "a_c" "a_c.c" "hash-a")
+                 (pair "head_bytearray" "a_c" "a_c.c" "hash-a") ];
+    three = [ (pair "head_bytearray" "a_c" "a_c.c" "hash-a")
+              (pair "head_bytearray" "b_c" "b_c.c" "hash-b")
+              (pair "head_bytearray" "c_c" "c_c.c" "hash-c") ];
     two_symbols = [ { symbols = { a = "uint8*->uint8"; b = "uint8*->uint8"; }; } ];
   };
   run = name: let r = builtins.tryEval (checkedPinnedPointerCases cases.${name});
               in { success = r.success;
                    length = if r.success then builtins.length r.value else 0; };
-in { none = run "none"; one = run "one";
-     two_entries = run "two_entries"; two_symbols = run "two_symbols";
+in { none = run "none"; one = run "one"; valid_pair = run "valid_pair";
+     two_entries = run "two_entries"; dup_pair = run "dup_pair";
+     three = run "three"; two_symbols = run "two_symbols";
      count_none = pinnedPointerCaseCount cases.none;
      count_one = pinnedPointerCaseCount cases.one;
      count_two = pinnedPointerCaseCount cases.two_entries; }
@@ -164,9 +180,9 @@ class T16650aPointerTest(unittest.TestCase):
             with self.subTest(sig=sig):
                 self.assertEqual(CC.validate_signature(sig), sig)
         stems = re.findall(r'imageStem = "([^"]+)"', NIX)
-        self.assertEqual(stems[-1], "T16650a_c")
+        self.assertEqual(stems[-2:], ["T16650a_c", "UnliftedNewtypesByteArrayOffset_c"])
         libs, _ = _libraries(stems)
-        self.assertEqual(len(libs), 12)
+        self.assertEqual(len(libs), 13)
     def test_negative_pointer_spellings_refused(self):
         for sig in ("void**->uint8", "addr->uint8", "uint8*->void",
                     "uint8*->uint16", "uint8*->int8", "uint16*->uint16",
@@ -180,9 +196,9 @@ class T16650aPointerTest(unittest.TestCase):
         libs, _ = _libraries(re.findall(r'imageStem = "([^"]+)"', NIX))
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
-            # One pinned case only: the erased-newtype sibling and
-            # the void** fixture are not declared by this slice.
-            for name in ("UnliftedNewtypesByteArrayOffset_c.c", "T16650b_c.c"):
+            # The void** fixture stays undeclared; the erased-newtype
+            # sibling is declared by its own triad (see module doc).
+            for name in ("T16650b_c.c",):
                 Path(name).write_bytes(T16650A_C)
                 with self.subTest(name=name), self.assertRaisesRegex(
                         CC.CheckedCError, "not a manifest-declared"):
@@ -235,22 +251,26 @@ class T16650aPointerTest(unittest.TestCase):
                 CC.binding_for_libraries(libs, "synthetic_ptr_c.c")
     @unittest.skipUnless(shutil.which("nix-instantiate"), "nix-instantiate unavailable")
     def test_regression_second_pointer_case_refuses_at_nix_provisioning(self):
-        # creview126 #4 regression (pre-fix: a second uint8*->uint8
-        # entry evaluated cleanly): at Nix provisioning the exact
-        # pinned shape is counted over allowlist data name-free --
-        # zero/one cases pass unchanged, two cases (two entries or
-        # two symbols in one entry) throw whatever they are called.
+        # creview126 #4 regression, as extended for the second pinned
+        # case: at Nix provisioning the exact pinned shape is
+        # counted over allowlist data name-free -- zero/one cases and
+        # one valid independently-selectable pair pass, while an
+        # unrelated-symbol pair, a duplicated identity, a third case
+        # and two symbols in one entry throw whatever they are called.
         out = _nix_pointer_case_counts()
         self.assertEqual(out["none"], {"success": True, "length": 1})
         self.assertEqual(out["one"], {"success": True, "length": 1})
+        self.assertEqual(out["valid_pair"], {"success": True, "length": 2})
         self.assertFalse(out["two_entries"]["success"])
+        self.assertFalse(out["dup_pair"]["success"])
+        self.assertFalse(out["three"]["success"])
         self.assertFalse(out["two_symbols"]["success"])
         self.assertEqual(out["count_none"], 0)
         self.assertEqual(out["count_one"], 1)
         self.assertEqual(out["count_two"], 2)
-        # The provisioned allowlist itself carries the single case
-        # and the guard is wired into library construction.
+        # The provisioned allowlist itself carries the two pinned
+        # cases and the guard is wired into library construction.
         self.assertIn("checkedPinnedPointerCases rawLibraries", NIX)
-        self.assertEqual(NIX.count('"head_bytearray" = "uint8*->uint8"'), 1)
+        self.assertEqual(NIX.count('"head_bytearray" = "uint8*->uint8"'), 2)
 if __name__ == "__main__":
     unittest.main()
