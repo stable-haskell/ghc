@@ -332,6 +332,13 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
     # same-unit; GHCi.BinaryArray batches with the trio).
     "ghci-9.14",
+    # The eight-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
+    # GHC_COMPILER_CLOSURE_MODULES below): FastString imports the
+    # FastMutInt/Misc/Panic.Plain rows, StringBuffer and Ppr import
+    # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString
+    # and Ppr imports BufHandle, so the subset compiles as one batch
+    # for self-consistent same-unit interface hashes.
+    "ghc-9.14",
 })
 
 # Per-unit optimization flags, mirroring the package's own library build
@@ -899,6 +906,9 @@ PINNED_9141_PROCESS_SOURCE = Path(
 # profile their acceptable registration version is the .1 bump.
 _GHC_VERSIONED_PACKAGES: frozenset[str] = frozenset({
     "ghc-boot", "ghc-boot-th", "ghc-heap", "ghc-experimental", "ghci",
+    # The ghc-9.14 compiler-library subset tracks the release version
+    # exactly like ghci-9.14 above (9.14 -> 9.14.1 profile).
+    "ghc",
 })
 _GHC_VERSION_BUMP_9141 = {"9.14": "9.14.1", "9.1400.0": "9.1401.0"}
 _CAPTURE_LIBDIR_ENV = "GHC_JVM_CAPTURE_LIBDIR"
@@ -1233,6 +1243,21 @@ def unified_producer_fingerprint(exe: Path | None,
     digest.update(_sha256_file(PINNED_GHC).encode("ascii")
                   if PINNED_GHC.is_file() else b"absent")
     digest.update(b"\0")
+    # These Haskell sources live outside the oracle libdir. Hash the
+    # same paths the producer uses, including absence, so changing or
+    # losing either input invalidates an otherwise reusable full stamp.
+    for root, modules in (
+        (_ghc_compiler_global_autogen_dir(), GHC_COMPILER_GENERATED_DEPENDENCIES),
+        (_ghc_boot_generated_build_dir(), GHC_BOOT_GENERATED_MODULES),
+    ):
+        for module in sorted(modules):
+            src = root / (module.replace(".", "/") + ".hs")
+            digest.update(b"generated-source\0")
+            digest.update(os.fsencode(src))
+            digest.update(b"\0")
+            digest.update(_sha256_file(src).encode("ascii")
+                          if src.is_file() else b"absent")
+            digest.update(b"\0")
     digest.update(b"ghc-libdir\0")
     digest.update(str(lib).encode("utf-8"))
     digest.update(b"\0")
@@ -1533,6 +1558,10 @@ def _oot_generated_includes(unit_id: str) -> list[str]:
         if cand.is_dir() and str(cand) not in seen:
             seen.add(str(cand)); out.append(str(cand))
 
+    if unit_id == GHC_COMPILER_UNIT:
+        # compiler/ghc.cabal.in uses Include-Dirs: . for Unique.h.
+        # Keep this search root local to the compiler library.
+        _add(PINNED_SOURCE / "compiler")
     for lib in sorted((oracle / "lib").glob("*")):
         for cand in sorted(lib.glob(unit_id + "*")):
             _add(cand / "include")
@@ -1809,6 +1838,173 @@ def _ghc_internal_recipe() -> dict[str, str] | None:
 
 GHC_HEAP_UNIT = "ghc-heap-9.14"
 
+# ghc-9.14 compiler-library subset: exactly the eight modules in
+# GHC_COMPILER_CLOSURE_MODULES may be spec'd / emitted; every other
+# compiler/ module stays deferred fail-closed
+# (deferred_closure_offenders). The eight are plain pinned-tree `.hs`
+# under `compiler/` (none is Hadrian/generated), but they are NOT
+# import-closed: same-unit imports outside the set (GHC.Prelude.Basic,
+# GHC.Utils.Constants, ...) resolve at batch-compile time only, from
+# pinned sources under `-i compiler/` or installed `.hi` files, never
+# as closure documents. One of those compile-time-only imports is
+# generated: GHC.Utils.Panic.Plain imports GHC.Settings.Config, which
+# has no pinned-tree `.hs` -- it exists only as the oracle's
+# Hadrian-generated `global-autogen/GHC/Settings/Config.hs`. Without
+# that generated source root on the batch `-i` path the frontend
+# refuses Panic.Plain and, transitively, every importer (all but
+# FastMutInt were refused on the 8332576fd producer run). The wiring
+# below admits exactly that one generated dependency, as a source
+# search root only: Settings.Config is never spec'd or emitted here,
+# and a missing generated source fails the batch closed (the caller
+# records the spec skipped and withholds the stamp) rather than
+# pretending an unresolved module can work. Settings.Config
+# re-exports module GHC.Version wholly, so importers of either name
+# (Panic.Plain's `cProjectVersion`) resolve to the defining
+# ghc-boot-9.14 documents spec'd in the ghc-boot batch below
+# (GHC_BOOT_UNIT wiring): without them the closure-archive
+# lowering refuses the external `GHC.Version.cProjectVersion`
+# (ghc-boot-9.14) as unknown.
+GHC_COMPILER_UNIT = "ghc-9.14"
+GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
+    "GHC.SysTools.Ar",
+    "GHC.Data.FastMutInt",
+    "GHC.Data.FastString",
+    "GHC.Data.StringBuffer",
+    "GHC.Utils.Misc",
+    "GHC.Utils.Panic.Plain",
+    "GHC.Utils.BufHandle",
+    "GHC.Utils.Ppr",
+})
+
+# Compile-time-only generated dependencies of the eight-module subset:
+# modules with no pinned-tree `.hs` that the subset's transitive
+# same-unit imports actually reach (measured from the pinned sources:
+# Panic.Plain -> GHC.Settings.Config; no other global-autogen module
+# is reached). Admission is by name here and by source-root flag in
+# `_compiler_autogen_flags`; listing a module here never specs it.
+GHC_COMPILER_GENERATED_DEPENDENCIES: frozenset[str] = frozenset({
+    "GHC.Settings.Config",
+})
+
+
+def _ghc_compiler_global_autogen_dir(
+    oracle_root: Path | None = None,
+) -> Path:
+    """Oracle Hadrian `global-autogen` dir holding Settings.Config.hs."""
+    root = PINNED_GHC.parent.parent if oracle_root is None else Path(oracle_root)
+    return (root / "stage2/build/host/aarch64-apple-darwin"
+            / "ghc-9.14/build/global-autogen")
+
+
+def _ghc_compiler_missing_generated(
+    modules, oracle_root: Path | None = None,
+) -> list[str]:
+    """Admitted generated dependencies whose derived `.hs` is absent."""
+    gen = _ghc_compiler_global_autogen_dir(oracle_root)
+    return sorted(
+        m for m in modules if m in GHC_COMPILER_GENERATED_DEPENDENCIES
+        and not (gen / (m.replace(".", "/") + ".hs")).is_file())
+
+
+def _compiler_autogen_flags(
+    unit_id: str, oracle_root: Path | None = None,
+) -> list[str]:
+    """`-i` flag for the compiler unit's generated source root.
+
+    Only `ghc-9.14` gets the flag, and only when every admitted
+    generated dependency is present under the oracle's global-autogen
+    dir; a missing generated source raises ``ValueError`` (a producer
+    refusal for the batch caller) so no partial spec set is stamped.
+    Every other unit returns no flags.
+    """
+    if unit_id != GHC_COMPILER_UNIT:
+        return []
+    missing = _ghc_compiler_missing_generated(
+        GHC_COMPILER_GENERATED_DEPENDENCIES, oracle_root)
+    if missing:
+        raise ValueError(
+            "build_testsuite_closure: %s needs generated source for %s "
+            "under %s (Hadrian-generated, no pinned-tree `.hs`); "
+            "refusing to compile the subset without it"
+            % (unit_id, ", ".join(missing),
+               _ghc_compiler_global_autogen_dir(oracle_root)))
+    return [f"-i{_ghc_compiler_global_autogen_dir(oracle_root)}"]
+
+
+# ghc-boot-9.14 providers for GHC.Settings.Config's re-exported
+# GHC.Version: the pinned-tree `libraries/ghc-boot/GHC/Version.hs`
+# defines cProjectVersion etc. over `PackageInfo_ghc_boot.version`.
+# PackageInfo_ghc_boot is the hidden Cabal-autogen module of the
+# pinned ghc-boot-9.14.conf (no pinned-tree `.hs`); its derived
+# `.hs` is read verbatim from the pinned oracle's autogen dir,
+# never synthesized, exactly like Settings.Config above.
+GHC_BOOT_UNIT = "ghc-boot-9.14"
+GHC_BOOT_GENERATED_MODULES: frozenset[str] = frozenset({
+    "PackageInfo_ghc_boot",
+})
+
+
+def _ghc_boot_generated_build_dir(
+    oracle_root: Path | None = None,
+) -> Path:
+    """Derived oracle autogen dir holding PackageInfo_ghc_boot.hs."""
+    root = PINNED_GHC.parent.parent if oracle_root is None else Path(oracle_root)
+    return (root / "stage2/build/host/aarch64-apple-darwin"
+            / "ghc-boot-9.14/build/autogen")
+
+
+def _ghc_boot_missing_generated(
+    modules, oracle_root: Path | None = None,
+) -> list[str]:
+    """Generated ghc-boot modules whose derived `.hs` is absent."""
+    gen = _ghc_boot_generated_build_dir(oracle_root)
+    return sorted(
+        m for m in modules if m in GHC_BOOT_GENERATED_MODULES
+        and not (gen / (m.replace(".", "/") + ".hs")).is_file())
+
+
+def _batch_autogen_flags(unit_id: str, modules: set[str]) -> list[str]:
+    """Use generated roots only for targets whose import closure needs them.
+
+    In the pinned compiler subset only Ar and FastMutInt are independent
+    of Panic.Plain and its Config import. A newly admitted compiler target
+    conservatively requires Config. Per-module retries can still produce
+    the independent targets if generation is incomplete.
+    """
+    if (unit_id == GHC_COMPILER_UNIT
+            and modules - {"GHC.SysTools.Ar", "GHC.Data.FastMutInt"}):
+        return _compiler_autogen_flags(unit_id)
+    if (unit_id == GHC_BOOT_UNIT
+            and ("GHC.Version" in modules or modules & GHC_BOOT_GENERATED_MODULES)):
+        return _ghc_boot_autogen_flags(unit_id)
+    return []
+
+
+def _ghc_boot_autogen_flags(
+    unit_id: str, oracle_root: Path | None = None,
+) -> list[str]:
+    """`-i` flag for the ghc-boot unit's generated source root.
+
+    Only `ghc-boot-9.14` gets the flag, and only when the admitted
+    generated PackageInfo source is present; a missing generated
+    source raises ``ValueError`` (a producer refusal for the batch
+    caller) so no partial spec set is stamped. Every other unit
+    returns no flags.
+    """
+    if unit_id != GHC_BOOT_UNIT:
+        return []
+    missing = _ghc_boot_missing_generated(
+        GHC_BOOT_GENERATED_MODULES, oracle_root)
+    if missing:
+        raise ValueError(
+            "build_testsuite_closure: %s needs generated source for %s "
+            "under %s (Cabal-autogen, no pinned-tree `.hs`); "
+            "refusing to compile GHC.Version without it"
+            % (unit_id, ", ".join(missing),
+               _ghc_boot_generated_build_dir(oracle_root)))
+    return [f"-i{_ghc_boot_generated_build_dir(oracle_root)}"]
+
+
 TH_UNIT = "template-haskell-2.24.0.0"
 
 # template-haskell's cabal `other-modules` are the vendored filepath
@@ -1887,11 +2083,17 @@ def _in_tree_module_source(
     ghc-heap's five generated modules resolve to the pinned oracle's
     derived `.hs` (never the pinned-tree `.hsc`, which the frontend
     cannot read); a missing generated source returns ``None`` so the
-    caller fails closed instead of stamping a partial batch. All other
+    caller fails closed instead of stamping a partial batch. The
+    same routing admits ghc-boot's Cabal-autogen
+    PackageInfo_ghc_boot (GHC.Version's `version` dep). All other
     modules (incl. heap's plain `.hs` set) resolve under `src_root`.
     """
     if unit_id == GHC_HEAP_UNIT and mod_name in GHC_HEAP_GENERATED_MODULES:
         cand = (_ghc_heap_generated_build_dir(oracle_root)
+                / (mod_name.replace(".", "/") + ".hs"))
+        return cand if cand.is_file() else None
+    if unit_id == GHC_BOOT_UNIT and mod_name in GHC_BOOT_GENERATED_MODULES:
+        cand = (_ghc_boot_generated_build_dir(oracle_root)
                 / (mod_name.replace(".", "/") + ".hs"))
         return cand if cand.is_file() else None
     if unit_id == TH_UNIT and mod_name in TH_VENDORED_MODULES:
@@ -1915,9 +2117,15 @@ def _heap_cpp_flags(unit_id: str) -> list[str]:
 def _plain_flags(unit_id: str) -> list[str]:
     """Per-unit default flags from the pinned `.cabal` files.
 
-    Every package defaults to Haskell2010; base and ghc-heap additionally
-    default to NoImplicitPrelude (ghc-heap cabal `default-extensions`).
+    The compiler sources rely on compiler/ghc.cabal.in's language
+    edition and implicit extensions (Default-Language: GHC2021 plus
+    NoImplicitPrelude/MonoLocalBinds default-extensions). Keep those
+    settings local to that unit; every other package defaults to
+    Haskell2010, with base and ghc-heap additionally getting
+    NoImplicitPrelude (their cabal `default-extensions`).
     """
+    if unit_id == GHC_COMPILER_UNIT:
+        return ["-XGHC2021", "-XNoImplicitPrelude", "-XMonoLocalBinds"]
     flags = ["-XHaskell2010"]
     if unit_id in ("base-4.22.0.0", GHC_HEAP_UNIT):
         flags.append("-XNoImplicitPrelude")
@@ -2164,6 +2372,20 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # Pinned source imports only Prelude/Control.DeepSeq/Data.Binary/
     # GHC.Generics/Data.List, all already provided.
     ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq"),
+    # GHC.Version + its autogen dep: GHC.Settings.Config (compile-time
+    # only for the eight-module subset) re-exports module GHC.Version
+    # wholly, so Panic.Plain records an external
+    # GHC.Version.cProjectVersion (ghc-boot-9.14) that no spec defined
+    # and closure-archive lowering refused it as unknown. The
+    # pinned-tree Version.hs defines cProjectVersion over
+    # PackageInfo_ghc_boot.version; the Cabal-autogen PackageInfo
+    # source rides the oracle autogen dir via `_in_tree_module_source`
+    # (hidden module, pinned ghc-boot-9.14.conf), never synthesized.
+    # Version.hs imports only PackageInfo_ghc_boot (same batch) and
+    # base Data.List/Data.Maybe/Data.Version; PackageInfo imports
+    # only Data.Version/Prelude. Ordinary ghc-boot rows above stay.
+    ("ghc-boot-9.14_GHC.Version.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Version"),
+    ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "PackageInfo_ghc_boot"),
     # ghc-boot-th-9.14 (in-tree batch, w297): the exposed TH universe the
     # jar builder already names as ref-docs (BOOT_TH_STEMS/PEER), now with
     # closure specs so documents materialize (GHC.Boot.TH.Ppr etc. ~71x
@@ -2229,10 +2451,29 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghci-9.14_GHCi.BreakArray.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.BreakArray"),
     ("ghci-9.14_GHCi.ResolvedBCO.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.ResolvedBCO"),
     ("ghci-9.14_GHCi.BinaryArray.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.BinaryArray"),
-    # Note: compiler-library (`ghc-9.14`) modules such as GHC.Parser.String
-    # require build-generated CPP includes (Unique.h, primop-*.hs-incl) absent
-    # in out-of-tree -XHaskell2010 compiles, so never spec `compiler/` modules here.
-    # Enforced fail-closed by DEFERRED_CLOSURE_UNITS (w303).
+    # ghc-9.14 compiler-library subset (in-tree batch, exactly
+    # GHC_COMPILER_CLOSURE_MODULES): plain pinned-tree `.hs` modules,
+    # NOT import-closed -- same-unit imports outside the set resolve
+    # compile-time only (pinned `-i compiler/` sources / installed
+    # `.hi`), and Panic.Plain's generated GHC.Settings.Config import
+    # resolves from the oracle global-autogen root
+    # (`_compiler_autogen_flags`, fail-closed when absent), never as
+    # an emitted spec. They carry CPP only behind LANGUAGE CPP
+    # pragmas, so no blanket `-cpp` rides here -- forcing it
+    # interprets `#include` examples in comments of other compiler
+    # modules; the compiler include dir (Unique.h, per ghc.cabal.in
+    # Include-Dirs: .) resolves via `_oot_generated_includes`. Every
+    # other ghc-9.14 module (e.g.
+    # GHC.Parser.String, needing build-generated primop-*.hs-incl)
+    # stays deferred fail-closed by DEFERRED_CLOSURE_UNITS (w303).
+    ("ghc-9.14_GHC.Data.FastMutInt.jstg.json", "ghc-9.14", "compiler", "GHC.Data.FastMutInt"),
+    ("ghc-9.14_GHC.Utils.Panic.Plain.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Panic.Plain"),
+    ("ghc-9.14_GHC.Utils.Misc.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Misc"),
+    ("ghc-9.14_GHC.Data.FastString.jstg.json", "ghc-9.14", "compiler", "GHC.Data.FastString"),
+    ("ghc-9.14_GHC.Data.StringBuffer.jstg.json", "ghc-9.14", "compiler", "GHC.Data.StringBuffer"),
+    ("ghc-9.14_GHC.Utils.BufHandle.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.BufHandle"),
+    ("ghc-9.14_GHC.Utils.Ppr.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Ppr"),
+    ("ghc-9.14_GHC.SysTools.Ar.jstg.json", "ghc-9.14", "compiler", "GHC.SysTools.Ar"),
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -2762,14 +3003,16 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # Note [w303 deferred closure identities]: two refused groups stay
 # out of CLOSURE_SPECS until their real blockers land, and the gate
 # below refuses any spec row naming them (fail closed, no stubs):
-# (1) the compiler library unit ``ghc-9.14`` -- the HIE/API tests
-# (HieQueries, T11579, unboxedsums_unit_tests, ...) import
-# ``compiler/`` modules (GHC.Types.Name, GHC.Data.FastString,
-# GHC.Iface.Ext.Types, GHC.Types.Unique, ...) whose sources need
-# build-generated CPP includes (Unique.h, primop-*.hs-incl) absent
-# in out-of-tree -XHaskell2010 compiles, plus the whole compiler
-# import graph; no pure ghc-boot subset provides them (ghc-boot's
-# only refused leaf, GHC.Data.SizedSeq, is already spec'd above).
+# (1) the compiler library unit ``ghc-9.14`` outside the exact
+# eight-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
+# tests (HieQueries, T11579, unboxedsums_unit_tests, ...) import
+# ``compiler/`` modules (GHC.Types.Name, GHC.Iface.Ext.Types,
+# GHC.Types.Unique, ...) whose sources need build-generated CPP
+# includes (primop-*.hs-incl) absent in out-of-tree compiles, plus
+# the whole compiler import graph; no pure ghc-boot subset provides
+# them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
+# spec'd above). The eight subset modules are exempted by name only;
+# any other ghc-9.14 spec row offends.
 # (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
 # defining modules are .hsc sources issuing ccalls
 # (getRTSStatsEnabled, getRTSStats) that production JVM lowering
@@ -2792,11 +3035,16 @@ def deferred_closure_offenders(specs=None) -> list:
     Defaults to the real ``CLOSURE_SPECS`` (must stay empty); tests
     pass synthetic rows to prove the gate fires. A lone Stats facade
     or defining module offends on its own -- pairing cannot launder
-    an unsupported ccall lowering.
+    an unsupported ccall lowering. A ghc-9.14 row offends unless its
+    module is in ``GHC_COMPILER_CLOSURE_MODULES`` (the exact subset).
     """
     rows = CLOSURE_SPECS if specs is None else specs
     return [s for s in rows
-            if s[1] in DEFERRED_CLOSURE_UNITS
+            if (s[1] in DEFERRED_CLOSURE_UNITS
+                and not (s[1] == GHC_COMPILER_UNIT
+                         and s[3] in GHC_COMPILER_CLOSURE_MODULES))
+            or s[3] in GHC_COMPILER_GENERATED_DEPENDENCIES
+            or (s[3] in GHC_BOOT_GENERATED_MODULES and s[1] != GHC_BOOT_UNIT)
             or (s[1], s[3]) in DEFERRED_CLOSURE_MODULES]
 
 
@@ -3581,9 +3829,16 @@ def ensure_testsuite_closure(build: Path | None = None,
                     # skipped and the stamp gate withholds the stamp),
                     # never fall back to the unreadable `.hsc` or stamp
                     # a partial batch as valid.
+                    gen_dir = (
+                        _ghc_heap_generated_build_dir()
+                        if unit_id == GHC_HEAP_UNIT else
+                        _ghc_boot_generated_build_dir()
+                        if unit_id == GHC_BOOT_UNIT else
+                        _ghc_compiler_global_autogen_dir()
+                        if unit_id == GHC_COMPILER_UNIT else src_dir)
                     detail = (
-                        "ghc-heap generated source missing for %s under %s"
-                        % (mod_name, _ghc_heap_generated_build_dir()))
+                        "%s generated source missing for %s under %s"
+                        % (unit_id, mod_name, gen_dir))
                     print("build_testsuite_closure: %s" % detail,
                           file=sys.stderr)
                     raise subprocess.CalledProcessError(127, detail)
@@ -3596,6 +3851,7 @@ def ensure_testsuite_closure(build: Path | None = None,
             # root (cabal hs-source-dirs), like heap's generated dir.
             th_i = ([f"-i{Path(src_dir) / 'vendored-filepath'}"]
                     if unit_id == TH_UNIT else [])
+            autogen = _batch_autogen_flags(unit_id, {spec[3] for spec in batch})
             stage_dir = _new_stage()
             batch_argv = [
                 str(frontend),
@@ -3611,6 +3867,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                 *_heap_cpp_flags(unit_id),
                 *heap_i,
                 *th_i,
+                *autogen,
                 f"-i{src_dir}",
                 *[f"-I{inc}" for inc in _oot_generated_includes(unit_id)],
                 "-outputdir", str(obj_dir),
@@ -3697,6 +3954,21 @@ def ensure_testsuite_closure(build: Path | None = None,
                         "%s (%s): generated source missing for %s under %s"
                         % (out_name, unit_id, mod_name,
                            _ghc_heap_generated_build_dir()))
+                continue
+            # Same fail-closed routing for ghc-boot's autogen
+            # PackageInfo_ghc_boot (GHC.Version's `version` dep; no
+            # pinned-tree `.hs` exists).
+            if (unit_id == GHC_BOOT_UNIT
+                    and mod_name in GHC_BOOT_GENERATED_MODULES):
+                if _in_tree_module_source(unit_id, src_root, mod_name) is not None:
+                    in_tree_batches.setdefault(unit_id, []).append(
+                        (out_name, unit_id, src_root, mod_name)
+                    )
+                else:
+                    skipped.append(
+                        "%s (%s): generated source missing for %s under %s"
+                        % (out_name, unit_id, mod_name,
+                           _ghc_boot_generated_build_dir()))
                 continue
             hs_path = src_root / (mod_name.replace(".", "/") + ".hs")
             if hs_path.is_file():

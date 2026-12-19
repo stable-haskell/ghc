@@ -9,11 +9,14 @@ determinism001/unboxedsums_unit_tests and ``(ghc-internal,
 GHC.Internal.Stats)`` / ``(base, GHC.Stats)``. Positive (+): the
 InfoProv facade/defining pair stays spec'd once, canary'd and
 source-backed, with its Types dependency boot-covered. Negative (-):
-no ``ghc-9.14`` compiler-library spec (``compiler/`` sources need
-build-generated CPP includes such as Unique.h, absent out-of-tree)
-and no Stats/RTS.Flags spec (``.hsc`` ccalls getRTSStatsEnabled are
-refused by JVM lowering) may enter either builder; the deferred
-gate refuses them fail-closed instead of fabricating stubs.
+no non-allowlisted ``ghc-9.14`` compiler-library spec (only the
+exact eight modules in the compiler subset are spec'd; the rest
+need build-generated CPP includes such as Unique.h, absent
+out-of-tree) and no Stats/RTS.Flags spec (``.hsc`` ccalls
+getRTSStatsEnabled are refused by JVM lowering) may enter either
+builder; the deferred gate refuses them fail-closed instead of
+fabricating stubs. ``GHC.Settings.Config`` is a compile-time-only
+generated dependency of the subset, never an emitted spec.
 """
 from __future__ import annotations
 
@@ -37,6 +40,42 @@ FLAGS_PAIR = [("base-4.22.0.0", "GHC.RTS.Flags"),
               ("ghc-internal", "GHC.Internal.RTS.Flags")]
 GHCI_ROWS = [("ghci-9.14", "libraries/ghci", "GHCi." + leaf) for leaf in
              ("RemoteTypes", "BreakArray", "ResolvedBCO", "BinaryArray")]
+# Exact ghc-9.14 compiler subset (compiler/, in-tree batch) and the
+# exact ghc-boot census: the four baseline rows plus the planned
+# GHC.Version / PackageInfo_ghc_boot pair. Literal tuples, not
+# derived from the table under test.
+GHC_ROWS = {
+    ("ghc-9.14_GHC.Data.FastMutInt.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Data.FastMutInt"),
+    ("ghc-9.14_GHC.Utils.Panic.Plain.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Utils.Panic.Plain"),
+    ("ghc-9.14_GHC.Utils.Misc.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Utils.Misc"),
+    ("ghc-9.14_GHC.Data.FastString.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Data.FastString"),
+    ("ghc-9.14_GHC.Data.StringBuffer.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Data.StringBuffer"),
+    ("ghc-9.14_GHC.Utils.BufHandle.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Utils.BufHandle"),
+    ("ghc-9.14_GHC.Utils.Ppr.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Utils.Ppr"),
+    ("ghc-9.14_GHC.SysTools.Ar.jstg.json", "ghc-9.14", "compiler",
+     "GHC.SysTools.Ar"),
+}
+GHC_BOOT_ROWS = {
+    ("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Utils.Encoding"),
+    ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Utils.Encoding.UTF8"),
+    ("ghc-boot-9.14_GHC.Serialized.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Serialized"),
+    ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Data.SizedSeq"),
+    ("ghc-boot-9.14_GHC.Version.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Version"),
+    ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "PackageInfo_ghc_boot"),
+}
 
 
 def rows_for(unit, module):
@@ -88,9 +127,20 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
         self.assertEqual(closure.DEFERRED_CLOSURE_UNITS, {"ghc-9.14"})
         self.assertEqual(closure.deferred_closure_offenders(), [])
         self.assertEqual(jar.deferred_closure_offenders(), [])
-        # Real specs carry none of the deferred identities.
-        self.assertNotIn("ghc-9.14", {s[1] for s in closure.CLOSURE_SPECS})
-        self.assertNotIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
+        # Real ghc-9.14 specs are exactly the eight-module subset,
+        # built as one in-tree batch; ghc-boot specs are exactly the
+        # four baseline rows plus GHC.Version/PackageInfo_ghc_boot.
+        self.assertEqual(
+            {s for s in closure.CLOSURE_SPECS if s[1] == "ghc-9.14"},
+            GHC_ROWS)
+        self.assertIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
+        self.assertEqual(
+            {s for s in closure.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"},
+            GHC_BOOT_ROWS)
+        # Compile-time-only generated dependency: never emitted.
+        self.assertNotIn(
+            "GHC.Settings.Config",
+            {s[3] for s in closure.CLOSURE_SPECS})
         have = {(s[1], s[3]) for s in closure.CLOSURE_SPECS}
         for pair in (STATS_PAIR, FLAGS_PAIR):
             for ident in pair:
@@ -98,8 +148,10 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
                 self.assertIn(ident, closure.DEFERRED_CLOSURE_MODULES)
 
     def test_negative_synthetic_deferred_specs_flagged(self):
-        fake_ghc = [("ghc-9.14_GHC.Data.FastString.jstg.json", "ghc-9.14",
-                     "compiler", "GHC.Data.FastString")]
+        # Non-allowlisted compiler modules still refuse; the
+        # eight-module exemption is by exact name, not by unit.
+        fake_ghc = [("ghc-9.14_GHC.Types.Name.jstg.json", "ghc-9.14",
+                     "compiler", "GHC.Types.Name")]
         fake_stats = [("GHC.Stats.jstg.json", "base-4.22.0.0",
                        "libraries/base/src", "GHC.Stats"),
                       ("GHC.Internal.Stats.jstg.json", "ghc-internal",
@@ -116,6 +168,10 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
                    if (s[1], s[3]) in INFOPROV_PAIR]
         self.assertEqual(len(genuine), 2)
         self.assertEqual(closure.deferred_closure_offenders(genuine), [])
+        # Genuine allowlisted subset rows are never flagged either.
+        self.assertEqual(
+            closure.deferred_closure_offenders(sorted(GHC_ROWS)), [])
+        self.assertEqual(jar.deferred_closure_offenders(sorted(GHC_ROWS)), [])
 
 
 if __name__ == "__main__":

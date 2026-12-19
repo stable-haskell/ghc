@@ -86,10 +86,35 @@ class W297Units(unittest.TestCase):
         self.assertEqual(len(pairs), len(set(pairs)))
         self.assertNotIn("GHC.Boot.TH.Bogus", jar.W297_EMITTED_TH_STEMS)
         self.assertNotIn("GHC.Parser.String", jar.W297_EMITTED_TH_STEMS)
-        # Compiler-library modules need build-generated headers (Unique.h/primop-*.hs-incl)
-        # absent in out-of-tree -XHaskell2010 closure batches (job-1916 regression).
-        self.assertFalse(any(u == "ghc-9.14" or rel == "compiler"
-                             for _fn, u, rel, _m in btc.CLOSURE_SPECS))
+        # Only the exact eight-module ghc-9.14 subset rides compiler/;
+        # every other compiler-library module (needing build-generated
+        # headers, job-1916 regression) stays unspec'd/deferred.
+        self.assertEqual(
+            {(u, rel, m) for _fn, u, rel, m in btc.CLOSURE_SPECS
+             if u == "ghc-9.14" or rel == "compiler"},
+            {("ghc-9.14", "compiler", m) for m in (
+                "GHC.SysTools.Ar", "GHC.Data.FastMutInt",
+                "GHC.Data.FastString", "GHC.Data.StringBuffer",
+                "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
+                "GHC.Utils.BufHandle", "GHC.Utils.Ppr")})
+        # ghc-boot-9.14 carries exactly the four baseline rows plus
+        # the GHC.Version/PackageInfo_ghc_boot pair (full literal rows).
+        self.assertEqual(
+            {s for s in btc.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"},
+            {("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14",
+              "libraries/ghc-boot", "GHC.Utils.Encoding"),
+             ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json",
+              "ghc-boot-9.14", "libraries/ghc-boot",
+              "GHC.Utils.Encoding.UTF8"),
+             ("ghc-boot-9.14_GHC.Serialized.jstg.json", "ghc-boot-9.14",
+              "libraries/ghc-boot", "GHC.Serialized"),
+             ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14",
+              "libraries/ghc-boot", "GHC.Data.SizedSeq"),
+             ("ghc-boot-9.14_GHC.Version.jstg.json", "ghc-boot-9.14",
+              "libraries/ghc-boot", "GHC.Version"),
+             ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json",
+              "ghc-boot-9.14", "libraries/ghc-boot",
+              "PackageInfo_ghc_boot")})
         # Boot isolation: no *new* spec may reuse a demo-bootlib doc name
         # (pre-existing rows overlap by design; ensure unlinks those).
         boot = Path("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/demo-bootlib/docs")

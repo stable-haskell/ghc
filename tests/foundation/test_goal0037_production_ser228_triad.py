@@ -15,8 +15,10 @@ bogus or traversal module names fail typed shape validation; no
 spec is registered under any other unit.
 Completeness/version evidence: the pinned ghc-boot.cabal.in exposed
 list contains every spec'd module incl. GHC.Serialized (subset, no
-exact-count pinning: further exposed modules may gain specs freely),
-and the pinned oracle's installed .hi files cover GHC.Serialized and
+exact-count pinning: further exposed modules may gain specs freely)
+except the sole autogen/hidden PackageInfo_ghc_boot spec (GHC.Version's
+Cabal-autogen dependency, in other-modules/autogen-modules), and the
+pinned oracle's installed .hi files cover GHC.Serialized and
 each of its base/deepseq imports.
 Public APIs only; no builds.
 """
@@ -33,14 +35,25 @@ SRC = btc.PINNED_SOURCE / "libraries/ghc-boot"
 MOD = "GHC.Serialized"
 SPEC = ("ghc-boot-9.14_GHC.Serialized.jstg.json", UNIT,
         "libraries/ghc-boot", MOD)
+VERSION_SPEC = ("ghc-boot-9.14_GHC.Version.jstg.json", UNIT,
+                "libraries/ghc-boot", "GHC.Version")
+PACKAGEINFO_SPEC = ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json", UNIT,
+                    "libraries/ghc-boot", "PackageInfo_ghc_boot")
 MOD_RE = re.compile(r"^[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*$")
 # Direct positive subset: spec'd ghc-boot modules this slice requires.
 # Subset only (never an exact census): other exposed modules may gain
 # specs when their real dependents need them.
-REQUIRED = {"GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8", MOD}
+REQUIRED = {"GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8", MOD,
+            "GHC.Version", "PackageInfo_ghc_boot"}
 # Pinned GHC.Serialized imports: base (Prelude/Data.*) + deepseq
 # (Control.DeepSeq), each already provided by the pinned oracle.
 IMPORTS = {"Prelude", "Data.Bits", "Data.Word", "Data.Data", "Control.DeepSeq"}
+# Pinned GHC.Version imports: its same-batch autogen dependency
+# PackageInfo_ghc_boot plus base Data.List/Data.Maybe/Data.Version.
+VERSION_IMPORTS = {"PackageInfo_ghc_boot", "Data.List", "Data.Maybe",
+                   "Data.Version", "Prelude"}
+# Cabal-autogen PackageInfo_ghc_boot imports: base only.
+PACKAGEINFO_IMPORTS = {"Data.Version", "Prelude"}
 
 
 def shape_ok(spec):
@@ -105,15 +118,73 @@ class Ser228Test(unittest.TestCase):
         # is pinned-exposed in ghc-boot (full expose evidence, no exact
         # census: further exposed modules may become spec'd freely).
         self.assertTrue(REQUIRED <= speced, sorted(REQUIRED - speced))
-        self.assertTrue(speced <= exposed, sorted(speced - exposed))
+        # The planned pair is spec'd exactly once, verbatim.
+        self.assertEqual(self.specs().count(VERSION_SPEC), 1)
+        self.assertEqual(self.specs().count(PACKAGEINFO_SPEC), 1)
+        # Every spec'd module is pinned-exposed except the sole
+        # autogen/hidden PackageInfo_ghc_boot; GHC.Version is exposed.
+        self.assertIn("GHC.Version", exposed)
+        self.assertNotIn("PackageInfo_ghc_boot", exposed)
+        self.assertEqual(speced - exposed, {"PackageInfo_ghc_boot"})
         oracle = btc.PINNED_GHC.parent.parent
         if oracle.is_dir():
-            want = IMPORTS | {MOD}
+            want = (IMPORTS | {MOD, "GHC.Version", "PackageInfo_ghc_boot"}
+                    | VERSION_IMPORTS | PACKAGEINFO_IMPORTS)
             missing = [m for m in sorted(want) if not list(oracle.glob(
                 "lib/*/*/" + m.replace(".", "/") + ".hi"))]
             self.assertEqual(missing, [], "pinned oracle .hi absent")
         for spec in self.specs():
             self.assertTrue(shape_ok(spec), spec)
+
+    def test_positive_version_packageinfo_deps_and_routing(self):
+        # Regression: Panic.Plain's external GHC.Version.cProjectVersion
+        # was refused as unknown; GHC.Version (pinned-tree) defines it
+        # over PackageInfo_ghc_boot.version (Cabal-autogen, hidden).
+        if not SRC.is_dir():
+            self.skipTest("pinned GHC source absent on this host")
+        def imports_of(text):
+            out = set()
+            for line in text.splitlines():
+                if line.startswith("import "):
+                    parts = line.split()
+                    out.add(parts[2] if parts[1] == "qualified"
+                            else parts[1])
+            return out
+        vsrc = btc._in_tree_module_source(UNIT, SRC, "GHC.Version")
+        self.assertEqual(vsrc, SRC / "GHC" / "Version.hs")
+        self.assertTrue(vsrc.is_file())
+        vtext = vsrc.read_text(encoding="utf-8")
+        self.assertIn("module GHC.Version", vtext)
+        self.assertIn("cProjectVersion", vtext)
+        self.assertEqual(imports_of(vtext), VERSION_IMPORTS)
+        # Autogen/hidden in the pinned cabal: not exposed, listed
+        # under autogen-modules/other-modules.
+        cabal = (SRC / "ghc-boot.cabal.in").read_text(encoding="utf-8")
+        self.assertIn("PackageInfo_ghc_boot",
+                      cabal.split("autogen-modules:")[1])
+        self.assertEqual(set(btc.GHC_BOOT_GENERATED_MODULES),
+                         {"PackageInfo_ghc_boot"})
+        # Derived PackageInfo resolves verbatim from the oracle
+        # autogen dir when present, and fails closed (None + refusal)
+        # when absent; no other unit gets the autogen source root.
+        gen_hs = (btc._ghc_boot_generated_build_dir()
+                  / "PackageInfo_ghc_boot.hs")
+        psrc = btc._in_tree_module_source(UNIT, SRC,
+                                          "PackageInfo_ghc_boot")
+        if gen_hs.is_file():
+            self.assertEqual(psrc, gen_hs)
+            ptext = psrc.read_text(encoding="utf-8")
+            self.assertIn("module PackageInfo_ghc_boot", ptext)
+            self.assertIn("version :: Version", ptext)
+            self.assertEqual(imports_of(ptext), PACKAGEINFO_IMPORTS)
+            self.assertEqual(btc._ghc_boot_autogen_flags(UNIT),
+                             [f"-i{gen_hs.parent}"])
+        else:
+            self.assertIsNone(psrc)
+            with self.assertRaises(ValueError):
+                btc._ghc_boot_autogen_flags(UNIT)
+        for unit in ("ghc-9.14", "ghc-heap-9.14", "base-4.22.0.0"):
+            self.assertEqual(btc._ghc_boot_autogen_flags(unit), [])
 
     def test_negative_shape_validation_refuses(self):
         bad = [

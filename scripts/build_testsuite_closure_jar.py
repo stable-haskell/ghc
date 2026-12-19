@@ -2042,9 +2042,14 @@ def main() -> int:
     production_boot_jar = resolve_production_boot_jar(args.production_boot_jar)
 
     # Note [w303 deferred closure identities]: a ghc-9.14 compiler
-    # spec or a Stats/RTS.Flags spec must refuse here, fail closed,
-    # rather than materialize a document the production lowerer
-    # refuses downstream (generated CPP includes / RTS ccalls).
+    # spec outside the exact eight-module subset
+    # (GHC_COMPILER_CLOSURE_MODULES), or a Stats/RTS.Flags spec, must
+    # refuse here, fail closed, rather than materialize a document
+    # the production lowerer refuses downstream (generated CPP
+    # includes / RTS ccalls). The subset's one generated compile-time
+    # dependency, GHC.Settings.Config (oracle global-autogen source
+    # root wired by the closure builder, fail-closed when absent), is
+    # likewise never a spec/root here.
     _deferred = deferred_closure_offenders()
     if _deferred:
         print("closure-archive: deferred closure specs refused (w303): "

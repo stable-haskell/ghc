@@ -37,14 +37,41 @@ REGRESSION_CASES = {
 # wave30 supersedes the TH/parsec part: template-haskell and parsec now
 # ship real closure specs (test_closure_wave30_th_parsec_leaves_triad),
 # so those modules left DROPPED. The pinned GHCi data modules now use
-# the real ghc-boot SizedSeq. Compiler internals remain excluded.
+# the real ghc-boot SizedSeq. The exact eight-module ghc-9.14
+# compiler subset (incl. GHC.Data.FastString) is now spec'd as an
+# in-tree batch; the remaining compiler internals stay excluded.
+# GHC.Settings.Config is compile-time-only, never spec'd.
 # ZonedTime now supplies `$fShowUTCTime`
 # (ThreadDelay001), so its chain now ships closure specs (see
 # test_closure_zoned_time_triad).
 DROPPED = [
-    "GHC.Data.FastString", "GHC.Iface.Ext.Types", "GHC.Parser.String",
+    "GHC.Iface.Ext.Types", "GHC.Parser.String",
     "Data.Time.Format.Parse",
 ]
+GHC_COMPILER_MODULES = {
+    "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
+    "GHC.Data.StringBuffer", "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
+    "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
+}
+# ghc-boot census: four baseline rows plus the planned pair.
+GHC_BOOT_MODULES = {
+    "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8", "GHC.Serialized",
+    "GHC.Data.SizedSeq", "GHC.Version", "PackageInfo_ghc_boot",
+}
+GHC_BOOT_ROWS = {
+    ("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Utils.Encoding"),
+    ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Utils.Encoding.UTF8"),
+    ("ghc-boot-9.14_GHC.Serialized.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Serialized"),
+    ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Data.SizedSeq"),
+    ("ghc-boot-9.14_GHC.Version.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "GHC.Version"),
+    ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json", "ghc-boot-9.14",
+     "libraries/ghc-boot", "PackageInfo_ghc_boot"),
+}
 
 
 def spec_rows(unit, module):
@@ -64,6 +91,9 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
         self.assertEqual(len(BOOT), 207)
         self.assertEqual(BOOT, sorted(BOOT))
         expected = closure.expected_unified_docs(set(BOOT))
+        self.assertIn("ghc-boot-9.14_GHC.Version.jstg.json", expected)
+        self.assertIn("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json",
+                      expected)
         with tempfile.TemporaryDirectory(prefix="w299-tarballs-") as td:
             roots = {}
             for unit, module in REQUIRED:
@@ -90,8 +120,21 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
         specced_mods = {s[3] for s in closure.CLOSURE_SPECS} | set(BOOT)
         for module in DROPPED:
             self.assertNotIn(module, specced_mods)
-        self.assertNotIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
+        self.assertIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
         self.assertIn("ghci-9.14", closure.IN_TREE_BATCH_UNITS)
+        # Exactly the eight compiler rows (all compiler/ rooted) and
+        # exactly the six ghc-boot rows; Settings.Config never spec'd.
+        self.assertEqual(
+            {(u, r, m) for _, u, r, m in closure.CLOSURE_SPECS
+             if u == "ghc-9.14"},
+            {("ghc-9.14", "compiler", m) for m in GHC_COMPILER_MODULES})
+        self.assertEqual(
+            {m for _, u, _, m in closure.CLOSURE_SPECS
+             if u == "ghc-boot-9.14"}, GHC_BOOT_MODULES)
+        self.assertEqual(
+            {s for s in closure.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"},
+            GHC_BOOT_ROWS)
+        self.assertNotIn("GHC.Settings.Config", specced_mods)
         self.assertCountEqual(
             [(unit, root, mod) for _, unit, root, mod in closure.CLOSURE_SPECS
              if unit.startswith("ghci-") or mod.startswith("GHCi.")

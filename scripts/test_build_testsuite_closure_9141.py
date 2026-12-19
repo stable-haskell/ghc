@@ -10,6 +10,7 @@ compiler is ever invoked beyond the fake ``--numeric-version`` echo.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -27,6 +28,7 @@ VERSION_BUMP = {
     "ghc-boot-th": ("9.14", "9.14.1"),
     "ghc-heap": ("9.14", "9.14.1"),
     "ghc-experimental": ("9.1400.0", "9.1401.0"),
+    "ghc": ("9.14", "9.14.1"),
 }
 
 
@@ -363,6 +365,416 @@ class TextIoClosureTest(unittest.TestCase):
                 (root / filename).write_text(marker, encoding="utf-8")
             self.assertNotIn("text-2.1.3",
                              closure._stale_batch_units(root))
+
+
+class CompilerSubset914Test(unittest.TestCase):
+    """Exact eight-module ghc-9.14 compiler closure subset.
+
+    Behavioral triad over ``CLOSURE_SPECS`` and the deferred-unit
+    gate: the eight plain pinned-tree compiler modules are spec'd
+    as one in-tree batch, every other ghc-9.14 module stays refused,
+    and dropping any one of the eight breaks same-unit binding.
+    No compiler is invoked.
+    """
+
+    EIGHT = {
+        "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
+        "GHC.Data.StringBuffer", "GHC.Utils.Misc",
+        "GHC.Utils.Panic.Plain", "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
+    }
+    # Same-unit imports among the eight, measured from the pinned
+    # compiler sources (importer -> imported).
+    SAME_UNIT_EDGES = {
+        ("GHC.Data.FastString", "GHC.Data.FastMutInt"),
+        ("GHC.Data.FastString", "GHC.Utils.Misc"),
+        ("GHC.Data.FastString", "GHC.Utils.Panic.Plain"),
+        ("GHC.Data.StringBuffer", "GHC.Data.FastString"),
+        ("GHC.Data.StringBuffer", "GHC.Utils.Panic.Plain"),
+        ("GHC.Utils.Misc", "GHC.Utils.Panic.Plain"),
+        ("GHC.Utils.BufHandle", "GHC.Data.FastMutInt"),
+        ("GHC.Utils.BufHandle", "GHC.Data.FastString"),
+        ("GHC.Utils.Ppr", "GHC.Utils.BufHandle"),
+        ("GHC.Utils.Ppr", "GHC.Data.FastString"),
+        ("GHC.Utils.Ppr", "GHC.Utils.Panic.Plain"),
+    }
+
+    def _compiler_specs(self, specs=None):
+        rows = closure.CLOSURE_SPECS if specs is None else specs
+        return [s for s in rows if s[1] == "ghc-9.14"]
+
+    # --- regression (failing-first) -----------------------------------
+    def test_exact_eight_specs_registered(self) -> None:
+        specs = self._compiler_specs()
+        self.assertEqual({s[3] for s in specs}, self.EIGHT)
+        self.assertEqual({s[3] for s in specs},
+                         set(closure.GHC_COMPILER_CLOSURE_MODULES))
+        self.assertEqual(len(specs), 8)
+        for out_name, _unit, src_root, mod_name in specs:
+            with self.subTest(module=mod_name):
+                self.assertEqual(
+                    out_name, f"ghc-9.14_{mod_name}.jstg.json")
+                self.assertEqual(src_root, "compiler")
+        # No duplicate filenames or modules (fail closed).
+        self.assertEqual(len({s[0] for s in specs}), 8)
+        self.assertEqual(len({s[3] for s in specs}), 8)
+        self.assertEqual(closure.deferred_closure_offenders(), [])
+
+    # --- positive ------------------------------------------------------
+    def test_subset_batch_flags_and_profiles(self) -> None:
+        # One in-tree batch (same-unit binding), pinned compiler
+        # language edition, and no blanket -cpp for the unit.
+        self.assertIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
+        self.assertEqual(
+            closure._plain_flags("ghc-9.14"),
+            ["-XGHC2021", "-XNoImplicitPrelude", "-XMonoLocalBinds"])
+        self.assertNotIn("-cpp",
+                         closure.OOT_EXTRA_FLAGS.get("ghc-9.14", []))
+        # Other units keep their historical flags.
+        self.assertEqual(
+            closure._plain_flags("base-4.22.0.0"),
+            ["-XHaskell2010", "-XNoImplicitPrelude"])
+        self.assertEqual(closure._plain_flags("ghc-boot-9.14"),
+                         ["-XHaskell2010"])
+        # Every same-unit edge among the eight has both endpoints
+        # spec'd, and every source resolves in the pinned tree.
+        spec_modules = {s[3] for s in self._compiler_specs()}
+        for importer, imported in self.SAME_UNIT_EDGES:
+            with self.subTest(edge=(importer, imported)):
+                self.assertIn(importer, spec_modules)
+                self.assertIn(imported, spec_modules)
+        compiler_root = closure.PINNED_SOURCE / "compiler"
+        if compiler_root.is_dir():
+            for mod_name in self.EIGHT:
+                with self.subTest(module=mod_name):
+                    src = closure._in_tree_module_source(
+                        "ghc-9.14", compiler_root, mod_name)
+                    self.assertIsNotNone(src)
+                    self.assertTrue(src.is_file())
+            # The compiler include dir rides the generated includes.
+            self.assertIn(str(compiler_root),
+                          closure._oot_generated_includes("ghc-9.14"))
+        # Both producer profiles map the unit exactly.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for bump, want in ((False, "ghc-9.14"),
+                               (True, "ghc-9.14.1-9141")):
+                lib = make_libdir(root / f"v{bump}", bump=bump)
+                with self.subTest(bump=bump):
+                    self.assertEqual(
+                        closure.exact_unit_map(lib)["ghc-9.14"], want)
+
+    # --- negative / refusal -------------------------------------------
+    def test_non_subset_and_missing_edge_refused(self) -> None:
+        # Any ghc-9.14 module outside the eight offends, alone.
+        for module in ("GHC.Parser.String", "GHC.Types.Name",
+                       "GHC.Settings.Config", "GHC.Prelude.Basic",
+                       "GHC.Utils.Constants"):
+            with self.subTest(module=module):
+                row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
+                       "compiler", module)
+                self.assertEqual(
+                    closure.deferred_closure_offenders([row]), [row])
+        # Each of the eight alone is admitted by the gate.
+        for module in sorted(self.EIGHT):
+            with self.subTest(module=module):
+                row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
+                       "compiler", module)
+                self.assertEqual(
+                    closure.deferred_closure_offenders([row]), [])
+        # Dropping one eight breaks same-unit binding: its importers'
+        # edges lose their target in the spec set (fail closed by
+        # exact-set inequality, never silently partial).
+        for dropped in ("GHC.Data.FastString", "GHC.Utils.Panic.Plain"):
+            with self.subTest(dropped=dropped):
+                rows = [s for s in self._compiler_specs()
+                        if s[3] != dropped]
+                spec_modules = {s[3] for s in rows}
+                broken = [(a, b) for a, b in self.SAME_UNIT_EDGES
+                          if b == dropped and a in spec_modules]
+                self.assertTrue(broken)
+                self.assertNotEqual(spec_modules, self.EIGHT)
+
+    # --- regression: generated Settings.Config source wiring ---------
+    # Pre-fix (8332576fd producer): the in-tree batch carried only
+    # `-i<pinned compiler/>`, so Panic.Plain's generated
+    # GHC.Settings.Config import was unresolved and the frontend
+    # refused Panic.Plain plus every transitive importer (all but
+    # FastMutInt). The batch must now carry exactly the oracle
+    # global-autogen `-i` root, for ghc-9.14 only, while the emitted
+    # roots stay the exact eight.
+    def test_generated_settings_config_autogen_wiring(self) -> None:
+        self.assertEqual(
+            set(closure.GHC_COMPILER_GENERATED_DEPENDENCIES),
+            {"GHC.Settings.Config"})
+        # Compile-time dependency only: never an emitted spec/root.
+        self.assertEqual(
+            {s[3] for s in self._compiler_specs()}, self.EIGHT)
+        self.assertNotIn(
+            "GHC.Settings.Config",
+            {s[3] for s in self._compiler_specs()})
+        # No other unit gets the autogen source root.
+        for unit in ("ghc-heap-9.14", "base-4.22.0.0", "ghci-9.14"):
+            with self.subTest(unit=unit):
+                self.assertEqual(closure._compiler_autogen_flags(unit), [])
+        gen = closure._ghc_compiler_global_autogen_dir()
+        if gen.is_dir():
+            self.assertEqual(
+                closure._compiler_autogen_flags("ghc-9.14"),
+                [f"-i{gen}"])
+            self.assertEqual(
+                closure._ghc_compiler_missing_generated(
+                    closure.GHC_COMPILER_GENERATED_DEPENDENCIES), [])
+        # Synthetic oracle: present generated source admits the flag.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = (root / "stage2/build/host/aarch64-apple-darwin"
+                   / "ghc-9.14/build/global-autogen"
+                   / "GHC/Settings/Config.hs")
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text("module GHC.Settings.Config where\n",
+                           encoding="utf-8")
+            self.assertEqual(
+                closure._compiler_autogen_flags("ghc-9.14", root),
+                [f"-i{closure._ghc_compiler_global_autogen_dir(root)}"])
+            self.assertEqual(
+                closure._ghc_compiler_missing_generated(
+                    {"GHC.Settings.Config"}, root), [])
+
+    # --- negative: missing generated source refuses fail-closed -----
+    def test_missing_generated_settings_config_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Nothing generated under this oracle root: the admitted
+            # dependency is reported missing and the batch-autogen
+            # flags refuse (ValueError -> skipped spec, stamp held),
+            # never a silent empty flag list.
+            self.assertEqual(
+                closure._ghc_compiler_missing_generated(
+                    closure.GHC_COMPILER_GENERATED_DEPENDENCIES, root),
+                ["GHC.Settings.Config"])
+            with self.assertRaises(ValueError):
+                closure._compiler_autogen_flags("ghc-9.14", root)
+            # Precision: modules outside the admitted generated set
+            # are not demanded, even when absent.
+            self.assertEqual(
+                closure._ghc_compiler_missing_generated(
+                    {"GHC.Platform.Constants", "GHC.Utils.Panic.Plain"},
+                    root), [])
+            # A directory alone is not a source: still refused.
+            cfg_dir = (root / "stage2/build/host/aarch64-apple-darwin"
+                       / "ghc-9.14/build/global-autogen"
+                       / "GHC/Settings/Config.hs")
+            cfg_dir.mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                closure._compiler_autogen_flags("ghc-9.14", root)
+
+    # --- regression: cProjectVersion provider (GHC.Version) ----------
+    # Pre-fix (delta117 producer): Settings.Config was wired only as a
+    # compile-time source root for the eight, so Panic.Plain's JSTG
+    # recorded an external GHC.Version.cProjectVersion in
+    # ghc-boot-9.14 that no closure spec defined, and closure-archive
+    # lowering refused it as an unknown callee. The defining
+    # ghc-boot documents must now be spec'd, with the eight roots and
+    # every ordinary ghc-boot row preserved exactly.
+    BOOT_SIX = {
+        "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
+        "GHC.Serialized", "GHC.Data.SizedSeq",
+        "GHC.Version", "PackageInfo_ghc_boot",
+    }
+
+    def _boot_specs(self, specs=None):
+        rows = closure.CLOSURE_SPECS if specs is None else specs
+        return [s for s in rows if s[1] == "ghc-boot-9.14"]
+
+    def test_regression_cprojectversion_provider_specd(self) -> None:
+        specs = self._boot_specs()
+        self.assertEqual({s[3] for s in specs}, self.BOOT_SIX)
+        self.assertEqual(len(specs), 6)
+        self.assertEqual(len({s[0] for s in specs}), 6)
+        self.assertEqual(len({s[3] for s in specs}), 6)
+        # Exact identity of the two new rows; ordinary rows kept.
+        by_mod = {s[3]: s for s in specs}
+        self.assertEqual(
+            by_mod["GHC.Version"],
+            ("ghc-boot-9.14_GHC.Version.jstg.json", "ghc-boot-9.14",
+             "libraries/ghc-boot", "GHC.Version"))
+        self.assertEqual(
+            by_mod["PackageInfo_ghc_boot"],
+            ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json",
+             "ghc-boot-9.14", "libraries/ghc-boot",
+             "PackageInfo_ghc_boot"))
+        for mod in ("GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
+                    "GHC.Serialized", "GHC.Data.SizedSeq"):
+            with self.subTest(ordinary=mod):
+                self.assertEqual(
+                    by_mod[mod][0], f"ghc-boot-9.14_{mod}.jstg.json")
+                self.assertEqual(by_mod[mod][2], "libraries/ghc-boot")
+        self.assertEqual(
+            set(closure.GHC_BOOT_GENERATED_MODULES),
+            {"PackageInfo_ghc_boot"})
+        # Eight compiler roots unchanged; Settings.Config still
+        # compile-time only (never an emitted ghc-9.14 root).
+        self.assertEqual(
+            {s[3] for s in self._compiler_specs()}, self.EIGHT)
+        self.assertNotIn(
+            "GHC.Settings.Config",
+            {s[3] for s in self._compiler_specs()})
+        self.assertEqual(closure.deferred_closure_offenders(), [])
+
+    # --- positive: Version/PackageInfo sources resolve ---------------
+    def test_positive_ghc_boot_version_wiring(self) -> None:
+        boot_root = closure.PINNED_SOURCE / "libraries/ghc-boot"
+        # No other unit gets the ghc-boot autogen source root.
+        for unit in ("ghc-9.14", "ghc-heap-9.14", "base-4.22.0.0"):
+            with self.subTest(unit=unit):
+                self.assertEqual(
+                    closure._ghc_boot_autogen_flags(unit), [])
+        self.assertEqual(
+            closure._plain_flags("ghc-boot-9.14"), ["-XHaskell2010"])
+        # Synthetic oracle: present derived PackageInfo admits the
+        # flag and resolves as the ghc-boot frontend source.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = (root / "stage2/build/host/aarch64-apple-darwin"
+                   / "ghc-boot-9.14/build/autogen"
+                   / "PackageInfo_ghc_boot.hs")
+            pkg.parent.mkdir(parents=True)
+            pkg.write_text(
+                "module PackageInfo_ghc_boot where\n"
+                "import Data.Version (Version(..))\nimport Prelude\n"
+                "version :: Version\nversion = Version [9,14] []\n",
+                encoding="utf-8")
+            self.assertEqual(
+                closure._in_tree_module_source(
+                    "ghc-boot-9.14", boot_root, "PackageInfo_ghc_boot",
+                    oracle_root=root), pkg)
+            self.assertEqual(
+                closure._ghc_boot_missing_generated(
+                    closure.GHC_BOOT_GENERATED_MODULES, root), [])
+            self.assertEqual(
+                closure._ghc_boot_autogen_flags("ghc-boot-9.14", root),
+                [f"-i{closure._ghc_boot_generated_build_dir(root)}"])
+        # Pinned Version.hs: plain source, defines cProjectVersion
+        # over PackageInfo_ghc_boot.version, imports no other
+        # ghc-boot module.
+        if boot_root.is_dir():
+            src = closure._in_tree_module_source(
+                "ghc-boot-9.14", boot_root, "GHC.Version")
+            self.assertIsNotNone(src)
+            self.assertTrue(src.is_file())
+            text = src.read_text(encoding="utf-8", errors="ignore")
+            self.assertIn("module GHC.Version", text)
+            self.assertIn("cProjectVersion", text)
+            self.assertIn("LANGUAGE CPP", text)
+            self.assertNotIn("foreign import", text)
+            imps = set(re.findall(
+                r"^\s*import\s+(?:qualified\s+)?([A-Za-z0-9_.]+)",
+                text, re.M))
+            self.assertEqual(
+                imps - {"PackageInfo_ghc_boot", "Data.List",
+                        "Data.Maybe", "Data.Version", "Prelude"}, set())
+            self.assertIn("PackageInfo_ghc_boot", imps)
+        # Real oracle: derived PackageInfo present and well-formed.
+        gen = closure._ghc_boot_generated_build_dir()
+        if (gen / "PackageInfo_ghc_boot.hs").is_file():
+            self.assertEqual(
+                closure._ghc_boot_missing_generated(
+                    closure.GHC_BOOT_GENERATED_MODULES), [])
+            self.assertEqual(
+                closure._ghc_boot_autogen_flags("ghc-boot-9.14"),
+                [f"-i{gen}"])
+            src = closure._in_tree_module_source(
+                "ghc-boot-9.14", boot_root, "PackageInfo_ghc_boot")
+            self.assertIsNotNone(src)
+            ptext = src.read_text(encoding="utf-8", errors="ignore")
+            self.assertIn("module PackageInfo_ghc_boot", ptext)
+            self.assertIn("version :: Version", ptext)
+            self.assertNotIn("foreign import", ptext)
+            pimps = set(re.findall(
+                r"^\s*import\s+(?:qualified\s+)?([A-Za-z0-9_.]+)",
+                ptext, re.M))
+            self.assertEqual(pimps, {"Data.Version", "Prelude"})
+
+    # --- negative: missing PackageInfo refuses fail-closed -----------
+    def test_negative_missing_packageinfo_refused(self) -> None:
+        boot_root = closure.PINNED_SOURCE / "libraries/ghc-boot"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertIsNone(closure._in_tree_module_source(
+                "ghc-boot-9.14", boot_root, "PackageInfo_ghc_boot",
+                oracle_root=root))
+            self.assertEqual(
+                closure._ghc_boot_missing_generated(
+                    closure.GHC_BOOT_GENERATED_MODULES, root),
+                ["PackageInfo_ghc_boot"])
+            with self.assertRaises(ValueError):
+                closure._ghc_boot_autogen_flags("ghc-boot-9.14", root)
+            # Precision: ordinary ghc-boot modules are not demanded
+            # from the autogen dir, even when absent there.
+            self.assertEqual(
+                closure._ghc_boot_missing_generated(
+                    {"GHC.Version", "GHC.Utils.Encoding"}, root), [])
+            # A directory alone is not a source: still refused.
+            pkg_dir = (root / "stage2/build/host/aarch64-apple-darwin"
+                       / "ghc-boot-9.14/build/autogen"
+                       / "PackageInfo_ghc_boot.hs")
+            pkg_dir.mkdir(parents=True)
+            self.assertIsNone(closure._in_tree_module_source(
+                "ghc-boot-9.14", boot_root, "PackageInfo_ghc_boot",
+                oracle_root=root))
+            with self.assertRaises(ValueError):
+                closure._ghc_boot_autogen_flags("ghc-boot-9.14", root)
+
+
+class GeneratedInputs(unittest.TestCase):
+    def test_stamp_tracks_generated_source_bytes_and_presence(self):
+        with tempfile.TemporaryDirectory() as td:
+            oracle = Path(td)
+            ghc = oracle / "bin/ghc"
+            ghc.parent.mkdir()
+            ghc.write_bytes(b"compiler")
+            lib = oracle / "lib"
+            lib.mkdir()
+            with mock.patch.object(closure, "PINNED_GHC", ghc):
+                def fingerprint():
+                    value = closure.unified_producer_fingerprint(ghc, lib)
+                    self.assertIsNotNone(value)
+                    return value
+
+                empty = fingerprint()
+                for src in (closure._ghc_boot_generated_build_dir() / "PackageInfo_ghc_boot.hs",
+                            closure._ghc_compiler_global_autogen_dir() / "GHC/Settings/Config.hs"):
+                    with self.subTest(src=src.name):
+                        src.parent.mkdir(parents=True)
+                        src.write_bytes(b"module First where")
+                        first = fingerprint()
+                        self.assertNotEqual(first, empty)
+                        src.write_bytes(b"module Other where")
+                        self.assertNotEqual(fingerprint(), first)
+                        src.write_bytes(b"module First where")
+                        self.assertEqual(fingerprint(), first)
+                        src.unlink()
+                        self.assertEqual(fingerprint(), empty)
+
+    def test_independent_targets_do_not_require_generated_sources(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(closure, "PINNED_GHC", Path(td) / "bin/ghc"):
+                for unit, independent, dependent in (
+                    (closure.GHC_COMPILER_UNIT, {"GHC.Data.FastMutInt", "GHC.SysTools.Ar"},
+                     {"GHC.Data.FastString"}),
+                    (closure.GHC_BOOT_UNIT, {"GHC.Utils.Encoding", "GHC.Serialized"},
+                     {"GHC.Version"}),
+                ):
+                    self.assertEqual(closure._batch_autogen_flags(unit, independent), [])
+                    with self.assertRaisesRegex(ValueError, "needs generated source"):
+                        closure._batch_autogen_flags(unit, independent | dependent)
+
+    def test_generated_roots_cannot_move_between_units(self):
+        for unit, name in ((closure.GHC_BOOT_UNIT, "GHC.Settings.Config"),
+                           ("base-4.22.0.0", "PackageInfo_ghc_boot")):
+            spec = ("x.jstg.json", unit, "src", name)
+            self.assertEqual(closure.deferred_closure_offenders([spec]), [spec])
+        self.assertEqual(closure.deferred_closure_offenders(), [])
 
 
 if __name__ == "__main__":

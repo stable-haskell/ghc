@@ -14,8 +14,10 @@ Positive (+): exact cabal module sets resolve from the pinned sources
 tarball-backed src/ batch with cabal_macros CPP; internal leaves via
 the generated-first ghc-internal recipe; ArchOS plain Prelude-only).
 Negative (-): unknown units/modules resolve to nothing, the
-compiler-package (ghc-9.14/ghci) leaves get no shim spec, stale docs
-trip the canaries. Public APIs only; no builds.
+compiler-package (ghc-9.14/ghci) leaves get no shim spec beyond the
+exact eight-module ghc-9.14 subset (GHC.Settings.Config stays
+compile-time-only, never spec'd), stale docs trip the canaries.
+Public APIs only; no builds.
 
 Scope note (wave57): ``GHC.Stats``/``GHC.RTS.Flags`` support is
 conditional, not blanket-banned. Specs for them (with their
@@ -247,6 +249,8 @@ class Wave30ClosureTest(unittest.TestCase):
                       docs)
         self.assertIn("ghc-platform-0.1.0.0_GHC.Platform.ArchOS.jstg.json",
                       docs)
+        self.assertIn("ghc-boot-9.14_GHC.Version.jstg.json", docs)
+        self.assertIn("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json", docs)
         # Text.IO additions the parsec Text modules import stay spec'd.
         have = {(s[1], s[3]) for s in btc.CLOSURE_SPECS}
         for row in (("text-2.1.3", "Data.Text.IO"),
@@ -256,7 +260,33 @@ class Wave30ClosureTest(unittest.TestCase):
 
     def test_negative_no_ghc_ghci_shim_specs(self):
         units = {s[1] for s in btc.CLOSURE_SPECS}
-        self.assertNotIn("ghc-9.14", units)
+        # ghc-9.14 carries exactly the eight-module compiler subset;
+        # no other compiler/ shim spec, and Settings.Config (a
+        # compile-time-only generated dependency) is never spec'd.
+        self.assertEqual(
+            {s[3] for s in btc.CLOSURE_SPECS if s[1] == "ghc-9.14"},
+            {"GHC.SysTools.Ar", "GHC.Data.FastMutInt",
+             "GHC.Data.FastString", "GHC.Data.StringBuffer",
+             "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
+             "GHC.Utils.BufHandle", "GHC.Utils.Ppr"})
+        self.assertNotIn(
+            "GHC.Settings.Config",
+            {s[3] for s in btc.CLOSURE_SPECS})
+        # ghc-boot-9.14 carries exactly the four baseline rows plus
+        # the GHC.Version/PackageInfo_ghc_boot pair that provides
+        # Settings.Config's re-exported cProjectVersion (Panic.Plain).
+        self.assertEqual(
+            {s[3] for s in btc.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"},
+            {"GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
+             "GHC.Serialized", "GHC.Data.SizedSeq",
+             "GHC.Version", "PackageInfo_ghc_boot"})
+        boot_rows = {(s[0], s[1], s[2], s[3]) for s in btc.CLOSURE_SPECS}
+        for row in (("ghc-boot-9.14_GHC.Version.jstg.json", "ghc-boot-9.14",
+                     "libraries/ghc-boot", "GHC.Version"),
+                    ("ghc-boot-9.14_PackageInfo_ghc_boot.jstg.json",
+                     "ghc-boot-9.14", "libraries/ghc-boot",
+                     "PackageInfo_ghc_boot")):
+            self.assertIn(row, boot_rows)
         # Only the pinned GHCi data modules are part of the test closure.
         self.assertCountEqual(
             [(root, mod) for _, unit, root, mod in btc.CLOSURE_SPECS

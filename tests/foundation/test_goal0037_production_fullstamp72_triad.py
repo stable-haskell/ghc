@@ -10,7 +10,8 @@ Negative: invalid headers/refusal/no-emit retry raise, no stamp,
 valid prior documents untouched; `check_closure_agrees` sees demo-bootlib.
 """
 from __future__ import annotations
-import json, sys, tempfile, unittest
+import json, os, sys, tempfile, unittest
+from unittest.mock import patch
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -123,11 +124,26 @@ class Fullstamp72Triad(unittest.TestCase):
         for mode, ok in (("stalestage", False), ("partialnoop", False), ("partialbatch", True)):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
                 build = Path(td) / "build"; exe = self._fake(build, mode)
-                fp = btc.unified_producer_fingerprint(exe, self._oracle(td)); self.assertIsNotNone(fp)
+                # Stamp the same generated input that the batch retry uses.
+                lib = self._oracle(td)
+                _w(btc._ghc_boot_generated_build_dir()
+                   / "PackageInfo_ghc_boot.hs",
+                   "module PackageInfo_ghc_boot where\n"
+                   "import Data.Version (Version (..))\nimport Prelude\n"
+                   "version :: Version\nversion = Version [9,14] []\n")
+                fp = btc.unified_producer_fingerprint(exe, lib); self.assertIsNotNone(fp)
                 cdir = self._tree(build, fp)
-                specs = [s for s in btc.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"]
-                if not all((btc.PINNED_SOURCE / s[2] / (s[3].replace(".", "/") + ".hs")).is_file() for s in specs):
-                    self.skipTest("ghc-boot-9.14 pinned sources absent")
+                boot_specs = [s for s in btc.CLOSURE_SPECS
+                              if s[1] == "ghc-boot-9.14"]
+                self.assertEqual({s[3] for s in boot_specs},
+                    {"GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
+                     "GHC.Serialized", "GHC.Data.SizedSeq",
+                     "GHC.Version", "PackageInfo_ghc_boot"})
+                specs = [s for s in boot_specs
+                         if (btc.PINNED_SOURCE / s[2] / (s[3].replace(".", "/") + ".hs")).is_file()]
+                self.assertEqual({s[3] for s in specs},
+                    {"GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
+                     "GHC.Serialized", "GHC.Data.SizedSeq", "GHC.Version"})
                 (cdir / specs[0][0]).unlink(); before = (cdir / specs[1][0]).read_text(encoding="utf-8")
                 if ok:
                     self.assertEqual(self._ensure(build, exe), cdir); self.assertEqual(self._stamp(cdir), fp)
@@ -137,6 +153,8 @@ class Fullstamp72Triad(unittest.TestCase):
                     self.assertEqual((cdir / specs[0][0]).exists(), mode == "partialnoop")
                     self.assertEqual((cdir / specs[1][0]).read_text(encoding="utf-8"), before)
                 self.assertEqual((cdir / btc.FRONTEND_STAMP_NAME).exists(), ok)
+
+    @patch.dict(os.environ, GHC_JVM_BOOT_DOCS_DIR="")
     def test_check_closure_agrees_uses_demo_bootlib(self):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td) / "build"
@@ -146,6 +164,25 @@ class Fullstamp72Triad(unittest.TestCase):
                    _doc("C", "U", "hc", imports=[{"module": "M", "hash": digest}]) + "\n")
                 got = btc.check_closure_agrees(build); self.assertEqual(bool(got), want_bad, got)
                 if want_bad: self.assertIn("C", got[0]); self.assertIn("M", got[0])
+
+    def test_check_closure_agrees_uses_only_explicit_docs(self):
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td) / "build"
+            docs = Path(td) / "installed-docs"
+            _w(build / "demo-bootlib" / "docs" / "M.jstg.json", _doc("M", "U", "demo"))
+            _w(build / "testsuite-closure" / "C.jstg.json",
+               _doc("C", "U", "hc", imports=[{"module": "M", "hash": "installed"}]))
+            with patch.dict(os.environ, GHC_JVM_BOOT_DOCS_DIR=str(docs)):
+                docs.mkdir()
+                self.assertIn("holds no *.jstg.json", " ".join(btc.check_closure_agrees(build)))
+                _w(docs / "M.jstg.json", _doc("M", "U", "installed"))
+                self.assertEqual(btc.check_closure_agrees(build), [])
+                _w(docs / "M.jstg.json", _doc("M", "U", "stale"))
+                mismatches = btc.check_closure_agrees(build)
+                self.assertEqual(len(mismatches), 1)
+                self.assertIn("C", mismatches[0])
+                self.assertIn("M", mismatches[0])
+
 
 if __name__ == "__main__":
     unittest.main()
