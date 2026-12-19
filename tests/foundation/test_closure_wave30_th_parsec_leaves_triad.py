@@ -15,8 +15,8 @@ tarball-backed src/ batch with cabal_macros CPP; internal leaves via
 the generated-first ghc-internal recipe; ArchOS plain Prelude-only).
 Negative (-): unknown units/modules resolve to nothing, the
 compiler-package (ghc-9.14/ghci) leaves get no shim spec beyond the
-exact twenty-module ghc-9.14 subset (GHC.Settings.Config stays
-compile-time-only, never spec'd), stale docs trip the canaries.
+exact 21-module ghc-9.14 subset (GHC.Settings.Config supplies
+only the project-name slice), stale docs trip the canaries.
 Public APIs only; no builds.
 
 Scope note (wave57): ``GHC.Stats``/``GHC.RTS.Flags`` support is
@@ -260,9 +260,8 @@ class Wave30ClosureTest(unittest.TestCase):
 
     def test_negative_no_ghc_ghci_shim_specs(self):
         units = {s[1] for s in btc.CLOSURE_SPECS}
-        # ghc-9.14 carries exactly the twenty-module compiler subset;
-        # no other compiler/ shim spec, and Settings.Config (a
-        # compile-time-only generated dependency) is never spec'd.
+        # ghc-9.14 carries exactly the 21-module compiler subset;
+        # Settings.Config provides only the project-name slice.
         self.assertEqual(
             {s[3] for s in btc.CLOSURE_SPECS if s[1] == "ghc-9.14"},
             {"GHC.SysTools.Ar", "GHC.Data.FastMutInt",
@@ -270,6 +269,7 @@ class Wave30ClosureTest(unittest.TestCase):
              "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
              "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
              "GHC.Data.Strict", "GHC.Types.SrcLoc",
+             "GHC.Settings.Config",
              "GHC.Parser.CharClass",
              "GHC.Parser.Errors.Types",
              "GHC.Parser.String",
@@ -280,9 +280,13 @@ class Wave30ClosureTest(unittest.TestCase):
              "GHC.Data.Word64Map.Strict.Internal",
              "GHC.Data.Word64Set.Internal",
              "GHC.Utils.Containers.Internal.BitUtil"})
-        self.assertNotIn(
-            "GHC.Settings.Config",
-            {s[3] for s in btc.CLOSURE_SPECS})
+        # Refuse generated bindings outside the exact compiler slice.
+        self.assertEqual(
+            btc.SLICED_CLOSURE_SEEDS["GHC.Settings.Config"],
+            frozenset({"cProjectName"}))
+        misplaced = ("ghc-boot-9.14_GHC.Settings.Config.jstg.json",
+                     "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Settings.Config")
+        self.assertEqual(btc.deferred_closure_offenders([misplaced]), [misplaced])
         # ghc-boot-9.14 carries exactly the four baseline rows plus
         # the GHC.Version/PackageInfo_ghc_boot pair that provides
         # Settings.Config's re-exported cProjectVersion (Panic.Plain).

@@ -332,7 +332,7 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
     # same-unit; GHCi.BinaryArray batches with the trio).
     "ghci-9.14",
-    # The twenty-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
+    # The 21-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
     # GHC_COMPILER_CLOSURE_MODULES below): FastString imports the
     # FastMutInt/Misc/Panic.Plain rows, StringBuffer and Ppr import
     # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString,
@@ -687,6 +687,7 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("ghc-9.14_GHC.Parser.String.jstg.json", '"name":"$fShowStringLexError"'),
         ("ghc-9.14_GHC.Parser.String.jstg.json", '"name":"$fEqStringLexError"'),
         ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json", '"name":"$w$cshowsPrec"'),
+        ("ghc-9.14_GHC.Settings.Config.jstg.json", '"name":"cProjectName"'),
         # Reject stale slices that omitted a dictionary or an empty
         # constructor worker. See Note [Dataflow.Label binding slice].
         ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mkHooplLabel"'),
@@ -1408,6 +1409,9 @@ def _batch_rebuild_units(
 SLICED_CLOSURE_SEEDS: dict[str, frozenset[str]] = {
     "GHC.Parser.Errors.Types": frozenset({
         "$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
+    # Config defines cProjectName itself. Its Version re-exports
+    # already have defining modules in ghc-boot.
+    "GHC.Settings.Config": frozenset({"cProjectName"}),
     # Note [Dataflow.Label binding slice]
     # HooplPostorder needs the Eq and Show dictionaries as well as
     # mkHooplLabel and the graph traversal. The map and set facades
@@ -2043,32 +2047,11 @@ def _ghc_internal_recipe() -> dict[str, str] | None:
 
 GHC_HEAP_UNIT = "ghc-heap-9.14"
 
-# ghc-9.14 compiler-library subset: exactly the twenty modules in
-# GHC_COMPILER_CLOSURE_MODULES may be spec'd / emitted; every other
-# compiler/ module stays deferred fail-closed
-# (deferred_closure_offenders). The twenty are plain pinned-tree `.hs`
-# under `compiler/` (none is Hadrian/generated), but they are NOT
-# import-closed: same-unit imports outside the set (GHC.Prelude.Basic,
-# GHC.Utils.Constants, ...) resolve at batch-compile time only, from
-# pinned sources under `-i compiler/` or installed `.hi` files, never
-# as closure documents. One of those compile-time-only imports is
-# generated: GHC.Utils.Panic.Plain imports GHC.Settings.Config, which
-# has no pinned-tree `.hs` -- it exists only as the oracle's
-# Hadrian-generated `global-autogen/GHC/Settings/Config.hs`. Without
-# that generated source root on the batch `-i` path the frontend
-# refuses Panic.Plain and, transitively, every importer (all but
-# FastMutInt were refused on the 8332576fd producer run). The wiring
-# below admits exactly that one generated dependency, as a source
-# search root only: Settings.Config is never spec'd or emitted here,
-# and a missing generated source fails the batch closed (the caller
-# records the spec skipped and withholds the stamp) rather than
-# pretending an unresolved module can work. Settings.Config
-# re-exports module GHC.Version wholly, so importers of either name
-# (Panic.Plain's `cProjectVersion`) resolve to the defining
-# ghc-boot-9.14 documents spec'd in the ghc-boot batch below
-# (GHC_BOOT_UNIT wiring): without them the closure-archive
-# lowering refuses the external `GHC.Version.cProjectVersion`
-# (ghc-boot-9.14) as unknown.
+# The compiler subset contains pinned compiler sources and one generated
+# source from the oracle. Other same-unit imports may be needed while
+# compiling them, but must not enter the archive. Config is needed both
+# by Panic.Plain at compile time and by clients which use cProjectName.
+# The latter gets a binding slice, never the entire configuration module.
 GHC_COMPILER_UNIT = "ghc-9.14"
 GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.SysTools.Ar",
@@ -2084,6 +2067,7 @@ GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Parser.CharClass",
     "GHC.Parser.Errors.Types",
     "GHC.Parser.String",
+    "GHC.Settings.Config",
     # Dataflow slice for HooplPostorder (see SLICED_CLOSURE_SEEDS):
     # Label/Graph/Block plus their defining Word64Map/Word64Set
     # Internal modules and BitUtil. Block is emitted whole-module
@@ -2097,7 +2081,7 @@ GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Utils.Containers.Internal.BitUtil",
 })
 
-# Compile-time-only generated dependencies of the twenty-module subset:
+# Generated sources required by the compiler subset:
 # modules with no pinned-tree `.hs` that the subset's transitive
 # same-unit imports actually reach (measured from the pinned sources:
 # Panic.Plain -> GHC.Settings.Config; no other global-autogen module
@@ -2310,9 +2294,17 @@ def _in_tree_module_source(
     cannot read); a missing generated source returns ``None`` so the
     caller fails closed instead of stamping a partial batch. The
     same routing admits ghc-boot's Cabal-autogen
-    PackageInfo_ghc_boot (GHC.Version's `version` dep). All other
-    modules (incl. heap's plain `.hs` set) resolve under `src_root`.
+    PackageInfo_ghc_boot (GHC.Version's `version` dep) and the
+    compiler unit's Hadrian-generated GHC.Settings.Config (its one
+    sliced spec; the oracle global-autogen `.hs` is read verbatim,
+    never synthesized). All other modules (incl. heap's plain `.hs`
+    set) resolve under `src_root`.
     """
+    if unit_id == GHC_COMPILER_UNIT \
+            and mod_name in GHC_COMPILER_GENERATED_DEPENDENCIES:
+        cand = (_ghc_compiler_global_autogen_dir(oracle_root)
+                / (mod_name.replace(".", "/") + ".hs"))
+        return cand if cand.is_file() else None
     if unit_id == GHC_HEAP_UNIT and mod_name in GHC_HEAP_GENERATED_MODULES:
         cand = (_ghc_heap_generated_build_dir(oracle_root)
                 / (mod_name.replace(".", "/") + ".hs"))
@@ -2597,8 +2589,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # Pinned source imports only Prelude/Control.DeepSeq/Data.Binary/
     # GHC.Generics/Data.List, all already provided.
     ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq"),
-    # GHC.Version + its autogen dep: GHC.Settings.Config (compile-time
-    # only for the twenty-module subset) re-exports module GHC.Version
+    # GHC.Version + its autogen dep: GHC.Settings.Config re-exports GHC.Version
     # wholly, so Panic.Plain records an external
     # GHC.Version.cProjectVersion (ghc-boot-9.14) that no spec defined
     # and closure-archive lowering refused it as unknown. The
@@ -2682,8 +2673,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # compile-time only (pinned `-i compiler/` sources / installed
     # `.hi`), and Panic.Plain's generated GHC.Settings.Config import
     # resolves from the oracle global-autogen root
-    # (`_compiler_autogen_flags`, fail-closed when absent), never as
-    # an emitted spec. They carry CPP only behind LANGUAGE CPP
+    # (`_compiler_autogen_flags`, fail-closed when absent).
+    # They carry CPP only behind LANGUAGE CPP
     # pragmas, so no blanket `-cpp` rides here -- forcing it
     # interprets `#include` examples in comments of other compiler
     # modules; the compiler include dir (Unique.h, per ghc.cabal.in
@@ -2745,6 +2736,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-9.14_GHC.Parser.CharClass.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.CharClass"),
     ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.Errors.Types"),
     ("ghc-9.14_GHC.Parser.String.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.String"),
+    ("ghc-9.14_GHC.Settings.Config.jstg.json", "ghc-9.14", "compiler", "GHC.Settings.Config"),
     # See Note [Dataflow.Label binding slice]. Emit in dependency order.
     # Block only needs the prelude. Slice the other six modules.
     ("ghc-9.14_GHC.Utils.Containers.Internal.BitUtil.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Containers.Internal.BitUtil"),
@@ -3284,14 +3276,14 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # out of CLOSURE_SPECS until their real blockers land, and the gate
 # below refuses any spec row naming them (fail closed, no stubs):
 # (1) the compiler library unit ``ghc-9.14`` outside the exact
-# twenty-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
+# 21-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
 # tests (HieQueries, T11579, unboxedsums_unit_tests, ...) import
 # ``compiler/`` modules (GHC.Types.Name, GHC.Iface.Ext.Types,
 # GHC.Types.Unique, ...) whose sources need build-generated CPP
 # includes (primop-*.hs-incl) absent in out-of-tree compiles, plus
 # the whole compiler import graph; no pure ghc-boot subset provides
 # them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
-# spec'd above). The twenty subset modules are exempted by name only;
+# spec'd above). The 21 subset modules are exempted by name only;
 # any other ghc-9.14 spec row offends.
 # (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
 # defining modules are .hsc sources issuing ccalls
@@ -3323,7 +3315,10 @@ def deferred_closure_offenders(specs=None) -> list:
             if (s[1] in DEFERRED_CLOSURE_UNITS
                 and not (s[1] == GHC_COMPILER_UNIT
                          and s[3] in GHC_COMPILER_CLOSURE_MODULES))
-            or s[3] in GHC_COMPILER_GENERATED_DEPENDENCIES
+            or (s[3] in GHC_COMPILER_GENERATED_DEPENDENCIES
+                and not (s[1] == GHC_COMPILER_UNIT
+                         and s[3] in GHC_COMPILER_CLOSURE_MODULES
+                         and s[3] in SLICED_CLOSURE_SEEDS))
             or (s[3] in GHC_BOOT_GENERATED_MODULES and s[1] != GHC_BOOT_UNIT)
             or (s[1], s[3]) in DEFERRED_CLOSURE_MODULES]
 

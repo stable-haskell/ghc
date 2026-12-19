@@ -37,10 +37,10 @@ REGRESSION_CASES = {
 # wave30 supersedes the TH/parsec part: template-haskell and parsec now
 # ship real closure specs (test_closure_wave30_th_parsec_leaves_triad),
 # so those modules left DROPPED. The pinned GHCi data modules now use
-# the real ghc-boot SizedSeq. The exact twenty-module ghc-9.14
+# the real ghc-boot SizedSeq. The exact 21-module ghc-9.14
 # compiler subset (incl. GHC.Data.FastString) is now spec'd as an
 # in-tree batch; the remaining compiler internals stay excluded.
-# GHC.Settings.Config is compile-time-only, never spec'd.
+# GHC.Settings.Config supplies its own cProjectName binding.
 # ZonedTime now supplies `$fShowUTCTime`
 # (ThreadDelay001), so its chain now ships closure specs (see
 # test_closure_zoned_time_triad).
@@ -53,6 +53,7 @@ GHC_COMPILER_MODULES = {
     "GHC.Data.StringBuffer", "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
     "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
     "GHC.Data.Strict", "GHC.Types.SrcLoc",
+    "GHC.Settings.Config",
     "GHC.Parser.CharClass",
     "GHC.Parser.Errors.Types",
     "GHC.Parser.String",
@@ -133,8 +134,8 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
             self.assertNotIn(module, specced_mods)
         self.assertIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
         self.assertIn("ghci-9.14", closure.IN_TREE_BATCH_UNITS)
-        # Exactly the twenty compiler rows (all compiler/ rooted) and
-        # exactly the six ghc-boot rows; Settings.Config never spec'd.
+        # Exactly the 21 compiler rows (all compiler/ rooted) and
+        # exactly the six ghc-boot rows.
         self.assertEqual(
             {(u, r, m) for _, u, r, m in closure.CLOSURE_SPECS
              if u == "ghc-9.14"},
@@ -145,7 +146,13 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
         self.assertEqual(
             {s for s in closure.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"},
             GHC_BOOT_ROWS)
-        self.assertNotIn("GHC.Settings.Config", specced_mods)
+        # Refuse generated bindings outside the exact compiler slice.
+        self.assertEqual(
+            closure.SLICED_CLOSURE_SEEDS["GHC.Settings.Config"],
+            frozenset({"cProjectName"}))
+        misplaced = ("ghc-boot-9.14_GHC.Settings.Config.jstg.json",
+                     "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Settings.Config")
+        self.assertEqual(closure.deferred_closure_offenders([misplaced]), [misplaced])
         self.assertCountEqual(
             [(unit, root, mod) for _, unit, root, mod in closure.CLOSURE_SPECS
              if unit.startswith("ghci-") or mod.startswith("GHCi.")

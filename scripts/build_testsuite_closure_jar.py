@@ -2046,10 +2046,8 @@ def main() -> int:
     # (GHC_COMPILER_CLOSURE_MODULES), or a Stats/RTS.Flags spec, must
     # refuse here, fail closed, rather than materialize a document
     # the production lowerer refuses downstream (generated CPP
-    # includes / RTS ccalls). The subset's one generated compile-time
-    # dependency, GHC.Settings.Config (oracle global-autogen source
-    # root wired by the closure builder, fail-closed when absent), is
-    # likewise never a spec/root here.
+    # includes / RTS ccalls). The only generated compiler module
+    # admitted here is the explicit GHC.Settings.Config binding slice.
     _deferred = deferred_closure_offenders()
     if _deferred:
         print("closure-archive: deferred closure specs refused (w303): "

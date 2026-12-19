@@ -10,13 +10,13 @@ GHC.Internal.Stats)`` / ``(base, GHC.Stats)``. Positive (+): the
 InfoProv facade/defining pair stays spec'd once, canary'd and
 source-backed, with its Types dependency boot-covered. Negative (-):
 no non-allowlisted ``ghc-9.14`` compiler-library spec (only the
-exact twenty modules in the compiler subset are spec'd; the rest
+exact 21 modules in the compiler subset are spec'd; the rest
 need build-generated CPP includes such as Unique.h, absent
 out-of-tree) and no Stats/RTS.Flags spec (``.hsc`` ccalls
 getRTSStatsEnabled are refused by JVM lowering) may enter either
 builder; the deferred gate refuses them fail-closed instead of
-fabricating stubs. ``GHC.Settings.Config`` is a compile-time-only
-generated dependency of the subset, never an emitted spec.
+fabricating stubs. ``GHC.Settings.Config`` contributes only the
+project-name slice from the pinned generated source.
 """
 from __future__ import annotations
 
@@ -45,6 +45,8 @@ GHCI_ROWS = [("ghci-9.14", "libraries/ghci", "GHCi." + leaf) for leaf in
 # GHC.Version / PackageInfo_ghc_boot pair. Literal tuples, not
 # derived from the table under test.
 GHC_ROWS = {
+    ("ghc-9.14_GHC.Settings.Config.jstg.json", "ghc-9.14", "compiler",
+     "GHC.Settings.Config"),
     ("ghc-9.14_GHC.Data.FastMutInt.jstg.json", "ghc-9.14", "compiler",
      "GHC.Data.FastMutInt"),
     ("ghc-9.14_GHC.Utils.Panic.Plain.jstg.json", "ghc-9.14", "compiler",
@@ -151,7 +153,7 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
         self.assertEqual(closure.DEFERRED_CLOSURE_UNITS, {"ghc-9.14"})
         self.assertEqual(closure.deferred_closure_offenders(), [])
         self.assertEqual(jar.deferred_closure_offenders(), [])
-        # Real ghc-9.14 specs are exactly the twenty-module subset,
+        # Real ghc-9.14 specs are exactly the 21-module subset,
         # built as one in-tree batch; ghc-boot specs are exactly the
         # four baseline rows plus GHC.Version/PackageInfo_ghc_boot.
         self.assertEqual(
@@ -161,10 +163,13 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
         self.assertEqual(
             {s for s in closure.CLOSURE_SPECS if s[1] == "ghc-boot-9.14"},
             GHC_BOOT_ROWS)
-        # Compile-time-only generated dependency: never emitted.
-        self.assertNotIn(
-            "GHC.Settings.Config",
-            {s[3] for s in closure.CLOSURE_SPECS})
+        # Refuse generated bindings outside the exact compiler slice.
+        self.assertEqual(
+            closure.SLICED_CLOSURE_SEEDS["GHC.Settings.Config"],
+            frozenset({"cProjectName"}))
+        misplaced = ("ghc-boot-9.14_GHC.Settings.Config.jstg.json",
+                     "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Settings.Config")
+        self.assertEqual(closure.deferred_closure_offenders([misplaced]), [misplaced])
         have = {(s[1], s[3]) for s in closure.CLOSURE_SPECS}
         for pair in (STATS_PAIR, FLAGS_PAIR):
             for ident in pair:
@@ -173,7 +178,7 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
 
     def test_negative_synthetic_deferred_specs_flagged(self):
         # Non-allowlisted compiler modules still refuse; the
-        # twenty-module exemption is by exact name, not by unit.
+        # 21-module exemption is by exact name, not by unit.
         fake_ghc = [("ghc-9.14_GHC.Types.Name.jstg.json", "ghc-9.14",
                      "compiler", "GHC.Types.Name")]
         fake_stats = [("GHC.Stats.jstg.json", "base-4.22.0.0",

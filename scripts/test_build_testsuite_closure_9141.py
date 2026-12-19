@@ -368,16 +368,18 @@ class TextIoClosureTest(unittest.TestCase):
 
 
 class CompilerSubset914Test(unittest.TestCase):
-    """Exact twenty-module ghc-9.14 compiler closure subset.
+    """Exact 21-module ghc-9.14 compiler closure subset.
 
     Behavioral triad over ``CLOSURE_SPECS`` and the deferred-unit
-    gate: the twenty plain pinned-tree compiler modules are spec'd
-    as one in-tree batch, every other ghc-9.14 module stays refused,
-    and dropping any one of the twenty breaks same-unit binding.
+    gate: the twenty plain pinned-tree compiler modules and the
+    generated Config slice share one in-tree batch. The gate refuses
+    all other compiler modules. Every same-unit edge must have both
+    endpoints in that set.
     No compiler is invoked.
     """
 
     EXPECTED_MODULES = {
+        "GHC.Settings.Config",
         "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
         "GHC.Data.StringBuffer", "GHC.Utils.Misc",
         "GHC.Utils.Panic.Plain", "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
@@ -429,15 +431,15 @@ class CompilerSubset914Test(unittest.TestCase):
         self.assertEqual({s[3] for s in specs}, self.EXPECTED_MODULES)
         self.assertEqual({s[3] for s in specs},
                          set(closure.GHC_COMPILER_CLOSURE_MODULES))
-        self.assertEqual(len(specs), 20)
+        self.assertEqual(len(specs), 21)
         for out_name, _unit, src_root, mod_name in specs:
             with self.subTest(module=mod_name):
                 self.assertEqual(
                     out_name, f"ghc-9.14_{mod_name}.jstg.json")
                 self.assertEqual(src_root, "compiler")
         # No duplicate filenames or modules (fail closed).
-        self.assertEqual(len({s[0] for s in specs}), 20)
-        self.assertEqual(len({s[3] for s in specs}), 20)
+        self.assertEqual(len({s[0] for s in specs}), 21)
+        self.assertEqual(len({s[3] for s in specs}), 21)
         self.assertEqual(closure.deferred_closure_offenders(), [])
 
     # --- positive ------------------------------------------------------
@@ -465,7 +467,7 @@ class CompilerSubset914Test(unittest.TestCase):
                 self.assertIn(imported, spec_modules)
         compiler_root = closure.PINNED_SOURCE / "compiler"
         if compiler_root.is_dir():
-            for mod_name in self.EXPECTED_MODULES:
+            for mod_name in self.EXPECTED_MODULES - {"GHC.Settings.Config"}:
                 with self.subTest(module=mod_name):
                     src = closure._in_tree_module_source(
                         "ghc-9.14", compiler_root, mod_name)
@@ -486,16 +488,16 @@ class CompilerSubset914Test(unittest.TestCase):
 
     # --- negative / refusal -------------------------------------------
     def test_non_subset_and_missing_edge_refused(self) -> None:
-        # Any ghc-9.14 module outside the twenty offends, alone.
+        # Any ghc-9.14 module outside the subset offends, alone.
         for module in ("GHC.Parser.Errors.Basic", "GHC.Types.Name",
-                       "GHC.Settings.Config", "GHC.Prelude.Basic",
+                       "GHC.Prelude.Basic", "GHC.Settings.Config.Extra",
                        "GHC.Utils.Constants"):
             with self.subTest(module=module):
                 row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
                        "compiler", module)
                 self.assertEqual(
                     closure.deferred_closure_offenders([row]), [row])
-        # Each of the twenty alone is admitted by the gate.
+        # Each of the 21 alone is admitted by the gate.
         for module in sorted(self.EXPECTED_MODULES):
             with self.subTest(module=module):
                 row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
@@ -582,15 +584,15 @@ class CompilerSubset914Test(unittest.TestCase):
     # refused Panic.Plain plus every transitive importer (all but
     # FastMutInt). The batch must now carry exactly the oracle
     # global-autogen `-i` root, for ghc-9.14 only, while the emitted
-    # roots stay the exact twenty.
+    # roots stay the exact 21.
     def test_generated_settings_config_autogen_wiring(self) -> None:
         self.assertEqual(
             set(closure.GHC_COMPILER_GENERATED_DEPENDENCIES),
             {"GHC.Settings.Config"})
-        # Compile-time dependency only: never an emitted spec/root.
+        # Only the explicit project-name slice is emitted.
         self.assertEqual(
             {s[3] for s in self._compiler_specs()}, self.EXPECTED_MODULES)
-        self.assertNotIn(
+        self.assertIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
         # No other unit gets the autogen source root.
@@ -655,7 +657,7 @@ class CompilerSubset914Test(unittest.TestCase):
     # recorded an external GHC.Version.cProjectVersion in
     # ghc-boot-9.14 that no closure spec defined, and closure-archive
     # lowering refused it as an unknown callee. The defining
-    # ghc-boot documents must now be spec'd, with the twenty roots
+    # ghc-boot documents must now be spec'd, with the 21 roots
     # and every ordinary ghc-boot row preserved exactly.
     BOOT_SIX = {
         "GHC.Utils.Encoding", "GHC.Utils.Encoding.UTF8",
@@ -693,11 +695,10 @@ class CompilerSubset914Test(unittest.TestCase):
         self.assertEqual(
             set(closure.GHC_BOOT_GENERATED_MODULES),
             {"PackageInfo_ghc_boot"})
-        # Thirteen compiler roots unchanged; Settings.Config still
-        # compile-time only (never an emitted ghc-9.14 root).
+        # The compiler slice is distinct from the ghc-boot re-export.
         self.assertEqual(
             {s[3] for s in self._compiler_specs()}, self.EXPECTED_MODULES)
-        self.assertNotIn(
+        self.assertIn(
             "GHC.Settings.Config",
             {s[3] for s in self._compiler_specs()})
         self.assertEqual(closure.deferred_closure_offenders(), [])
@@ -842,6 +843,7 @@ class CompilerSubset914Test(unittest.TestCase):
               '"name":"$fEqStringLexError"'),
              ("ghc-9.14_GHC.Parser.Errors.Types.jstg.json",
               '"name":"$w$cshowsPrec"'),
+             ("ghc-9.14_GHC.Settings.Config.jstg.json", '"name":"cProjectName"'),
              ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"mkHooplLabel"'),
              ("ghc-9.14_GHC.Cmm.Dataflow.Label.jstg.json", '"name":"$fEqLabel"'),
              ("ghc-9.14_GHC.Cmm.Dataflow.Graph.jstg.json", '"name":"revPostorderFrom"'),
@@ -851,6 +853,7 @@ class CompilerSubset914Test(unittest.TestCase):
             closure.SLICED_CLOSURE_SEEDS,
             {"GHC.Parser.Errors.Types": frozenset(
                 {"$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
+             "GHC.Settings.Config": frozenset({"cProjectName"}),
              "GHC.Cmm.Dataflow.Label": frozenset(
                  {"mkHooplLabel", "mapLookup", "mapFromList", "setEmpty",
                   "setInsert", "setMember", "$fEqLabel", "$fShowLabel"}),
@@ -1039,6 +1042,149 @@ class CompilerSubset914Test(unittest.TestCase):
         # Negative (-): empty seed set refuses.
         self.assertIsNone(closure._slice_reachable_bindings(
             self._errors_types_doc(), frozenset()))
+
+    def _settings_config_doc(self) -> dict:
+        own = "GHC.Settings.Config"
+
+        def ident(name, module=own, entity="binding",
+                  unit="ghc-9.14", ns="v"):
+            return {"entity": entity, "module": module, "name": name,
+                    "ns": ns, "unit": unit}
+
+        def bind(name, refs):
+            return {"binder": {"id": ident(name), "reps": ["lifted"]},
+                    "rhs": {"kind": "closure", "refs": refs}}
+
+        return {
+            "version": "2.3-draft", "format": "jstg",
+            "module": {"name": own, "unit": "ghc-9.14"},
+            "interface": {"hash": "cfg", "imports": []},
+            "constructors": [],
+            "tycons": [],
+            "externals": [
+                {"id": ident("$fShowInt", module="GHC.Internal.Show",
+                             unit="ghc-internal")},
+            ],
+            "bindings": [
+                {"kind": "bind", "rec": False, "binds": [
+                    # ghcApi's consumed bind: string-literal RHS,
+                    # reachable same-module string group only.
+                    bind("cProjectName",
+                         [ident("$cProjectNameStr")]),
+                    # Unconsumed defined binds (must be pruned).
+                    bind("cStage", [ident(
+                        "$fShowInt", module="GHC.Internal.Show",
+                        unit="ghc-internal")]),
+                    bind("cBuildPlatformString", []),
+                ]},
+                {"kind": "string",
+                 "binder": {"id": ident("$cProjectNameStr"),
+                            "reps": ["addr"]},
+                 "bytes": "00"},
+                {"kind": "string",
+                 "binder": {"id": ident("$cStageStr"),
+                            "reps": ["addr"]},
+                 "bytes": "01"},
+            ],
+        }
+
+    def test_regression_ghcapi_cprojectname_specd(self) -> None:
+        by_mod = {s[3]: s for s in self._compiler_specs()}
+        row = ("ghc-9.14_GHC.Settings.Config.jstg.json", "ghc-9.14",
+               "compiler", "GHC.Settings.Config")
+        self.assertEqual(by_mod["GHC.Settings.Config"], row)
+        self.assertEqual(closure.deferred_closure_offenders([row]), [])
+        self.assertEqual(closure.deferred_closure_offenders(), [])
+        self.assertIn(
+            ("ghc-9.14_GHC.Settings.Config.jstg.json",
+             '"name":"cProjectName"'),
+            closure.OOT_REQUIRED_CONTENT["ghc-9.14"])
+        self.assertEqual(
+            closure.SLICED_CLOSURE_SEEDS["GHC.Settings.Config"],
+            frozenset({"cProjectName"}))
+        # Positive (+): source resolves verbatim from a synthetic
+        # oracle global-autogen root, for ghc-9.14 only.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = (root / "stage2/build/host/aarch64-apple-darwin"
+                   / "ghc-9.14/build/global-autogen"
+                   / "GHC/Settings/Config.hs")
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text(
+                'module GHC.Settings.Config where\n'
+                'cProjectName = "The Glorious Glasgow Haskell '
+                'Compilation System"\n', encoding="utf-8")
+            src_root = Path(td) / "compiler"
+            self.assertEqual(
+                closure._in_tree_module_source(
+                    "ghc-9.14", src_root, "GHC.Settings.Config",
+                    oracle_root=root),
+                cfg)
+            # No other unit gets the generated routing.
+            for unit in ("ghc-boot-9.14", "base-4.22.0.0"):
+                with self.subTest(unit=unit):
+                    self.assertEqual(
+                        closure._in_tree_module_source(
+                            unit, src_root, "GHC.Settings.Config",
+                            oracle_root=root),
+                        src_root / "GHC/Settings/Config.hs")
+
+    def test_positive_settings_config_slice_behavior(self) -> None:
+        doc = self._settings_config_doc()
+        seeds = closure.SLICED_CLOSURE_SEEDS["GHC.Settings.Config"]
+        # Regression shape: the whole document carries the
+        # unconsumed cStage/$fShowInt edge.
+        self.assertIn("cStage", self._binder_names(doc))
+        sliced = closure._slice_reachable_bindings(doc, seeds)
+        self.assertIsNotNone(sliced)
+        # Positive (+): exactly cProjectName and its string group,
+        # verbatim; unconsumed binds and the $fShowInt external go.
+        self.assertEqual(self._binder_names(sliced),
+                         {"cProjectName", "$cProjectNameStr"})
+        original = {b["binder"]["id"]["name"]: b
+                    for g in doc["bindings"] if g["kind"] == "bind"
+                    for b in g["binds"]}
+        for g in sliced["bindings"]:
+            if g["kind"] == "bind":
+                for b in g["binds"]:
+                    self.assertEqual(
+                        b, original[b["binder"]["id"]["name"]])
+        self.assertEqual(sliced["externals"], [])
+        self.assertEqual(sliced["interface"], doc["interface"])
+        self.assertIsNone(closure._unified_doc_header_error(
+            sliced, "GHC.Settings.Config", "ghc-9.14"))
+
+    def test_negative_settings_config_refusals(self) -> None:
+        # Negative (-): the generated module under any non-compiler
+        # unit offends even though its sliced ghc-9.14 row is admitted.
+        for unit in ("ghc-boot-9.14", "ghc-heap-9.14", "base-4.22.0.0"):
+            with self.subTest(unit=unit):
+                row = ("ghc-9.14_GHC.Settings.Config.jstg.json", unit,
+                       "compiler", "GHC.Settings.Config")
+                self.assertEqual(
+                    closure.deferred_closure_offenders([row]), [row])
+        # Negative (-): without the sliced-seed admission the
+        # ghc-9.14 row itself offends (generated deps stay deferred).
+        row = ("ghc-9.14_GHC.Settings.Config.jstg.json", "ghc-9.14",
+               "compiler", "GHC.Settings.Config")
+        with mock.patch.dict(closure.SLICED_CLOSURE_SEEDS, {}, clear=True):
+            self.assertEqual(
+                closure.deferred_closure_offenders([row]), [row])
+        # Negative (-): missing generated source fails closed.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertIsNone(closure._in_tree_module_source(
+                "ghc-9.14", root / "compiler", "GHC.Settings.Config",
+                oracle_root=root))
+        # Negative (-): a document lacking the seed refuses to slice.
+        doc = self._settings_config_doc()
+        doc["bindings"] = [
+            g for g in doc["bindings"]
+            if not (g["kind"] == "bind" and any(
+                b["binder"]["id"]["name"] == "cProjectName"
+                for b in g["binds"]))]
+        self.assertIsNone(closure._slice_reachable_bindings(
+            doc, closure.SLICED_CLOSURE_SEEDS["GHC.Settings.Config"]))
 
 
 class GeneratedInputs(unittest.TestCase):
