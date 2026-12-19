@@ -14,9 +14,10 @@ module Demo.Report
   ) where
 
 import qualified Data.ByteString.Char8 as BS
-import Data.List (foldl', sortBy)
+import Data.List (sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (listToMaybe)
 import Data.Ord (comparing)
 import qualified Data.Text as T
 
@@ -108,7 +109,7 @@ checkReport :: Report -> [String]
 checkReport r =
   [ check "prime count" 10 (reportPrimeCount r),
     check "checksum" 952 (reportChecksum r),
-    check "top word" (T.pack "the", 3) (head (reportTopWords r)),
+    check "top word" (Just (T.pack "the", 3)) (listToMaybe (reportTopWords r)),
     check "byte size positive" True (reportBytes r > 0)
   ]
   where

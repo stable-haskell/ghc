@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Data.List (isPrefixOf)
+import Data.Version (showVersion)
 import Demo.Report
   ( buildReport,
     checkReport,
@@ -12,7 +13,7 @@ import System.IO (hPutStrLn, stderr)
 
 main :: IO ()
 main = do
-  putStrLn ("compiler: " ++ compilerName ++ " " ++ fullCompilerVersion)
+  putStrLn ("compiler: " ++ compilerName ++ " " ++ showVersion fullCompilerVersion)
   let report = buildReport 30
   putStr (renderReport report)
   let results = checkReport report
