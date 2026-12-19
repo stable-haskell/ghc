@@ -37,7 +37,7 @@ REGRESSION_CASES = {
 # wave30 supersedes the TH/parsec part: template-haskell and parsec now
 # ship real closure specs (test_closure_wave30_th_parsec_leaves_triad),
 # so those modules left DROPPED. The pinned GHCi data modules now use
-# the real ghc-boot SizedSeq. The exact eight-module ghc-9.14
+# the real ghc-boot SizedSeq. The exact ten-module ghc-9.14
 # compiler subset (incl. GHC.Data.FastString) is now spec'd as an
 # in-tree batch; the remaining compiler internals stay excluded.
 # GHC.Settings.Config is compile-time-only, never spec'd.
@@ -52,6 +52,7 @@ GHC_COMPILER_MODULES = {
     "GHC.SysTools.Ar", "GHC.Data.FastMutInt", "GHC.Data.FastString",
     "GHC.Data.StringBuffer", "GHC.Utils.Misc", "GHC.Utils.Panic.Plain",
     "GHC.Utils.BufHandle", "GHC.Utils.Ppr",
+    "GHC.Data.Strict", "GHC.Types.SrcLoc",
 }
 # ghc-boot census: four baseline rows plus the planned pair.
 GHC_BOOT_MODULES = {
@@ -122,7 +123,7 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
             self.assertNotIn(module, specced_mods)
         self.assertIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
         self.assertIn("ghci-9.14", closure.IN_TREE_BATCH_UNITS)
-        # Exactly the eight compiler rows (all compiler/ rooted) and
+        # Exactly the ten compiler rows (all compiler/ rooted) and
         # exactly the six ghc-boot rows; Settings.Config never spec'd.
         self.assertEqual(
             {(u, r, m) for _, u, r, m in closure.CLOSURE_SPECS

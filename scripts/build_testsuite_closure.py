@@ -332,12 +332,13 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
     # same-unit; GHCi.BinaryArray batches with the trio).
     "ghci-9.14",
-    # The eight-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
+    # The ten-module ghc-9.14 compiler subset (GHC_COMPILER_UNIT,
     # GHC_COMPILER_CLOSURE_MODULES below): FastString imports the
     # FastMutInt/Misc/Panic.Plain rows, StringBuffer and Ppr import
-    # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString
-    # and Ppr imports BufHandle, so the subset compiles as one batch
-    # for self-consistent same-unit interface hashes.
+    # FastString/Panic.Plain, BufHandle imports FastMutInt/FastString,
+    # Ppr imports BufHandle, and SrcLoc imports Strict/Misc/FastString,
+    # so the subset compiles as one batch for self-consistent
+    # same-unit interface hashes.
     "ghc-9.14",
 })
 
@@ -1838,10 +1839,10 @@ def _ghc_internal_recipe() -> dict[str, str] | None:
 
 GHC_HEAP_UNIT = "ghc-heap-9.14"
 
-# ghc-9.14 compiler-library subset: exactly the eight modules in
+# ghc-9.14 compiler-library subset: exactly the ten modules in
 # GHC_COMPILER_CLOSURE_MODULES may be spec'd / emitted; every other
 # compiler/ module stays deferred fail-closed
-# (deferred_closure_offenders). The eight are plain pinned-tree `.hs`
+# (deferred_closure_offenders). The ten are plain pinned-tree `.hs`
 # under `compiler/` (none is Hadrian/generated), but they are NOT
 # import-closed: same-unit imports outside the set (GHC.Prelude.Basic,
 # GHC.Utils.Constants, ...) resolve at batch-compile time only, from
@@ -1874,9 +1875,11 @@ GHC_COMPILER_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Utils.Panic.Plain",
     "GHC.Utils.BufHandle",
     "GHC.Utils.Ppr",
+    "GHC.Data.Strict",
+    "GHC.Types.SrcLoc",
 })
 
-# Compile-time-only generated dependencies of the eight-module subset:
+# Compile-time-only generated dependencies of the ten-module subset:
 # modules with no pinned-tree `.hs` that the subset's transitive
 # same-unit imports actually reach (measured from the pinned sources:
 # Panic.Plain -> GHC.Settings.Config; no other global-autogen module
@@ -1966,13 +1969,17 @@ def _ghc_boot_missing_generated(
 def _batch_autogen_flags(unit_id: str, modules: set[str]) -> list[str]:
     """Use generated roots only for targets whose import closure needs them.
 
-    In the pinned compiler subset only Ar and FastMutInt are independent
-    of Panic.Plain and its Config import. A newly admitted compiler target
-    conservatively requires Config. Per-module retries can still produce
-    the independent targets if generation is incomplete.
+    In the pinned compiler subset only Ar, FastMutInt and Strict are
+    independent of Panic.Plain and its Config import (Strict imports
+    only base modules in the pinned source). SrcLoc reaches Config
+    transitively (Misc/Panic -> Panic.Plain), so it -- like every other
+    admitted target beyond the independent three -- requires Config.
+    Per-module retries can still produce the independent targets if
+    generation is incomplete.
     """
     if (unit_id == GHC_COMPILER_UNIT
-            and modules - {"GHC.SysTools.Ar", "GHC.Data.FastMutInt"}):
+            and modules - {"GHC.SysTools.Ar", "GHC.Data.FastMutInt",
+                           "GHC.Data.Strict"}):
         return _compiler_autogen_flags(unit_id)
     if (unit_id == GHC_BOOT_UNIT
             and ("GHC.Version" in modules or modules & GHC_BOOT_GENERATED_MODULES)):
@@ -2373,7 +2380,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # GHC.Generics/Data.List, all already provided.
     ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq"),
     # GHC.Version + its autogen dep: GHC.Settings.Config (compile-time
-    # only for the eight-module subset) re-exports module GHC.Version
+    # only for the ten-module subset) re-exports module GHC.Version
     # wholly, so Panic.Plain records an external
     # GHC.Version.cProjectVersion (ghc-boot-9.14) that no spec defined
     # and closure-archive lowering refused it as unknown. The
@@ -2474,6 +2481,16 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-9.14_GHC.Utils.BufHandle.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.BufHandle"),
     ("ghc-9.14_GHC.Utils.Ppr.jstg.json", "ghc-9.14", "compiler", "GHC.Utils.Ppr"),
     ("ghc-9.14_GHC.SysTools.Ar.jstg.json", "ghc-9.14", "compiler", "GHC.SysTools.Ar"),
+    # GHC.Data.Strict/GHC.Types.SrcLoc: T19156 imports mkRealSrcLoc/
+    # combineSrcSpans/srcLocSpan/RealSrcLoc from SrcLoc and Strict.Just;
+    # pre-fix both were absent from the archive, so lowering refused
+    # the `unknown import ... GHC.Types.SrcLoc mkRealSrcLoc`. Both are
+    # plain pinned-tree `.hs` under compiler/ with no SOURCE/CPP knot:
+    # Strict imports only base, SrcLoc's ghc-9.14 imports land in
+    # Misc/FastString (spec'd), Panic/Outputable/Json (compile-time
+    # only via pinned `-i compiler/`), and Strict (spec'd here, first).
+    ("ghc-9.14_GHC.Data.Strict.jstg.json", "ghc-9.14", "compiler", "GHC.Data.Strict"),
+    ("ghc-9.14_GHC.Types.SrcLoc.jstg.json", "ghc-9.14", "compiler", "GHC.Types.SrcLoc"),
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -3004,14 +3021,14 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # out of CLOSURE_SPECS until their real blockers land, and the gate
 # below refuses any spec row naming them (fail closed, no stubs):
 # (1) the compiler library unit ``ghc-9.14`` outside the exact
-# eight-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
+# ten-module subset in GHC_COMPILER_CLOSURE_MODULES -- the HIE/API
 # tests (HieQueries, T11579, unboxedsums_unit_tests, ...) import
 # ``compiler/`` modules (GHC.Types.Name, GHC.Iface.Ext.Types,
 # GHC.Types.Unique, ...) whose sources need build-generated CPP
 # includes (primop-*.hs-incl) absent in out-of-tree compiles, plus
 # the whole compiler import graph; no pure ghc-boot subset provides
 # them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
-# spec'd above). The eight subset modules are exempted by name only;
+# spec'd above). The ten subset modules are exempted by name only;
 # any other ghc-9.14 spec row offends.
 # (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
 # defining modules are .hsc sources issuing ccalls
