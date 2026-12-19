@@ -70,6 +70,31 @@ class InstalledCompilerFixture(unittest.TestCase):
         cmd = [str(self.jdk / "java"), "-Xverify:all", "-Xmx256m", "--enable-native-access=ALL-UNNAMED",
                f"-Djava.io.tmpdir={self.cwd}", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-jar", str(jar), *args]
         return self.run_program(cmd)
+    @classmethod
+    def differential_tools(cls):
+        """Return the native oracle and both JDK 25 executables for paired checks."""
+        native = Path(os.environ.get("GHC_JVM_NATIVE_GHC") or os.environ.get("PINNED_GHC", ""))
+        if not native.is_file():
+            raise unittest.SkipTest("set PINNED_GHC to the native compiler")
+
+        def java(key, vendor, default_home):
+            override = os.environ.get(f"GHC_JVM_{key}_JAVA")
+            home = os.environ.get(f"GHC_JVM_{key}_HOME") or os.environ.get(default_home)
+            if not override and not home:
+                raise unittest.SkipTest(f"set {default_home} for {vendor}")
+            exe = Path(override) if override else Path(home) / "bin/java"
+            if not exe.is_absolute() or not exe.is_file():
+                raise AssertionError(f"invalid {vendor} executable {exe}")
+            probe = subprocess.run([str(exe), "-version"], timeout=20,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if (probe.returncode or vendor.encode() not in probe.stdout
+                    or b'version "25.' not in probe.stdout):
+                raise AssertionError(f"expected {vendor} 25 at {exe}, got {probe.stdout[:256]!r}")
+            return exe
+
+        return (native, java("TEMURIN", "Temurin", "JAVA_HOME"),
+                java("GRAAL", "GraalVM", "GRAALVM_HOME"))
+
     def run_program(self, cmd):
         if sys.platform == "darwin":
             policy = ('(version 1)(allow default)(deny network*)(deny file-write*)'

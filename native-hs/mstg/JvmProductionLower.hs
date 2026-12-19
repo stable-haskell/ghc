@@ -6015,11 +6015,13 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     defaultOnly (MVar v) body = do
       vOps <- lowerRArg ctx env (MVarArg v)
       sSlot <- freshSlot SRef
+      hitOps <- evaluatedDefaultHit ctx env v binder body res sSlot
       (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env
         (Just (liveKeysOfBodies [(body, [binderIdent binder])])) $ \envA ->
         bindForced envA body
       forceOps <- forceEnter sSlot
-      GenM (\st -> Right (vOps ++ [CStoreRef sSlot] ++ prelude ++ forceOps, st))
+      GenM (\st -> Right
+        (vOps ++ [CStoreRef sSlot] ++ hitOps ++ prelude ++ forceOps, st))
     defaultOnly scrutE body =
       forceScrutinee scrutE
         (Just (liveKeysOfBodies [(body, [binderIdent binder])]))
@@ -6153,15 +6155,51 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
 -- On a hit the scrutinee was already WHNF and the guard never
 -- forces, allocates or mutates, so no charge for work done is
 -- skipped; suspensions in the arm reserve\/poll as usual.
+--
+-- A post-pop return-continuation remainder ('gsContElig', no
+-- 'gsCurrentBlock' mark: 'withBody' clears the loop mark for every
+-- continuation) has no backedge to require, yet re-enters this site
+-- on every activation, paying the continuation write, the
+-- 'enterForCaseReturn' bounce and the pop\/take consume each time.
+-- There the same admitted shape and the same speculative lowering
+-- are kept without a backedge (and without the loop-projection
+-- cache, which needs a backedge to revisit): the guard and
+-- projection still precede every arm op, no stack register is
+-- written before them, and a guard failure jumps to the label
+-- immediately before the untouched fallback.  Decline is again
+-- exactly @([], st0)@.  Non-continuation, non-loop bodies are
+-- unchanged: no backedge, no hit.
+--
+-- A kept continuation hit widens its continuation method exactly
+-- like a continuation direct link, so both continuation hits mark
+-- 'gsContFired' on success (and only there): 'withBody' then
+-- replays an oversized body once with 'gsContLink' cleared, which
+-- clears 'gsContElig' and declines the hit to the exact fallback
+-- instead of failing assembly.  Declines return @([], st0)@ and
+-- never mark; the loop hit is unchanged.
+--
+-- Note [Evaluated default case in continuations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A default-only @MVar@ case in a continuation remainder binds its
+-- binder to the WHNF value as-is.  When the slot already holds a
+-- settled @Con@, @Thunk.unwrapIfCon@ returns that same object, so
+-- 'evaluatedDefaultHit' can bind the binder to the fresh projection
+-- local and lower the bounded body inline, skipping the write,
+-- enter and consume.  Admission is the guard plus @instanceof Con@
+-- (a @Pap@ WHNF still falls back, preserving the demanded force),
+-- a reference-slot variable, and 'boundedEvalConBody' with no field
+-- binders.  The original slot is never stored to, so every decline
+-- forces the exact original value through the untouched fallback.
 evaluatedConHit :: MCtx -> LEnv -> MstgIdent -> MstgBinder
               -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
               -> ResShape -> Int -> GenM [COp]
 evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
-  case gsCurrentBlock st0 of
-    Just (cur, nw, nr, _) -> case evaluatedConShape ctx env v binder dataAlts defBody of
-      Just (row, binders, body) -> hit st0 (cur, nw, nr, False) row binders body
-      Nothing -> Right ([], st0)
+  case evaluatedConShape ctx env v binder dataAlts defBody of
     Nothing -> Right ([], st0)
+    Just (row, binders, body) -> case gsCurrentBlock st0 of
+      Just (cur, nw, nr, _) -> hit st0 (cur, nw, nr, False) row binders body
+      Nothing | gsContElig st0 -> contHit st0 row binders body
+      _ -> Right ([], st0)
   where
     hit st0 mark@(cur, _, _, _) row binders body = case runGenM allocs st0 of
       Left _ -> Right ([], st0)
@@ -6171,8 +6209,8 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
               (lowerTail ctx (envArm binders cSlot) body res)) st1 of
           Right (armOps, st2)
             | selfEntryLabel cur `elem` [t | CGoTo t <- armOps] ->
-                let check = gate lFb ++ project tagSlot cSlot lFb
-                              (fromInteger (crTag row) :: Int)
+                let check = evaluatedConGate lFb ++ evaluatedConProject
+                              sSlot tagSlot cSlot lFb (fromInteger (crTag row) :: Int)
                     finish ops st = Right (ops ++ armOps ++ [CLabel lFb], st)
                 -- See Note [Invariant constructor projections on a backedge].
                 in case lookup (locKey v) (leLocs env) of
@@ -6180,12 +6218,25 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
                     | locKey (binderIdent binder) `notElem` freeVars body ->
                       let first = "cold" ++ lFb
                           ready = "hit" ++ lFb
-                          probe = [CLoadRef cSlot, CIfNull first] ++ gate lFb
+                          probe = [CLoadRef cSlot, CIfNull first]
+                            ++ evaluatedConGate lFb
                             ++ [CGoTo ready, CLabel first] ++ check ++ [CLabel ready]
                       in finish probe
                            st2 { gsLoopCons = (param, cSlot) : gsLoopCons st2 }
                   _ -> finish check st2
           Right _ -> Right ([], st0)
+          Left _ -> Right ([], st0)
+    -- See the continuation paragraph of
+    -- Note [Already-evaluated Con case shortcut]: same admission,
+    -- same guard, no backedge and no projection cache.
+    contHit st0 row binders body = case runGenM allocs st0 of
+      Left _ -> Right ([], st0)
+      Right ((tagSlot, cSlot, lFb), st1) ->
+        case runGenM (lowerTail ctx (envArm binders cSlot) body res) st1 of
+          Right (armOps, st2) -> Right
+            (evaluatedConGate lFb ++ evaluatedConProject
+               sSlot tagSlot cSlot lFb (fromInteger (crTag row) :: Int)
+             ++ armOps ++ [CLabel lFb], st2 { gsContFired = True })
           Left _ -> Right ([], st0)
     allocs = do
       tagSlot <- freshSlot SInt
@@ -6195,27 +6246,75 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
     envArm binders cSlot = extendEnvBinders
       ((binder, LRJava cSlot)
         : [(bnd, LWField cSlot i) | (bnd, i) <- zip binders [0 ..]]) env
-    gate lFb =
-      [ CLoadRef 1
-      , CGetField "ghcjvm/rts/Fiber" "raised" "Lghcjvm/rts/HsException;"
-      , CIfNonNull lFb
-      , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z", CIfNe lFb
-      , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
-      , CPushInt 0, CIfCmpNe lFb
-      , CLoadRef 1
-      , CInvokeStatic "ghcjvm/rts/Thunk" "directForceGateClosed"
-          "(Lghcjvm/rts/Fiber;)Z"
-      , CIfNe lFb ]
-    project tagSlot cSlot lFb tag =
-      [ CLoadRef sSlot
-      , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
-          "(Ljava/lang/Object;)Ljava/lang/Object;"
-      , CStoreRef cSlot
-      , CLoadRef cSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq lFb
-      , CLoadRef cSlot, CCheckCast "ghcjvm/rts/Con"
-      , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
-      , CGetField "ghcjvm/rts/Info" "tag" "I", CStoreInt tagSlot
-      , CLoadInt tagSlot, CPushInt tag, CIfCmpNe lFb ]
+-- | Scheduler gate for the evaluated hits: any raised exception,
+-- debug stepping, pending asynchronous poll or closed direct-force
+-- gate transfers to the fallback label @lFb@ before any stack
+-- register is written.  Direct force stays disabled here exactly
+-- as on the loop path.
+evaluatedConGate :: String -> [COp]
+evaluatedConGate lFb =
+  [ CLoadRef 1
+  , CGetField "ghcjvm/rts/Fiber" "raised" "Lghcjvm/rts/HsException;"
+  , CIfNonNull lFb
+  , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z", CIfNe lFb
+  , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
+  , CPushInt 0, CIfCmpNe lFb
+  , CLoadRef 1
+  , CInvokeStatic "ghcjvm/rts/Thunk" "directForceGateClosed"
+      "(Lghcjvm/rts/Fiber;)Z"
+  , CIfNe lFb ]
+
+-- | Read-only projection of the original slot into a fresh local:
+-- @unwrapIfCon@, then @instanceof Con@, otherwise transfer to
+-- @lFb@.  The original slot is never stored to.
+evaluatedConUnwrap :: Int -> Int -> String -> [COp]
+evaluatedConUnwrap sSlot cSlot lFb =
+  [ CLoadRef sSlot
+  , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
+      "(Ljava/lang/Object;)Ljava/lang/Object;"
+  , CStoreRef cSlot
+  , CLoadRef cSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq lFb ]
+
+-- | 'evaluatedConUnwrap' plus the single admitted tag check into
+-- a fresh int local.
+evaluatedConProject :: Int -> Int -> Int -> String -> Int -> [COp]
+evaluatedConProject sSlot tagSlot cSlot lFb tag =
+  evaluatedConUnwrap sSlot cSlot lFb
+  ++ [ CLoadRef cSlot, CCheckCast "ghcjvm/rts/Con"
+     , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
+     , CGetField "ghcjvm/rts/Info" "tag" "I", CStoreInt tagSlot
+     , CLoadInt tagSlot, CPushInt tag, CIfCmpNe lFb ]
+-- | Default-only continuation hit (see
+-- Note [Evaluated default case in continuations]).  Decline is
+-- exactly @([], st0)@, as in 'evaluatedConHit'.  A kept hit marks
+-- 'gsContFired', like the data-case continuation hit, so an
+-- oversized continuation method replays through 'withBody' with
+-- 'gsContLink' cleared and this hit declines to the fallback.
+evaluatedDefaultHit :: MCtx -> LEnv -> MstgIdent -> MstgBinder
+                    -> MstgExpr -> ResShape -> Int -> GenM [COp]
+evaluatedDefaultHit ctx env v binder body res sSlot = GenM $ \st0 ->
+  case (gsContElig st0, lookup (locKey v) (leLocs env)) of
+    (True, Just (LRParam _)) -> attempt st0
+    (True, Just (LRJava _)) -> attempt st0
+    _ -> Right ([], st0)
+  where
+    attempt st0
+      | not (boundedEvalConBody ctx env binder [] body) = Right ([], st0)
+      | otherwise = case runGenM allocs st0 of
+          Left _ -> Right ([], st0)
+          Right ((cSlot, lFb), st1) ->
+            case runGenM (lowerTail ctx
+                    (extendEnvBinders [(binder, LRJava cSlot)] env)
+                    body res) st1 of
+              Right (armOps, st2) -> Right
+                (evaluatedConGate lFb
+                 ++ evaluatedConUnwrap sSlot cSlot lFb
+                 ++ armOps ++ [CLabel lFb], st2 { gsContFired = True })
+              Left _ -> Right ([], st0)
+    allocs = do
+      cSlot <- freshSlot SRef
+      lFb <- freshLabel "evfb"
+      pure (cSlot, lFb)
 -- | Admission for 'evaluatedConHit' (see the Note above).
 evaluatedConShape :: MCtx -> LEnv -> MstgIdent -> MstgBinder
                   -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
