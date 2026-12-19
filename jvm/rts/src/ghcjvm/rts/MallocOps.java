@@ -11726,17 +11726,13 @@ public final class MallocOps {
   // the full caller contract.
 
   /**
-   * Checked C companion ByteArray entry (unsafe scheduling only):
-   * invoke the single pinned {@code uint8*->uint8} export against the
-   * actual guest {@link ByteArray} {@code carrier} at offset {@code 0}
-   * and return its {@code uint8} result zero-extended to {@code long}
-   * ({@code 0..255}). {@code carrier} must be that ByteArray object
-   * (never an {@code Addr}, closure or any other object) with a
-   * non-empty logical payload, quiescent for the call's duration; a
-   * frozen carrier must already be pinned. Synchronous only: never
-   * call this from a safe lane, and never retain the carrier's native
-   * view across the call -- this door exposes no segment or address
-   * to its caller at all.
+   * Invoke a pinned pointer companion at offset zero under unsafe
+   * scheduling and return its unsigned byte result as a {@code long}.
+   * Keep the carrier quiescent for the entire synchronous call.
+   * {@code uint8*->uint8} takes a nonempty guest {@link ByteArray}.
+   * A frozen ByteArray must already be pinned. {@code void**->uint8}
+   * takes an {@link HsArray} with at least two slots. C compares private
+   * tokens for the first two identities and receives no guest pointers.
    */
   public static long invokeCheckedCUint8ByteArray(
       String sha256, String symbol, String signature, Object carrier, long offset) {

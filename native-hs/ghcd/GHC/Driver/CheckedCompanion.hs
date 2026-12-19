@@ -18,14 +18,10 @@
 -- void-result grammar), or the distinct value-result grammar:
 -- 1..10 parameters drawn from
 -- @int8,int16,int32,int64,uint8,uint16,uint32@ and a single result
--- drawn from that same seven-token set, or the single exact pinned
--- pointer spelling @uint8*->uint8@ (that exact parameter/result
--- text only; see 'validSignature').  No
--- fixture name, symbol, or signature is hardcoded: the schema is
--- generic.  Admission is shape-only over provisioned index data;
--- the single pinned pointer case in the provisioned Nix allowlist
--- is enforced name-free over that data, and exact staged-byte
--- hashes gate binding selection before any signature is trusted.
+-- drawn from that same seven-token set, or one of the two exact
+-- pointer signatures @uint8*->uint8@ and @void**->uint8@. See
+-- 'validSignature'. Only the provisioned index supplies symbol names.
+-- Exact staged-byte hashes gate selection before any binding is trusted.
 -- An index may carry many libraries, but a matched
 -- library must carry exactly one symbol, so one supplied @.c@
 -- validates to exactly one binding.
@@ -773,13 +769,13 @@ isStrictIdent (first : rest) =
 --   @uint8@ parameters @->uint8@ or the mixed-width
 --   @int64,uint32,int64,int64->int64@.  A @uint64@ lane and a @void@
 --   result refuse in this grammar.
--- * the single pinned pointer spelling @uint8*->uint8@ (exactly
---   that parameter text and that result; no other pointer
+-- * the pinned @uint8*->uint8@ byte and @void**->uint8@ identity calls (exactly
+--   those parameter texts and that result; no other pointer
 --   spelling, width, or result is admitted).
 --
 -- Admission here is shape-only over provisioned index data: no
--- fixture or symbol name is matched.  The single pinned pointer
--- case in the provisioned Nix allowlist is enforced name-free over
+-- fixture or symbol name is matched.  Each pinned pointer
+-- family in the provisioned Nix allowlist is enforced name-free over
 -- that data (counted by shape text at Nix provisioning time), and
 -- exact staged-byte hashes gate binding selection upstream.
 validSignature :: String -> Bool
@@ -787,7 +783,7 @@ validSignature signature =
   case splitOnce "->" signature of
     Nothing -> False
     Just (paramsPart, resultPart)
-      | paramsPart == "uint8*" && resultPart == "uint8" -> True
+      | paramsPart `elem` ["uint8*", "void**"] && resultPart == "uint8" -> True
       | resultPart == "void" ->
           paramsPart == "void"
             || validParams 8 voidResultParams (splitOnChar ',' paramsPart)

@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HEX64, IDENT = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SIX = r"(?:int(?:8|16|32|64)|uint(?:8|16|32))"
-SIG = re.compile(r"^((?:void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r"|uint8\*->uint8)$")
+SIG = re.compile(r"^((?:void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r"|uint8\*->uint8|void\*\*->uint8)$")
 # Fixture data (provisioned inputs, mirrored in the derivation allowlist).
 EXPECT_SOURCES = {"T23034_c.c": "cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953", "T23034.h": "c6307a84a7602b3aded17f12b81e03e91b45067b8031222d656f7b17b843657c"}
 EXPECT_SYMBOLS = {"t_printf": "int64,int32,int16,int8->void"}
@@ -55,6 +55,16 @@ T16650A_DIR = "testsuite/tests/ffi/should_run"
 UNLIFTED_SOURCES = {"UnliftedNewtypesByteArrayOffset_c.c": "2266b811a3538988246150692d032e7b5686f51b1c6510b753c3e6929d2d2724"}
 UNLIFTED_SYMBOLS = {"head_bytearray": "uint8*->uint8"}
 UNLIFTED_DIR = "testsuite/tests/ffi/should_run"
+# T16650b/c/d: exact pinned inputs for ffi:T16650b/c/d, declared last
+# (14th/15th/16th libraries), sole carriers of void**->uint8 with the
+# same symbol.  c/d pinned sources are byte-identical (same hash).
+IDENTITY = [
+    ("T16650b_c", {"T16650b_c.c": "860fa5e6c3dd9fbce79dc1642066bd914d82ac1731a40ab0ce0050afee004991"}),
+    ("T16650c_c", {"T16650c_c.c": "46f9f28e4550c5cfe90e6601ac1a0ae13a2ca85753c0eb51af876fb7047b4506"}),
+    ("T16650d_c", {"T16650d_c.c": "46f9f28e4550c5cfe90e6601ac1a0ae13a2ca85753c0eb51af876fb7047b4506"}),
+]
+IDENTITY_SYMBOLS = {"is_doubleton_homogenous": "void**->uint8"}
+IDENTITY_DIR = "testsuite/tests/ffi/should_run"
 SUFFIX = "-ghc-jvm-pixel-c-companions"
 
 
@@ -83,6 +93,7 @@ def validate(data: object, base: Path | None) -> dict:
     pins.append((T18527_SOURCES, T18527_SYMBOLS))
     pins.append((T16650A_SOURCES, T16650A_SYMBOLS))
     pins.append((UNLIFTED_SOURCES, UNLIFTED_SYMBOLS))
+    pins.extend((sources, IDENTITY_SYMBOLS) for _, sources in IDENTITY)
     for lib, (sources, symbols) in zip(data["libraries"], pins[:len(data["libraries"])], strict=True):
         if lib.get("sources") != sources or lib.get("symbols") != symbols:
             raise ValueError("changed pinned inputs")
@@ -225,6 +236,38 @@ class WiringTest(unittest.TestCase):
         bad13["libraries"][12]["symbols"] = {"other_head": "uint8*->uint8"}
         with self.assertRaises(ValueError):
             validate(bad13, None)
+        # Regression (+): the full 16-library manifest (synth13 plus
+        # T16650b/c/d last, void**->uint8 carriers, same symbol,
+        # c/d identical hash) validates.
+        self.assertLess(nix.index('imageStem = "UnliftedNewtypesByteArrayOffset_c"'),
+                        nix.index('imageStem = "T16650b_c"'))
+        synth16 = {"version": 1, "libraries": synth13["libraries"] + [
+            {"sources": sources, "image": stem + ".dylib", "sha256": "7" * 64,
+             "symbols": IDENTITY_SYMBOLS} for stem, sources in IDENTITY]}
+        validate(synth16, None)
+        self.assertEqual(len(synth16["libraries"]), 16)
+        for stem, sources in IDENTITY:
+            for needle in ('imageStem = "%s"' % stem, *sources.values(),
+                           '"is_doubleton_homogenous" = "void**->uint8"'):
+                self.assertIn(needle, nix)
+        self.assertEqual(nix.count('"is_doubleton_homogenous" = "void**->uint8"'), 3)
+        # Negative (-): tampered 14th/15th/16th libraries refuse:
+        # bad spellings, b hash under c name, unrelated symbol.
+        for bad_sig in ("uint8->uint8", "void*->uint8", "void***->uint8",
+                        "void**->void", "uint8**->uint8", "addr->uint8"):
+            for index in (13, 14, 15):
+                bad16 = copy.deepcopy(synth16)
+                bad16["libraries"][index]["symbols"]["is_doubleton_homogenous"] = bad_sig
+                with self.assertRaises(ValueError):
+                    validate(bad16, None)
+        bad16 = copy.deepcopy(synth16)
+        bad16["libraries"][14]["sources"]["T16650c_c.c"] = list(IDENTITY[0][1].values())[0]
+        with self.assertRaises(ValueError):
+            validate(bad16, None)
+        bad16 = copy.deepcopy(synth16)
+        bad16["libraries"][15]["symbols"] = {"other_identity": "void**->uint8"}
+        with self.assertRaises(ValueError):
+            validate(bad16, None)
         # Negative (-): a tampered 11th library refuses fail-closed.
         bad11 = copy.deepcopy(synth11)
         bad11["libraries"][10]["symbols"]["func"] = "int64->int64"
@@ -251,17 +294,18 @@ class ManifestTest(unittest.TestCase):
     def test_positive_manifest_at_actual_nix_path(self):
         self.assertRegex(self.manifest.parent.name, r"^[0-9a-z]{32}-ghc-jvm-pixel-c-companions$")
         data = validate(json.loads(self.manifest.read_text()), self.manifest.parent)
-        self.assertEqual(len(data["libraries"]), 13)
-        # Regression (+): all 13 real image digests are distinct (a
-        # Linux soname collapse of the pointer pair would fail here
-        # and at runtime duplicate-sha256 refusal).
-        self.assertEqual(len({lib["sha256"] for lib in data["libraries"]}), 13)
+        self.assertEqual(len(data["libraries"]), 16)
+        # Regression (+): all 16 real image digests are distinct (a
+        # Linux soname collapse of the pointer pair / identity trio
+        # would fail here and at runtime duplicate-sha256 refusal).
+        self.assertEqual(len({lib["sha256"] for lib in data["libraries"]}), 16)
         expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [
             (stem, {s: d}, {y: ",".join([t] * 10) + "->" + t}) for stem, s, d, y, t in PRIMFFI]
         expected.extend((stem, sources, symbols) for stem, _, sources, symbols in NULLARY)
         expected.append(("T18527FFI_c", T18527_SOURCES, T18527_SYMBOLS))
         expected.append(("T16650a_c", T16650A_SOURCES, T16650A_SYMBOLS))
         expected.append(("UnliftedNewtypesByteArrayOffset_c", UNLIFTED_SOURCES, UNLIFTED_SYMBOLS))
+        expected.extend((stem, sources, IDENTITY_SYMBOLS) for stem, sources in IDENTITY)
         for lib, (stem, sources, symbols) in zip(data["libraries"], expected, strict=True):
             self.assertEqual(lib["sources"], sources)
             self.assertEqual(lib["symbols"], symbols)
@@ -279,6 +323,8 @@ class ManifestTest(unittest.TestCase):
             for name, digest in T18527_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / T18527_DIR / name), digest, name)
             for name, digest in T16650A_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / T16650A_DIR / name), digest, name)
             for name, digest in UNLIFTED_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / UNLIFTED_DIR / name), digest, name)
+            for _, sources in IDENTITY:
+                for name, digest in sources.items(): self.assertEqual(sha256(Path(src_root) / IDENTITY_DIR / name), digest, name)
 
     def test_negative_tampered_manifests_refused(self):
         good = json.loads(self.manifest.read_text())
@@ -347,6 +393,19 @@ class ManifestTest(unittest.TestCase):
             cases.append(data)
         data = copy.deepcopy(good)  # duplicate image sha256 across the pair
         data["libraries"][12]["sha256"] = data["libraries"][11]["sha256"]
+        cases.append(data)
+        for index, (_, sources) in enumerate(IDENTITY, start=13):
+            for filename in sources:
+                data = copy.deepcopy(good)
+                data["libraries"][index]["sources"][filename] = "0" * 64
+                cases.append(data)
+            for sig in ("uint8->uint8", "void*->uint8", "void***->uint8",
+                        "void**->void", "uint8**->uint8", "addr->uint8"):
+                data = copy.deepcopy(good)
+                data["libraries"][index]["symbols"]["is_doubleton_homogenous"] = sig
+                cases.append(data)
+        data = copy.deepcopy(good)  # duplicate image sha256 across identity c/d
+        data["libraries"][15]["sha256"] = data["libraries"][14]["sha256"]
         cases.append(data)
         with tempfile.TemporaryDirectory(prefix="nix132-") as td:
             base = Path(td)

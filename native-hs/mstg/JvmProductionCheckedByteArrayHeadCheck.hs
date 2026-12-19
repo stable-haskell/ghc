@@ -168,7 +168,7 @@ main = do
     , ("parse-ptr-result-signed", "uint8*->int8", "parameters must be")
     , ("parse-ptr-to-void", "uint8*->void", "parameters must be")
     , ("parse-ptr-second-param", "uint8,uint8*->uint8", "parameters must be")
-    , ("parse-voidptr", "void**->uint8", "parameters must be")
+    , ("parse-voidptr", "void*->uint8", "parameters must be")
     , ("parse-ptr-spaced", "uint8* ->uint8", "whitespace") ]
   -- (+) regression/positive: scrutinee and tail unsafe shapes.
   expectCall "case-head"

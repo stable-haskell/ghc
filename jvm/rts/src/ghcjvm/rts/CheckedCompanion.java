@@ -87,6 +87,31 @@ import java.util.Set;
  * ({@code 0..255}). The {@code long[]} lanes and every safe scheduling
  * lane refuse this shape outright: a pin lifetime cannot span a park
  * or a worker queue, so there is deliberately no safe door for it.
+ *
+ * <p>The fourth, distinct lane ({@link #invokePointerIdentityValue},
+ * reached through the same synchronous carrier entry) admits exactly
+ * the one pinned text {@code void**->uint8} and nothing else: one
+ * anonymous {@code void**} array parameter and a {@code uint8} result,
+ * for a pinned C definition that only compares {@code arr[0]} with
+ * {@code arr[1]} for pointer equality and never dereferences, stores
+ * or escapes either slot. Its carrier is the actual guest {@link
+ * HsArray} object (the {@code MutableArrayArray#} /
+ * {@code MutableArray#} / {@code SmallMutableArray#} value, erased
+ * newtypes included -- the identical object arrives) with a logical
+ * length of at least two. No guest reference ever crosses to C: this
+ * class copies two private anonymous identity tokens into a
+ * call-confined native segment and hands C only that segment -- equal
+ * guest objects (raw {@code ==}, no link-holder dereference) map to
+ * the same token and distinct objects to distinct tokens, so C's own
+ * comparison observes exactly guest pointer identity while no real
+ * heap address, pinned payload address or {@code Addr} token escapes
+ * (INV-FFI-001/002/005). The segment is closed on return, the carrier
+ * and its first two slots stay rooted in locals through the downcall,
+ * and the result rides back zero-extended ({@code 0..255}). The
+ * {@code long[]} lanes and every safe scheduling lane refuse this
+ * shape outright, exactly as for {@code uint8*}: the token segment
+ * lifetime cannot span a park or a worker queue, so there is
+ * deliberately no safe door for it.
  */
 @SuppressWarnings("restricted")
 final class CheckedCompanion {
@@ -128,6 +153,12 @@ final class CheckedCompanion {
       throw refuse(
           "void checked companion invocation rejects the uint8* pointer shape"
               + " (synchronous ByteArray carrier door only): "
+              + signature);
+    }
+    if (parsed.params().contains("void**")) {
+      throw refuse(
+          "void checked companion invocation rejects the void** pointer-identity shape"
+              + " (synchronous HsArray carrier door only): "
               + signature);
     }
     if (!parsed.result().equals("void")) {
@@ -227,6 +258,17 @@ final class CheckedCompanion {
               + " (synchronous ByteArray carrier door only, no safe lane): "
               + signature);
     }
+    if (parsed.params().contains("void**")) {
+      // No long[] carrier and no safe door either: the identity tokens
+      // live in a call-confined segment that exists only inside one
+      // synchronous downcall, never across a park or a safe-io queue.
+      // Refuse here, at the boundary, before any park, lease or worker
+      // leg (and in invokeValue before any manifest or image is touched).
+      throw refuse(
+          "value checked companion invocation rejects the void** pointer-identity shape"
+              + " (synchronous HsArray carrier door only, no safe lane): "
+              + signature);
+    }
     if (parsed.result().equals("void")) {
       throw refuse(
           "value checked companion invocation rejects void result signature: " + signature);
@@ -234,13 +276,11 @@ final class CheckedCompanion {
   }
 
   /**
-   * The ByteArray-carrier door for the exact pinned shape: validate
-   * ({@code sha256}, {@code symbol}, {@code signature}) against the
-   * pinned manifest/image exactly as {@link #invokeValue} does, then
-   * downcall {@code uint8_t * -> uint8_t} once, synchronously, on the
-   * calling thread.
+   * Synchronous checked pointer calls. The exact {@code void**->uint8}
+   * signature at offset zero delegates to {@link #invokePointerIdentityValue}.
+   * The remainder of this contract covers only the ByteArray path.
    *
-   * <p>Caller contract (the whole of it): {@code signature} is exactly
+   * <p>The signature for a ByteArray is exactly
    * {@code "uint8*->uint8"}; {@code offset} is exactly {@code 0} (the
    * byte C reads is logical byte {@code 0}); {@code carrier} is the
    * actual guest {@link ByteArray} object (the {@code unlifted}
@@ -300,6 +340,19 @@ final class CheckedCompanion {
       String sha256, String symbol, String signature, Object carrier, long offset) {
     requireSha256(sha256, "requested image sha256");
     requireCIdentifier(symbol, "symbol");
+    // The synchronous carrier entry dispatches by exact signature text
+    // to exactly one of the two pinned pointer lanes: the ByteArray
+    // lane below, or the pointer-identity lane (offset exactly 0 there
+    // too). The entry name is the historical ByteArray door; dispatch
+    // is by exact text only, never by carrier probing.
+    if ("void**->uint8".equals(signature)) {
+      if (offset != 0L) {
+        throw refuse(
+            "pointer-identity checked companion invocation admits only offset 0, got "
+                + offset);
+      }
+      return invokePointerIdentityValue(sha256, symbol, signature, carrier);
+    }
     // Exact-text admission; parseCheckedSignature additionally proves
     // the text is the sole pointer shape in the grammar.
     if (!"uint8*->uint8".equals(signature)) {
@@ -356,6 +409,147 @@ final class CheckedCompanion {
             convertResult(
                 selected.result(),
                 invokeDowncall(image, selected, descriptor, new Object[] {seg})));
+  }
+
+  /**
+   * The pointer-identity door for the exact pinned shape: validate
+   * ({@code sha256}, {@code symbol}, {@code signature}) against the
+   * pinned manifest/image exactly as {@link #invokeByteArrayValue}
+   * does, then downcall {@code void ** -> uint8_t} once,
+   * synchronously, on the calling thread.
+   *
+   * <p>Caller contract (the whole of it): {@code signature} is exactly
+   * {@code "void**->uint8"}; {@code carrier} is the actual guest
+   * {@link HsArray} object ({@code MutableArrayArray#},
+   * {@code MutableArray#} or {@code SmallMutableArray#}, erased
+   * newtypes included -- the identical object arrives) with a logical
+   * length of at least two, not concurrently shrunk, resized or
+   * written by any other thread for the duration of the call. The
+   * call is {@code ccall unsafe} only: it runs inline, never parks,
+   * never queues on the safe-io lane, and registers no callback or
+   * upcall.
+   *
+   * <p>Token discipline (the whole point of this lane): the pinned C
+   * ({@code return (arr[0] == arr[1]);}, proved against the pinned
+   * pinned pointer-identity companion sources)
+   * compares two slot values for equality and returns the boolean; it
+   * never dereferences, stores or escapes either slot. No guest
+   * reference therefore crosses to C. This method reads slots 0 and 1
+   * through the carrier's own VarHandle/frozen accessors (raw
+   * references, exactly the guest pointer identity C would observe;
+   * no link-holder dereference, which is a CAS matching rule, not
+   * pointer identity), then copies two private anonymous identity
+   * tokens into a call-confined segment: slot 0's token is the address
+   * of a scratch word inside that segment, and slot 1's token is the
+   * same address when the two guest objects are raw-identical
+   * ({@code ==}) and the neighbouring scratch word otherwise. Equal
+   * guest refs thus map to the same token and distinct refs to
+   * distinct tokens -- for the only two slots C reads, that mapping is
+   * a function of guest identity alone, so C's comparison observes
+   * exactly {@code arr[0] == arr[1]} on guest identity, with null
+   * slots comparing equal only to null. The tokens are addresses of
+   * segment scratch, never a heap address, pinned payload address or
+   * {@code Addr} token, so nothing usable escapes even if C misbehaved
+   * and retained them; the segment (and with it both tokens) is closed
+   * when the call returns.
+   *
+   * <p>Roots and lifetime: no segment is allocated until manifest and
+   * image provenance have passed, so a provenance refusal leaves the
+   * carrier bit-for-bit untouched. The carrier state (logical length
+   * at least two) is checked fail-fast before provenance and
+   * rechecked after it, immediately before the two slot reads. Callers
+   * must keep the array quiescent throughout the call. An observed
+   * shrink below two elements causes refusal. These length and slot
+   * reads give no atomic snapshot under concurrent mutation. The
+   * carrier and both slot objects are held in locals and fenced after
+   * the downcall returns, so they stay GC-rooted for exactly the call
+   * (INV-FFI-002, INV-HEAP-002/005); {@code HsArray} has no pin in the
+   * {@code ByteArray} sense because C never touches guest storage --
+   * the temporary confined copy is the whole native surface. Neither
+   * the segment nor any token is returned, stored or otherwise
+   * allowed to escape this class.
+   *
+   * <p>Every refusal is a deterministic {@code REFUSED:}
+   * {@link IllegalStateException} before any downcall: wrong signature
+   * text, a null carrier, any carrier that is not an {@link HsArray}
+   * (in particular any {@code ByteArray}, {@code Addr} or closure), a
+   * logical length below two, or any manifest/image provenance failure
+   * inherited unchanged from the value lane. The result is the C
+   * {@code uint8_t} zero-extended to {@code 0..255}.
+   */
+  static long invokePointerIdentityValue(
+      String sha256, String symbol, String signature, Object carrier) {
+    requireSha256(sha256, "requested image sha256");
+    requireCIdentifier(symbol, "symbol");
+    // Exact-text admission; parseCheckedSignature additionally proves
+    // the text is the sole pointer-identity shape in the grammar.
+    if (!"void**->uint8".equals(signature)) {
+      throw refuse(
+          "pointer-identity checked companion invocation requires exactly void**->uint8: "
+              + signature);
+    }
+    parseCheckedSignature(signature);
+    if (!(carrier instanceof HsArray arr)) {
+      throw refuse(
+          "pointer-identity checked companion carrier is not an HsArray: "
+              + (carrier == null ? "null" : carrier.getClass().getName()));
+    }
+    // Fail-fast carrier state (authoritative recheck after provenance
+    // below, immediately before the slot reads).
+    if (arr.length() < 2) {
+      throw refuse(
+          "pointer-identity checked companion carrier logical length "
+              + arr.length()
+              + " is below the required 2");
+    }
+
+    Path manifest = pinnedManifestPath();
+    requireRegularReadOnly(manifest, "pinned manifest", false);
+    requireRegularReadOnly(manifest.getParent(), "manifest directory", true);
+    SelectedLibrary selected =
+        parseManifest(readManifestBytes(manifest), sha256, symbol, signature);
+    Path image = manifest.getParent().resolve(selected.image());
+    requireRegularReadOnly(image, "companion image", false);
+    requireImageDigest(image, selected.sha256());
+
+    java.lang.foreign.FunctionDescriptor descriptor =
+        java.lang.foreign.FunctionDescriptor.of(
+            layoutFor(selected.result()), java.lang.foreign.ValueLayout.ADDRESS);
+    // Call-confined temporary copy: two ADDRESS words at offsets 0/8
+    // (the void** C reads), scratch token words at offsets 16/24.
+    // Closed on every exit; no token or segment escapes.
+    try (java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment seg = arena.allocate(32L, 8L);
+      if (arr.length() < 2) {
+        throw refuse(
+            "pointer-identity checked companion carrier logical length "
+                + arr.length()
+                + " is below the required 2");
+      }
+      Object elem0;
+      Object elem1;
+      try {
+        elem0 = arr.read(0);
+        elem1 = arr.read(1);
+      } catch (IndexOutOfBoundsException racing) {
+        throw refuse(
+            "pointer-identity checked companion carrier shrank below 2 during the call",
+            racing);
+      }
+      long token0 = seg.address() + 16L;
+      long token1 = elem0 == elem1 ? token0 : seg.address() + 24L;
+      seg.set(java.lang.foreign.ValueLayout.JAVA_LONG, 0L, token0);
+      seg.set(java.lang.foreign.ValueLayout.JAVA_LONG, 8L, token1);
+      long result =
+          convertResult(
+              selected.result(),
+              invokeDowncall(image, selected, descriptor, new Object[] {seg}));
+      java.lang.ref.Reference.reachabilityFence(arr);
+      java.lang.ref.Reference.reachabilityFence(elem0);
+      java.lang.ref.Reference.reachabilityFence(elem1);
+      java.lang.ref.Reference.reachabilityFence(seg);
+      return result;
+    }
   }
 
   /**
@@ -475,10 +669,12 @@ final class CheckedCompanion {
               + parsed.params().size());
     }
     for (int i = 0; i < parsed.params().size(); i++) {
-      // The sole pointer token carries no long at all; its carrier, pin
-      // and lifetime are validated by invokeByteArrayValue. The long[]
-      // lanes refuse it by name above, before any range question.
-      if (!parsed.params().get(i).equals("uint8*")) {
+      // The sole pointer tokens carry no long at all; their carriers
+      // and lifetimes are validated by invokeByteArrayValue /
+      // invokePointerIdentityValue. The long[] lanes refuse them by
+      // name above, before any range question.
+      if (!parsed.params().get(i).equals("uint8*")
+          && !parsed.params().get(i).equals("void**")) {
         requireInRange(parsed.params().get(i), args[i], i);
       }
     }
@@ -555,7 +751,11 @@ final class CheckedCompanion {
    *       result token drawn from the same seven.</li>
    *   <li>ByteArray lane: the exact text {@code uint8*->uint8} alone
    *       (one {@code uint8_t*} parameter, {@code uint8} result); no
-   *       other pointer token exists in this grammar.</li>
+   *       other single-pointer token exists in this grammar.</li>
+   *   <li>Pointer-identity lane: the exact text {@code void**->uint8}
+   *       alone (one anonymous {@code void**} array parameter,
+   *       {@code uint8} result); no other double-pointer token exists
+   *       in this grammar.</li>
    * </ul>
    *
    * No spaces anywhere. {@code ->void} (empty params) and any {@code
@@ -585,6 +785,14 @@ final class CheckedCompanion {
       // carried by a pinned ByteArray, one uint8 result. Every other
       // pointer spelling, position, arity or result refuses below.
       return new ParsedSignature(List.of("uint8*"), "uint8");
+    }
+    if (signature.equals("void**->uint8")) {
+      // The second pinned pointer shape, admitted as an exact string
+      // only (mirroring the manifest validators): one anonymous void**
+      // array parameter carried by an HsArray identity-token copy, one
+      // uint8 result. Every other double-pointer spelling, position,
+      // arity or result refuses below.
+      return new ParsedSignature(List.of("void**"), "uint8");
     }
     if (result.equals("void")) {
       if (params.equals("void")) {

@@ -13,12 +13,14 @@ only integral/void tokens, so the fixture's exact shape
 even had it been declared.  Positive (+): the exact pinned upstream
 T16650a_c.c is declared hash-pinned under the sole exact pointer
 signature ``uint8*->uint8`` and binds through the real Python
-validator, and the full thirteen-library allowlist still parses
-canonically.  Negative (-): every other pointer spelling (``void**``,
+validator, and the full sixteen-library allowlist still parses
+canonically.  Negative (-): every other pointer spelling (``void***``,
 bare ``addr``, ``uint8*`` at any other arity/position/result, other
-pointees), the sibling fixture deliberately left undeclared
-(T16650b_c.c), a manifest carrying a ``void**`` entry (poisons
-parse_index fail-closed), and tampered staged sources all refuse.
+pointees), a never-declared sibling basename, a manifest carrying
+a ``void***`` entry (poisons parse_index fail-closed), and tampered
+staged sources all refuse.  The exact ``void**->uint8`` shape is
+admitted separately by its own triad
+(test_pixel_t16650_identity_checked_c_triad.py).
 The sibling UnliftedNewtypesByteArrayOffset_c.c is declared as the
 second pinned case of the same shape by its own triad
 (test_pixel_unlifted_bytearray_offset_checked_c_triad.py).
@@ -180,11 +182,14 @@ class T16650aPointerTest(unittest.TestCase):
             with self.subTest(sig=sig):
                 self.assertEqual(CC.validate_signature(sig), sig)
         stems = re.findall(r'imageStem = "([^"]+)"', NIX)
-        self.assertEqual(stems[-2:], ["T16650a_c", "UnliftedNewtypesByteArrayOffset_c"])
+        self.assertEqual(stems[-5:-3], ["T16650a_c", "UnliftedNewtypesByteArrayOffset_c"])
         libs, _ = _libraries(stems)
-        self.assertEqual(len(libs), 13)
+        self.assertEqual(len(libs), 16)
     def test_negative_pointer_spellings_refused(self):
-        for sig in ("void**->uint8", "addr->uint8", "uint8*->void",
+        # void**->uint8 is now admitted only as its own exact pinned
+        # shape (see test_pixel_t16650_identity_checked_c_triad.py);
+        # every other pointer spelling still refuses here.
+        for sig in ("void***->uint8", "addr->uint8", "uint8*->void",
                     "uint8*->uint16", "uint8*->int8", "uint16*->uint16",
                     "int8*->int8", "uint8**->uint8", "uint8*,uint8->uint8",
                     "uint8,uint8*->uint8", "uint8->uint8*",
@@ -196,22 +201,25 @@ class T16650aPointerTest(unittest.TestCase):
         libs, _ = _libraries(re.findall(r'imageStem = "([^"]+)"', NIX))
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
-            # The void** fixture stays undeclared; the erased-newtype
-            # sibling is declared by its own triad (see module doc).
-            for name in ("T16650b_c.c",):
+            # A never-declared sibling basename stays undeclared; the
+            # void** fixtures are declared by their own triad (see
+            # module doc) and the erased-newtype sibling by its own.
+            for name in ("T16650e_c.c",):
                 Path(name).write_bytes(T16650A_C)
                 with self.subTest(name=name), self.assertRaisesRegex(
                         CC.CheckedCError, "not a manifest-declared"):
                     CC.binding_for_libraries(libs, name)
     def test_negative_voidstar_manifest_poisons_parse_index(self):
-        # A hypothetical void** entry must refuse the whole manifest
+        # A hypothetical void*** entry must refuse the whole manifest
         # fail-closed (parse_index validates every signature), never
-        # silently pass the other libraries through.
+        # silently pass the other libraries through.  (The exact
+        # void**->uint8 shape itself is admitted as its own pinned
+        # shape; only this neighbouring spelling poisons.)
         libs, digests = _libraries(["T23034_c"])
         poisoned = [{"sources": {"T16650b_c.c": "c" * 64},
                      "image": "T16650b_c.dylib",
                      "sha256": "d" * 64,
-                     "symbols": {"is_doubleton_homogenous": "void**->uint8"}}]
+                     "symbols": {"is_doubleton_homogenous": "void***->uint8"}}]
         raw = json.dumps({"version": 1, "libraries": libs + poisoned},
                          sort_keys=True, separators=(",", ":"),
                          ensure_ascii=True).encode()

@@ -166,7 +166,7 @@ class UnliftedByteArrayOffsetPairTest(unittest.TestCase):
             # Full allowlist still parses canonically with both cases.
             stems = re.findall(r'imageStem = "([^"]+)"', NIX)
             full = _index([_row(s, "%064x" % (i + 1)) for i, s in enumerate(stems)])
-            self.assertEqual(len(full), 13)
+            self.assertEqual(len(full), 16)
     def test_negative_cross_paired_bytes_refuse(self):
         libs = _pair()
         with tempfile.TemporaryDirectory() as td:

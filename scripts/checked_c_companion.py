@@ -12,8 +12,8 @@ newline) whose entries bind, by exact plain basename and SHA-256 of
 the manifest-declared staged files for that basename, the prebuilt
 native image
 and its single checked ``ccall`` symbol (legacy signed-integral
-void-result shape, the integer-returning shape, or the sole pinned
-pointer shape ``uint8*->uint8`` validated by
+void-result shape, the integer-returning shape, or one of the two
+exact pinned pointer shapes ``uint8*->uint8`` / ``void**->uint8`` validated by
 :func:`validate_signature`). A validated
 recipe hands the compiler the explicit plain ``.c`` basename plus
 this index path (``GHC_JVM_TEST_C_INDEX``) for its own independent
@@ -73,7 +73,19 @@ _SIGNATURE_RE = re.compile(
     # still gate every binding in ``binding_for_libraries``.
     # (Two pinned cases of this shape are provisioned; the shape
     # itself stays sole.)
-    r'|uint8\*->uint8')
+    r'|uint8\*->uint8'
+    # Second exact pinned pointer shape (exact string only, never a
+    # general pointer grammar): one anonymous pointer-array parameter
+    # spelled ``void**`` (C ``void **arr``) and a ``uint8`` result --
+    # the pinned source only compares ``arr[0] == arr[1]`` and returns
+    # the boolean as ``uint8``; it never dereferences, stores or
+    # escapes either pointer.  Producer admission grants no consumer
+    # permission: a consumer may feed it only private anonymous
+    # identity tokens in a call-confined segment (never a real heap
+    # reference or invented raw guest address), synchronously and
+    # read-only, and fail-closed consumers that have no such door
+    # refuse this shape outright.
+    r'|void\*\*->uint8')
 # Nix base32 alphabet (excludes e, o, t, u), as in the Haskell/Java readers.
 _STORE_DIR_RE = re.compile(r'[0123456789abcdfghijklmnpqrsvwxyz]{32}-ghc-jvm-pixel-c-companions')
 # Haskell isPlainName: alphanumeric first char, [A-Za-z0-9_.-] rest, <=255.
@@ -97,17 +109,21 @@ def validate_signature(signature: object) -> str:
     from int8/int16/int32/int64/uint8/uint16/uint32 and a single
     result drawn from the same seven; or the sole pinned pointer
     shape ``uint8*->uint8`` (exact string only: one ``uint8_t *``
-    ByteArray parameter, ``uint8`` result). Mixed ``void`` tokens
-    refuse, as does any uint64 lane in the integer-returning shape
-    and any other pointer spelling (``void**``, ``addr``, ``uint8*``
-    in any other position/arity/result)."""
+    ByteArray parameter, ``uint8`` result); or the second exact
+    pinned pointer shape ``void**->uint8`` (one anonymous
+    ``void **`` array parameter, ``uint8`` result). Mixed ``void``
+    tokens refuse, as does any uint64 lane in the integer-returning
+    shape and any other pointer spelling (``void*``, ``void***``,
+    ``addr``, ``uint8*``/``void**`` in any other
+    position/arity/result)."""
     if not isinstance(signature, str) \
             or _SIGNATURE_RE.fullmatch(signature) is None:
         raise CheckedCError(
             'checked-C signature must be sole void->void, 1..8 of '
             'int8,int16,int32,int64 -> void, 1..10 of '
             'int8,int16,int32,int64,uint8,uint16,uint32 -> one of those '
-            'seven, or the exact pinned uint8*->uint8, without spaces: '
+            'seven, or the exact pinned uint8*->uint8 or '
+            'void**->uint8, without spaces: '
             '%r' % (signature,))
     return signature
 

@@ -1619,6 +1619,26 @@ lowerProductionArchiveWith archive modules =
 -- unknown-rep carrier refuses. Safety is never rewritten to
 -- @safe@.
 --
+-- Pinned pointer-identity grammar (not a value lane): the single
+-- exact signature @void**->uint8@ with recorded parameters
+-- @[\"void**\"]@ is admitted only by 'parseCheckedCBinding' as that
+-- literal spelling -- no other double-pointer spelling, width, or
+-- result folds into it, and 'checkedCValueResultToken' stays
+-- 'Nothing' for it so the @ccall safe@ value transfer never owns it.
+-- Its only door is the synchronous @ccall unsafe@ lowering
+-- 'lowerCheckedCPointerIdentityCall' (see the Note there): the sole
+-- operand must be a variable whose formal rep is positively recorded
+-- @unlifted@ or @lifted@ (the HsArray carrier lanes), emitted uncast
+-- onto the @Object@ carrier parameter, so a same-rep non-HsArray
+-- runtime object reaches the RTS @instanceof@ refusal rather than a
+-- raw @checkcast@ fault. The RTS copies private anonymous identity
+-- tokens (equal guest refs to the same token, distinct refs to
+-- distinct tokens) into a call-confined segment and hands C only that
+-- segment; no real heap reference ever crosses (see
+-- @CheckedCompanion.invokePointerIdentityValue@). Every literal,
+-- address, boxed or unknown-rep carrier refuses. Safety is never
+-- rewritten to @safe@.
+--
 -- One further carve-out inside the old void grammar, without
 -- altering it: the canonical nullary @void->void@ binding under
 -- @ccall safe@ (the Haskell default safety) is admitted only as a
@@ -1678,6 +1698,7 @@ checkedCSigParams :: String -> Either String [String]
 checkedCSigParams sig = case checkedCSplitOn '-' sig of
     ["void", ">void"] -> Right []
     ["uint8*", ">uint8"] | sig == "uint8*->uint8" -> Right ["uint8*"]
+    ["void**", ">uint8"] | sig == "void**->uint8" -> Right ["void**"]
     [paramsPart, ">void"] -> checkParams (checkedCSplitOn ',' paramsPart)
     [paramsPart, '>' : resultToken] ->
       checkValueParams resultToken (checkedCSplitOn ',' paramsPart)
@@ -1738,6 +1759,14 @@ checkedCNullaryVoidBinding binding =
 checkedCByteArrayHeadBinding :: CheckedCBinding -> Bool
 checkedCByteArrayHeadBinding binding =
   ccbSignature binding == "uint8*->uint8" && ccbParams binding == ["uint8*"]
+
+-- | True exactly for the pinned pointer-identity binding: signature
+-- text exactly @void**->uint8@ with recorded parameters
+-- @[\"void**\"]@. A forged binding pairing that text with any other
+-- parameters (or any other double-pointer spelling) is not this shape.
+checkedCPointerIdentityBinding :: CheckedCBinding -> Bool
+checkedCPointerIdentityBinding binding =
+  ccbSignature binding == "void**->uint8" && ccbParams binding == ["void**"]
 
 -- | Strict parser for the checked-C binding wire value
 -- @<64 lowercase hex image sha256>:<C identifier>:<signature>@.
@@ -15809,6 +15838,11 @@ primTransfer ctx env rawOp args reps =
     -- shape of the pinned binding here; the exact unsafe shape
     -- passes through to synchronous lowering.
     <|> lowerCheckedCByteArrayHeadGuard ctx env op args reps
+    -- Pointer-identity guard (see Note [Checked C pointer-identity
+    -- calls are token-copy unsafe calls]): refuses every non-unsafe
+    -- shape of the pinned binding here; the exact unsafe shape
+    -- passes through to synchronous lowering.
+    <|> lowerCheckedCPointerIdentityGuard ctx env op args reps
     -- Nullary void safe transfers (see Note [Checked C nullary void
     -- calls are safe terminal transfers]) dispatch latch-last among
     -- the checked families, after the value transfer.
@@ -18860,6 +18894,109 @@ lowerCheckedCByteArrayHeadGuard _ctx _env op _args _reps = case op of
           ++ " is not a ccall unsafe static function"))
   _ -> Nothing
 
+-- Note [Checked C pointer-identity calls are token-copy unsafe calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly the pinned @void**->uint8@ binding
+-- ('checkedCPointerIdentityBinding') matched by symbol on a
+-- @ccall unsafe@ static function, with the erased state token
+-- last, exactly one operand, and physical result reps exactly
+-- @[\"word8\"]@ (the unsigned identity: @uint8@ result). The pinned
+-- C definition (proved against the pinned
+-- pinned pointer-identity companion sources in the
+-- provisioned manifest) is
+-- @uint8_t is_doubleton_homogenous(void **arr) { return (arr[0] ==
+-- arr[1]); }@: it compares two slot values for pointer equality and
+-- never dereferences, stores or escapes either slot, so no slot
+-- value is ever a usable guest reference.
+--
+-- The operand is admitted only when it is a variable whose formal
+-- rep is positively recorded @unlifted@ or @lifted@ in the lowering
+-- environment -- the HsArray carrier lanes every HsArray primop
+-- family in this module keys on (the erased
+-- @MutableArrayArray#@\/@MutableArray#@\/@SmallMutableArray#@ value
+-- arrives as the identical @HsArray@ object). A literal of any
+-- kind (address, label, rubbish, number, string), a variable with
+-- no recorded rep, and a variable recorded @addr@\/@boxed@ or any
+-- word lane all refuse fail-closed before emission: an ambiguous
+-- carrier is never guessed onto this door. The emitted sequence
+-- loads the carrier through 'lowerRArg' with no @checkcast@: the
+-- synchronous carrier entry parameter is already @Object@, so a
+-- same-rep non-HsArray runtime object reaches the RTS
+-- @instanceof@ refusal rather than a raw @checkcast@ fault. It
+-- then passes it with a zero offset to the synchronous carrier
+-- entry, which dispatches by exact signature text to
+-- @CheckedCompanion.invokePointerIdentityValue@: the RTS checks
+-- the digest, symbol and exact signature before it reads any slot,
+-- copies private anonymous identity tokens (equal guest refs to
+-- the same token, distinct refs to distinct tokens) into a
+-- call-confined segment, and hands C only that segment. No real
+-- heap reference, pinned payload address or @Addr@ token crosses
+-- to C (INV-FFI-001\/002\/005), the carrier and its first two slots
+-- stay rooted for exactly the call, and the segment is closed on
+-- return. The RTS zero-extends the byte to the @word8@ lane. No
+-- upcall\/callback is reachable through it. This function is a
+-- plain synchronous op, never a safe terminal transfer:
+-- 'lowerCheckedCValueTransfer' never owns it
+-- ('checkedCValueResultToken' is 'Nothing' for @void**@) and
+-- @ccall safe@ refuses in 'selectChecked' and in
+-- 'lowerCheckedCPointerIdentityGuard' below.
+lowerCheckedCPointerIdentityCall :: MCtx -> LEnv -> CheckedCBinding -> [MstgArg] -> [MstgRep] -> GenM [COp]
+lowerCheckedCPointerIdentityCall ctx env binding actual reps = do
+  _ <- liftEither (if physical == ["word8"]
+    then Right ()
+    else Left ("production-rts: checked C call " ++ ccbSymbol binding
+      ++ " result reps " ++ show physical ++ ": want [word8]"))
+  _ <- liftEither (if length actual == 1
+    then Right ()
+    else Left ("production-rts: checked C call " ++ ccbSymbol binding
+      ++ " arity " ++ show (length actual) ++ ": want 1"))
+  carrierOps <- case actual of
+    [arg@(MVarArg v)] -> case lookup (locKey v) (leFormalReps env) of
+      Just actualRep | actualRep == "unlifted" || actualRep == "lifted" ->
+        lowerRArg ctx env arg
+      Just actualRep -> refuseGen ("checked C call " ++ ccbSymbol binding
+        ++ " operand 1 variable rep " ++ actualRep
+        ++ ": want unlifted/lifted (HsArray#)")
+      Nothing -> refuseGen ("checked C call " ++ ccbSymbol binding
+        ++ " operand 1 variable has no positively recorded rep"
+        ++ ": want unlifted/lifted (HsArray#)")
+    [_arg] -> refuseGen ("checked C call " ++ ccbSymbol binding
+      ++ " operand 1 must be an HsArray# variable"
+      ++ ": want positively recorded unlifted/lifted (HsArray#)")
+    _ -> refuseGen ("checked C call " ++ ccbSymbol binding
+      ++ " arity " ++ show (length actual) ++ ": want 1")
+  markCheckedCUsed
+  pure ([ CPushString (ccbSha256 binding)
+        , CPushString (ccbSymbol binding)
+        , CPushString (ccbSignature binding)
+        ] ++ carrierOps
+      ++ [ CPushLong 0
+         , CInvokeStatic "ghcjvm/rts/MallocOps" "invokeCheckedCUint8ByteArray"
+             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;J)J" ])
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+
+-- | Guard recognizer for the pointer-identity binding in
+-- 'primTransfer': an in-family shape that is not exactly
+-- @ccall unsafe@ static refuses here with no fall-through (never
+-- rewritten to the safe value transfer); the exact @unsafe@
+-- shape returns 'Nothing' so the synchronous
+-- 'lowerCheckedCPointerIdentityCall' path owns it.
+lowerCheckedCPointerIdentityGuard :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                                -> Maybe (GenM [COp])
+lowerCheckedCPointerIdentityGuard _ctx _env op _args _reps = case op of
+  MForeignStatic "ccall" "unsafe" label True
+    | Just binding <- mcCheckedC _ctx
+    , label == ccbSymbol binding
+    , checkedCPointerIdentityBinding binding -> Nothing
+  MForeignStatic _conv _safety label _isFn
+    | Just binding <- mcCheckedC _ctx
+    , label == ccbSymbol binding
+    , checkedCPointerIdentityBinding binding ->
+        Just (refuseGen ("checked C call " ++ label
+          ++ " is not a ccall unsafe static function"))
+  _ -> Nothing
+
 foreignCallTable :: [RtsCall]
 foreignCallTable = foreignBoundThreads ++ foreignUnixExec ++ foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
          ++ foreignUnixSpawn ++ foreignUnixSignal ++ foreignUnixOwnership
@@ -19479,6 +19616,21 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
           else lowerCheckedCByteArrayHeadCall ctx env binding actual reps
       Just binding | label == ccbSymbol binding
                    , checkedCByteArrayHeadBinding binding ->
+        refuseGen ("checked C call " ++ label
+          ++ " is not a ccall unsafe static function")
+      -- See Note [Checked C pointer-identity calls are token-copy
+      -- unsafe calls]: the pinned binding owns only the synchronous
+      -- unsafe door below; every other safety or convention refuses
+      -- here, never the safe value transfer.
+      Just binding | label == ccbSymbol binding
+                   , checkedCPointerIdentityBinding binding
+                   , conv == "ccall", safety == "unsafe" ->
+        if label `elem` foreignTableSymbols
+          then refuseGen ("checked C call " ++ label
+                 ++ " names an existing RTS builtin: refusing checked path")
+          else lowerCheckedCPointerIdentityCall ctx env binding actual reps
+      Just binding | label == ccbSymbol binding
+                   , checkedCPointerIdentityBinding binding ->
         refuseGen ("checked C call " ++ label
           ++ " is not a ccall unsafe static function")
       -- See Note [Checked C value calls are safe terminal
