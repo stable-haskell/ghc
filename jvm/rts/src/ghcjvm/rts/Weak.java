@@ -436,11 +436,15 @@ public final class Weak {
    * the single death claim the native info table is overwritten and the
    * same words decode as a constructor closure ({@code heap_weak}
    * expects {@code ConstrClosure} for the dead weak). This seam exposes
-   * the five pointer args in pinned order under the instance monitor:
-   * {@code cfinalizers} is the newest attached C finalizer's function
-   * address (the head of the native CFinalizer list), or {@code null}
-   * when none is attached; {@code link} is the next registry weak, or
-   * {@code null} when unlinked. A claimed-dead weak has already nulled
+   * the five pointer args in pinned order: the first four fields under
+   * the instance monitor, the link sequentially after it (stripe and
+   * instance monitors are never nested; see Note [Weak heap link
+   * enumeration] on {@link #heapLink}). {@code cfinalizers} is the newest
+   * attached C finalizer's function address (the head of the native
+   * CFinalizer list), or {@code null} when none is attached; {@code link}
+   * is the previous live registry weak (the native {@code StgWeak_link},
+   * set at creation to the previous capability-list head), or {@code null}
+   * for the oldest live weak. A claimed-dead weak has already nulled
    * its triple and finalizers at the winner's safe point, so every
    * payload slot reads {@code null} here — the dead-graph-clearing
    * invariant, observable for heap inspection instead of pinning the
@@ -454,14 +458,70 @@ public final class Weak {
     if (w == null) {
       throw new NullPointerException("Weak.heapPtrArgs");
     }
+    Object cfinHead;
+    Object key;
+    Object value;
+    Object action;
     synchronized (w) {
-      Object cfinHead = null;
+      cfinHead = null;
       if (w.singleC != null) {
         cfinHead = w.singleC.fp;
       } else if (w.cFinalizers != null && !w.cFinalizers.isEmpty()) {
         cfinHead = w.cFinalizers.peekFirst().fp;
       }
-      return new Object[] {cfinHead, w.key, w.value, w.action, w.next};
+      key = w.key;
+      value = w.value;
+      action = w.action;
+    }
+    return new Object[] {cfinHead, key, value, action, heapLink(w)};
+  }
+
+  /**
+   * Note [Weak heap link enumeration]
+   *
+   * <p>Native {@code stg_mkWeakzh} sets {@code StgWeak_link(w)} to the
+   * previous head of the creating capability's {@code weak_ptr_list} and
+   * then prepends {@code w}, so a live weak's link is the next older weak
+   * on that list ({@code NULL} only for the first weak ever created
+   * there). The GC splices dead weaks out of the list, re-pointing each
+   * survivor's link at the next older survivor. ghc-heap's
+   * {@code collect_pointers} publishes the link word only when non-null,
+   * which is how a traversal such as T21622's {@code collectWeaks}
+   * observes the chain length.
+   *
+   * <p>The JVM registry appends at its stripe tail instead of
+   * prepending, so the same older neighbour is {@code prev} in the
+   * intrusive doubly-linked list, and the sentinel head terminates the
+   * walk. This read holds only the owning stripe monitor (never nested
+   * with an instance monitor, preserving the lock order above), refuses
+   * stale-epoch shells, and walks past predecessors that are already
+   * claimed dead but not yet spliced out — the exact node the spliced
+   * list will expose once their unlink lands under this same monitor.
+   * The result is the predecessor wrapper object only: administrative
+   * heap-inspection storage, never a semantic root, and its key/value/
+   * action fields stay exactly as non-roots as {@link #heapPtrArgs}
+   * leaves them. No node is synthesized: when no live predecessor was
+   * actually registered on this stripe, the result is {@code null} and
+   * the caller publishes the trimmed four-pointer shape.
+   *
+   * @param w the weak to inspect; null refuses with {@code NullPointerException}
+   * @return the previous live registry weak, or {@code null} when none exists
+   */
+  static Weak heapLink(Weak w) {
+    if (w == null) {
+      throw new NullPointerException("Weak.heapLink");
+    }
+    synchronized (STRIPE_LOCKS[w.stripe]) {
+      if (w.linkEpoch != registryEpoch) {
+        return null;
+      }
+      Weak head = STRIPE_HEADS[w.stripe];
+      Weak p = w.prev;
+      while (p != null && p != head
+          && (p.linkEpoch != registryEpoch || p.stateAcquire() != LIVE)) {
+        p = p.prev;
+      }
+      return (p == null || p == head) ? null : p;
     }
   }
 

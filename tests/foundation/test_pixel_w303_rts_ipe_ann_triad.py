@@ -21,6 +21,7 @@ SRC = ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
 CHECK = ROOT / "jvm" / "rts" / "test" / "ghcjvm" / "rts" / "IpeAnnotateW303Check.java"
 HEAP_CHECKS = {
   "UnpackDeadWeakCheck": "67 checks passed",
+  "UnpackWeakLinkCheck": "40 checks passed",
   "UnpackPapDescriptorCheck": "45 checks passed",
   "InfoHeapInfoNullaryW504Check": "7 passed, 0 failed",
 }

@@ -772,13 +772,19 @@ public final class UnpackClosureOps {
   //     pointers (target-defined; value is the live cell peek).
   //   * TVAR: `[ordinal, value=0, watch=0, version]`, `r[2] =
   //     [value, null]` (watch-queue entries have no JVM carrier).
-  //   * WEAK: `[ordinal, cfinalizers=0, key=0, value=0, finalizer=0]`,
-  //     `r[2] = [null, key, value, action]` — the native link word is
-  //     published ONLY when non-null (pinned Heap.c collect_pointers),
-  //     and our registry chain is administrative non-semantic storage,
-  //     so the link slot is omitted (4 pointers, weakLink = Nothing);
-  //     the cfinalizers list likewise has no JVM carrier and rides as
-  //     a null slot when none are attached it is the empty list head.
+  //   * WEAK: `[ordinal, cfinalizers=0, key=0, value=0, finalizer=0]`
+  //     (plus a fifth zero word when a link is published), `r[2] =
+  //     [null, key, value, action]` with the native link word appended
+  //     ONLY when non-null (pinned Heap.c collect_pointers): the link
+  //     is the previous live registry weak from `Weak.heapLink` (the
+  //     native `StgWeak_link`, previous capability-list head — e.g. the
+  //     `mkWeakThreadId` weak `runMainIO` registers before user main),
+  //     published as the wrapper object only, never rooting its
+  //     key/value/action. With no such predecessor the slot is omitted
+  //     (4 pointers, weakLink = Nothing), exactly the trimmed native
+  //     shape; no node is synthesized. The cfinalizers list likewise
+  //     has no JVM carrier and rides as a null slot when none are
+  //     attached it is the empty list head.
   //   * DEAD_WEAK (native `INFO_TABLE_CONSTR(stg_DEAD_WEAK,0,5,0,CONSTR,
   //     "DEAD_WEAK",...)`): a claimed-dead weak is no longer a WEAK at
   //     all. It decodes as a nullary CONSTR with 0 pointers and 5
@@ -1120,11 +1126,17 @@ public final class UnpackClosureOps {
 
   /**
    * WEAK / DEAD_WEAK arm (see the Note above): live weaks publish the
-   * [null, key, value, action] pointers (link omitted, cfinalizers null);
-   * dead weaks publish the frozen six-word DEAD_WEAK constr with no
-   * references at all. One `activationView` snapshot (released before
-   * publishing) plus the subsequent `heapDead` acquire read decide the
-   * arm with no torn triple in either outcome.
+   * [null, key, value, action] pointers (cfinalizers null), plus the
+   * previous-live-registry-weak link as a fifth pointer exactly when
+   * {@link Weak#heapLink} supplies one (see Note [Weak heap link
+   * enumeration] in {@code Weak}); dead weaks publish the frozen
+   * six-word DEAD_WEAK constr with no references at all. One
+   * `activationView` snapshot (released before publishing) plus the
+   * subsequent `heapDead` acquire read decide the arm with no torn
+   * triple in either outcome; the link is read only on the live arm,
+   * sequentially after the snapshot, and a predecessor that dies
+   * concurrently is spliced out by the same invariant the native list
+   * relies on.
    */
   private static int unpackWeak(Fiber f, Weak weak) {
     Object[] view = Weak.activationView(weak);
@@ -1132,9 +1144,15 @@ public final class UnpackClosureOps {
       return publishCarrierWithStruct(f, deadWeakStructAddr(),
           new long[] {carrierOrdinal("DEAD_WEAK"), 0L, 0L, 0L, 0L, 0L}, new Object[0]);
     }
+    Weak link = Weak.heapLink(weak);
+    if (link == null) {
+      return publishCarrier(f, TYPE_WEAK, 5, 0, 0,
+          new long[] {carrierOrdinal("WEAK"), 0L, 0L, 0L, 0L},
+          new Object[] {null, view[0], view[1], view[2]});
+    }
     return publishCarrier(f, TYPE_WEAK, 5, 0, 0,
-        new long[] {carrierOrdinal("WEAK"), 0L, 0L, 0L, 0L},
-        new Object[] {null, view[0], view[1], view[2]});
+        new long[] {carrierOrdinal("WEAK"), 0L, 0L, 0L, 0L, 0L},
+        new Object[] {null, view[0], view[1], view[2], link});
   }
 
   /** BCO arm (see the Note above). */
