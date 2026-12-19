@@ -39,9 +39,11 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * {@code InfoTables.h}, {@code InfoTable.hsc peekItbl}); closure-type tags
  * follow {@code ClosureTypes.hs} order; small bitmaps pack as
  * {@code (bits << 6) | size} with at most 58 payload bits ({@code
- * Constants.h}: 6 size bits on 64-bit). The key Addr is end-exact: no entry
- * code bytes exist behind it and reads there fault via FFM span checks
- * rather than observe fabricated code.
+ * Constants.h}: 6 size bits on 64-bit). Prefix-free frame/THUNK key
+ * Addrs are end-exact: reads there fault via FFM span checks rather
+ * than observe fabricated code. Constructor images instead carry the
+ * tables-next-to-code surroundings ghc-heap reads (see Note
+ * [Constructor TNTC Surroundings] at {@code imageForConstructor}).
  *
  * <p>Info mapping (corrections 1-4): exact Info identities discriminate
  * before the generic {@code RETURN_POINT} kind, never names. APPLY maps to
@@ -144,16 +146,32 @@ public final class StackDecodeItbl {
   public static final int STD_ITBL_BYTES = 16;
   /** Key offset from the struct base (info pointer at {@code code[]}). */
   public static final int KEY_OFFSET_BYTES = 16;
+  /**
+   * Tables-next-to-code prefix width before a CONSTRUCTOR struct base:
+   * one word holding the Int32 con_desc string offset ghc-heap's
+   * {@code dataConNames} (Utils.hsc, TNTC arm) peeks at {@code ptr - 8}.
+   * Frame/THUNK images carry no prefix (struct token 0); constructor
+   * images mirror the DEAD_WEAK surroundings in {@link UnpackClosureOps}.
+   */
+  public static final int TNTC_PREFIX_BYTES = 8;
 
   /**
-   * One canonical itable image: struct Addr at token 0 plus key Addr at
-   * token 16, sharing one borrowed owner, with the native type tag the
-   * struct carries at byte 8.
+   * One canonical itable image: struct Addr plus key Addr at struct+16,
+   * sharing one borrowed owner, with the native type tag the struct
+   * carries at byte 8. Constructor structs sit at token
+   * {@link #TNTC_PREFIX_BYTES} behind their prefix word.
    */
   public static final class ImagePair {
-    /** Struct-base Addr (token 0); {@code peekItbl} reads 0/4/8/12 here. */
+    /**
+     * Struct-base Addr (token 0 for frame/THUNK images, token
+     * {@link #TNTC_PREFIX_BYTES} for constructor images);
+     * {@code peekItbl} reads 0/4/8/12 here.
+     */
     public final Addr structAddr;
-    /** IPE-key Addr (token 16, end-exact); the registry key. */
+    /**
+     * IPE-key Addr at {@code struct + KEY_OFFSET_BYTES}; the registry
+     * key. End-exact only for prefix-free frame/THUNK images.
+     */
     public final Addr keyAddr;
     /** Native closure-type tag stored at struct byte 8. */
     public final int nativeTag;
@@ -187,9 +205,12 @@ public final class StackDecodeItbl {
 
   /**
    * Canonical-image key. Info uses identity equality (no override), so
-   * distinct shapes never alias even when their names match.
+   * distinct shapes never alias even when their names match. Frame keys
+   * carry a null {@code conDesc}; constructor keys carry the resolved
+   * descriptor, so one Info/shape materialized under two descriptors
+   * keeps two distinct images instead of the first silently winning.
    */
-  private record ShapeKey(Info info, int words, int refs) {}
+  private record ShapeKey(Info info, int words, int refs, String conDesc) {}
 
   /** Canonical images by shape. Values are storage-only (no guest edges). */
   private static final ConcurrentHashMap<ShapeKey, ImagePair> FORWARD = new ConcurrentHashMap<>();
@@ -253,20 +274,29 @@ public final class StackDecodeItbl {
 
   /**
    * Structural registry lookup by the second (key) address. Returns the
-   * pair when {@code key} is a native Addr at token 16 over a registered
-   * image owner, else null (miss, never a fault): foreign profiles, the
-   * struct token, closed owners, and unknown owners all miss, matching the
-   * cross-profile inequality rule for {@code eqAddr#}.
+   * pair when {@code key} exactly equals the registered pair's key Addr
+   * over a registered image owner, else null (miss, never a fault):
+   * foreign profiles, the struct token, the TNTC prefix word, the other
+   * layout's key offset, closed owners, and unknown owners all miss,
+   * matching the cross-profile inequality rule for {@code eqAddr#}.
    */
   public static ImagePair lookupImageByKey(Addr key) {
     Objects.requireNonNull(key, "null IPE key");
-    if (key.profile() != Addr.Profile.NATIVE || key.token != KEY_OFFSET_BYTES) {
+    if (key.profile() != Addr.Profile.NATIVE) {
       return null;
     }
     if (!(key.owner instanceof NativeSegment seg) || seg.isClosed()) {
       return null;
     }
-    return BY_OWNER.get(seg);
+    // Exact-key match: frame/THUNK keys sit at token KEY_OFFSET_BYTES,
+    // constructor keys at TNTC_PREFIX_BYTES + KEY_OFFSET_BYTES. The
+    // registered pair's own key decides, so a struct token, a
+    // prefix-word address, or the other layout's key offset misses.
+    ImagePair pair = BY_OWNER.get(seg);
+    if (pair == null || !pair.keyAddr.eq(key)) {
+      return null;
+    }
+    return pair;
   }
 
   /**
@@ -586,7 +616,7 @@ public final class StackDecodeItbl {
       return cached.pair;
     }
     int tag = nativeTypeFor(resolved.info, resolved.words, resolved.refs);
-    ShapeKey key = new ShapeKey(resolved.info, resolved.words, resolved.refs);
+    ShapeKey key = new ShapeKey(resolved.info, resolved.words, resolved.refs, null);
     ImagePair hit = FORWARD.get(key);
     if (hit != null) {
       SHAPE_CACHE.set(slot, new CacheEntry(resolved.info, resolved.words, resolved.refs, hit));
@@ -642,8 +672,9 @@ public final class StackDecodeItbl {
    * native constructor type u32@8, and the zero-based constructor tag
    * u32@12 (pinned {@code StgInfoTable}: {@code layout.payload} half
    * words are u32 on 64-bit; a CONSTR's tag field is zero-based).
-   * Canonical per {@code (Info, ptrs, nonptrs)} in the same forward
-   * map (constructor and frame Infos never alias by identity) and
+   * Canonical per {@code (Info, ptrs, nonptrs, descriptor)} in the
+   * same forward map (constructor and frame Infos never alias by
+   * identity; the 5-arg form derives the descriptor, see below) and
    * registered in the same storage-owner reverse registry — no new
    * global roots. Races materialize independently and the loser is
    * discarded unregistered. {@code nonptrs} counts PACKED payload
@@ -653,6 +684,33 @@ public final class StackDecodeItbl {
    */
   static ImagePair imageForConstructor(
       Info info, int ptrs, int nonptrs, int constrTag, int nativeType)
+      throws StackClone.CloneFailedException {
+    return imageForConstructor(info, ptrs, nonptrs, constrTag, nativeType, null);
+  }
+
+  /**
+   * As {@link #imageForConstructor(Info, int, int, int, int)} but with an
+   * explicit native con_desc descriptor ({@code pkg:Module.Name}, the
+   * fully-qualified identity the linker manifest carries) stored at
+   * {@code struct + 16} in the tables-next-to-code surroundings (see
+   * Note [Constructor TNTC Surroundings] below). A null descriptor
+   * derives from the Info's own {@link Info#name} with only a trailing
+   * {@code #<digits>} ord suffix stripped — no unit is fabricated for
+   * unqualified (test) infos, so a derived descriptor may be the
+   * colon-less {@code Module.Name} its name actually carries.
+   *
+   * <p>Canonicality is per {@code (Info, ptrs, nonptrs, descriptor)}:
+   * the same Info/shape under two different descriptors yields two
+   * distinct registered images, in either call order, instead of the
+   * first materialization silently discarding the later descriptor.
+   * The resolved descriptor is validated before any cache or registry
+   * entry exists (see {@link #validateConstructorDescriptor}); a
+   * malformed descriptor refuses deterministically with {@code
+   * CORRUPT_EXTENT}, registers nothing, and poisons nothing — a later
+   * call with a valid descriptor for the same Info/shape succeeds.
+   */
+  static ImagePair imageForConstructor(
+      Info info, int ptrs, int nonptrs, int constrTag, int nativeType, String conDesc)
       throws StackClone.CloneFailedException {
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
       throw new StackClone.CloneFailedException(
@@ -664,12 +722,14 @@ public final class StackDecodeItbl {
     if (nativeType != infoTagForShape(ptrs, nonptrs)) {
       throw failConstrType(nativeType, ptrs, nonptrs);
     }
-    ShapeKey key = new ShapeKey(info, ptrs, nonptrs);
+    String descriptor = conDesc != null ? conDesc : deriveConDesc(info);
+    byte[] desc = validateConstructorDescriptor(descriptor);
+    ShapeKey key = new ShapeKey(info, ptrs, nonptrs, descriptor);
     ImagePair hit = FORWARD.get(key);
     if (hit != null) {
       return hit;
     }
-    ImagePair fresh = materializeWords(ptrs, nonptrs, nativeType, constrTag);
+    ImagePair fresh = materializeConstructorWords(ptrs, nonptrs, nativeType, constrTag, desc);
     ImagePair raced = FORWARD.putIfAbsent(key, fresh);
     if (raced != null) {
       return raced;
@@ -716,6 +776,124 @@ public final class StackDecodeItbl {
     } catch (OutOfMemoryError oom) {
       throw StackClone.outOfMemoryFault();
     }
+  }
+
+  // Note [Constructor TNTC Surroundings]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The JVM target advertises tables-next-to-code (the testsuite adapter
+  // probes Tables next to code = yes), so guest ghc-heap code runs the
+  // TNTC arms: `peekItbl` reads the standard struct at the returned
+  // address, and `dataConNames` (Utils.hsc) additionally peeks an Int32
+  // at `ptr - wORD_SIZE` and reads the con_desc C string at
+  // `ptr + stdInfoTableSizeB(16) + that offset`. A bare 16-byte struct
+  // segment faults that peek (offset -8 on a 16-byte segment, T19156):
+  // natively the word before a constructor info table holds exactly
+  // that offset and the string follows the struct in the code area.
+  // Constructor images therefore mirror the pinned DEAD_WEAK layout in
+  // UnpackClosureOps: [Int32 offset=0 word][16-byte struct][descriptor
+  // bytes + NUL], struct token TNTC_PREFIX_BYTES, key at struct+16
+  // (on the descriptor, as natively on code[]). The offset is 0 because
+  // the descriptor starts immediately at struct+16 by construction —
+  // no address is reinterpreted and no bytes are invented beyond the
+  // descriptor's own identity. Frame/THUNK images keep the bare
+  // 16-byte layout: ghc-heap never calls dataConNames outside the
+  // CONSTR range, and their keys stay token-16 end-exact.
+  /**
+   * Resource bound on one encoded descriptor (UTF-8 bytes plus NUL).
+   * Retained from the original TNTC materialization: a descriptor is a
+   * short {@code pkg:Module.Name} identity, so anything past this bound
+   * is malformed provenance, not a longer legitimate name.
+   */
+  private static final int MAX_CON_DESC_BYTES = 8192;
+
+  /**
+   * Validates one resolved constructor descriptor and returns its
+   * {@code encodeCString} bytes (UTF-8 plus trailing NUL), encoded
+   * exactly once for the materialization that follows. Refusals are
+   * deterministic {@code CORRUPT_EXTENT} faults raised before any
+   * image, cache entry, or registry entry exists: empty descriptor,
+   * embedded NUL (which would silently truncate at a native C-string
+   * peek), unpaired surrogates (never {@code '?'}-substituted), and
+   * encoded length over {@value #MAX_CON_DESC_BYTES}. Package-private
+   * so the linker can prevalidate a manifest descriptor at attach
+   * time without materializing an image.
+   */
+  static byte[] validateConstructorDescriptor(String descriptor)
+      throws StackClone.CloneFailedException {
+    if (descriptor == null || descriptor.isEmpty()) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "constructor descriptor empty");
+    }
+    if (descriptor.indexOf('\0') >= 0) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "constructor descriptor contains NUL");
+    }
+    final byte[] desc;
+    try {
+      desc = encodeCString(descriptor);
+    } catch (IllegalArgumentException unencodable) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT,
+          "constructor descriptor unencodable: " + unencodable.getMessage());
+    }
+    if (desc.length > MAX_CON_DESC_BYTES) {
+      throw new StackClone.CloneFailedException(
+          StackClone.FailReason.CORRUPT_EXTENT, "constructor descriptor too long");
+    }
+    return desc;
+  }
+
+  private static ImagePair materializeConstructorWords(
+      int ptrs, int nonptrs, int nativeType, int constrTag, byte[] desc)
+      throws StackClone.CloneFailedException {
+    int total = TNTC_PREFIX_BYTES + STD_ITBL_BYTES + desc.length;
+    try {
+      ByteArray img = new ByteArray(total, true);
+      img.writeInt32(0, 0);
+      img.writeInt32(TNTC_PREFIX_BYTES, ptrs);
+      img.writeInt32(TNTC_PREFIX_BYTES + 4, nonptrs);
+      img.writeInt32(TNTC_PREFIX_BYTES + 8, nativeType);
+      img.writeInt32(TNTC_PREFIX_BYTES + 12, constrTag);
+      for (int i = 0; i < desc.length; i++) {
+        img.writeInt8(TNTC_PREFIX_BYTES + STD_ITBL_BYTES + i, desc[i]);
+      }
+      Addr structAddr = img.freeze().immutableContents().plus(TNTC_PREFIX_BYTES);
+      if (!(structAddr.owner instanceof NativeSegment seg)
+          || seg.isClosed()
+          || structAddr.token != TNTC_PREFIX_BYTES
+          || seg.byteSize() != total) {
+        throw new StackClone.CloneFailedException(
+            StackClone.FailReason.ALLOC_FAILED, "constructor itable bridge span");
+      }
+      return new ImagePair(structAddr, structAddr.plus(KEY_OFFSET_BYTES), nativeType);
+    } catch (OutOfMemoryError oom) {
+      throw StackClone.outOfMemoryFault();
+    }
+  }
+
+  /**
+   * Descriptor from the Info's own name, with only a trailing {@code
+   * #<digits>} ord suffix stripped (the shape {@code pretty(id)}
+   * appends). Constructor names legitimately containing {@code #} —
+   * tuples {@code (,#)}, unboxed {@code (##)}, primops {@code I#} —
+   * survive verbatim unless a digit ord actually follows; e.g. {@code
+   * M.(,#)#2} derives to {@code M.(,#)} and {@code GHC.Types.I##3} to
+   * {@code GHC.Types.I#}. No unit is fabricated: the result is exactly
+   * the (possibly colon-less) name the Info carries.
+   */
+  private static String deriveConDesc(Info info) {
+    String name = info == null || info.name == null ? "" : info.name;
+    int hash = name.lastIndexOf('#');
+    if (hash < 0 || hash == name.length() - 1) {
+      return name;
+    }
+    for (int i = hash + 1; i < name.length(); i++) {
+      char c = name.charAt(i);
+      if (c < '0' || c > '9') {
+        return name;
+      }
+    }
+    return name.substring(0, hash);
   }
 
   private static NativeSegment ownerOf(ImagePair pair) {
