@@ -15,6 +15,12 @@ package ghcjvm.rts;
  * REFUSED} diagnostic. Neither enters, forces, nor parks: every shape
  * outside the two-op dialect refuses explicitly without entering.
  *
+ * <p>Exactly one empty shape admits the INERT lane instead (see
+ * {@link Bco#inert}): empty instrs/literals/ptrs, arity 0, and an empty
+ * bitmap — inspectable through the heap carriers but refused at every
+ * entry. Every other empty-instrs shape refuses with the dialect
+ * naming exactly as before ({@code instrs length 0}).
+ *
  * <p>{@link #newBCO} mirrors native {@code stg_newBCOzh} (pinned {@code
  * rts/PrimOps.cmm:2156-77}): it preserves the original
  * instr/literal/ptr aliases (no defensive reshape that would break
@@ -43,16 +49,16 @@ public final class BcoOps {
 
   /**
    * Partial {@code newBCO#}: {@code ByteArray# -> ByteArray# -> Array# ->
-   * Int# -> ByteArray# -> State# -> (# State#, BCO #)} over exactly the
-   * two-op program.
+   * Int# -> ByteArray# -> State# -> (# State#, BCO #)} over the two-op program
+   * or an empty, non-executable object used for heap inspection.
    *
    * @param f the running fiber; non-null
    * @param instr the instruction {@code ByteArray#} (aliased, never reshaped)
    * @param lits the literal {@code ByteArray#} (aliased; must be empty)
-   * @param ptrs the ptr-table {@code Array#} (aliased; must hold one closure)
+   * @param ptrs the ptr-table {@code Array#} (aliased; one closure or empty for an inert BCO)
    * @param arity the arity (must be 0)
    * @param bitmap the bitmap {@code ByteArray#} (COPIED per native; must hold
-   *     8 zero bytes)
+   *     8 zero bytes for the program or be empty for an inert BCO)
    * @return {@link Abi#RETURN} with the {@link Bco} in {@code f.r[0]}, or
    *     {@link Abi#FAULT} with a naming {@code REFUSED} diagnostic
    * @throws NullPointerException when {@code f} is null
@@ -86,6 +92,20 @@ public final class BcoOps {
     if (arity < 0) {
       return refuseNegativeArity(f, arity);
     }
+    // Empty instrs carry no code: only the exactly-empty inert shape is
+    // admitted (inspectable, never entered); every other empty shape
+    // refuses inside the inert lane with the original dialect naming
+    // (instrs length 0), exactly as the executable gate below names it.
+    if (instrs.length() == 0) {
+      return newInertBCO(f, instrs, literals, table, arity, bitmapArr);
+    }
+    return newExecutableBCO(f, instrs, literals, table, arity, bitmapArr);
+  }
+
+  // Keep carrier checks and the two storage contracts in separate methods.
+  // See Note [B3 BCO Bound Hot-Path Budget].
+  private static int newExecutableBCO(Fiber f, ByteArray instrs, ByteArray literals,
+      HsArray table, long arity, ByteArray bitmapArr) {
     // Gate order matches Bco.dialectRefusal (instrs, literals, ptrs, arity,
     // bitmap): a multi-fault input names the earliest dialect fault, so the
     // shape gate runs (against a valid placeholder bitmap it only reads)
@@ -125,12 +145,38 @@ public final class BcoOps {
   }
 
   /**
+   * Inert {@code newBCO#} lane (cold): admits ONLY the exactly-empty
+   * shape (empty instrs/literals/ptrs, arity 0, empty bitmap ByteArray)
+   * as a non-executable carrier. Any other empty-instrs shape refuses
+   * with the executable dialect naming for instrs length 0 — the
+   * pre-inert refusal, unchanged. Publishes exactly like {@link #newBCO}.
+   */
+  private static int newInertBCO(Fiber f, ByteArray instrs, ByteArray literals, HsArray table,
+      long arity, ByteArray bitmapArr) {
+    if (bitmapArr.length() != 0
+        || Bco.inertRefusal(instrs, literals, table, arity, NO_BITMAP) != null) {
+      String dialect = Bco.dialectRefusal(instrs, literals, table, arity, ZERO_BITMAP);
+      return refuseShapes(f, dialect != null ? dialect
+          : "bco inert: shapes drifted during newBCO#");
+    }
+    Bco bco;
+    try {
+      bco = Bco.inert(instrs, literals, table, arity, NO_BITMAP);
+    } catch (IllegalArgumentException refused) {
+      return refuseShapes(f, refused.getMessage());
+    }
+    f.r[0] = bco;
+    clearStaleRefsAbove0(f);
+    return Abi.RETURN;
+  }
+
+  /**
    * Partial {@code mkApUpd0#}: {@code BCO -> (# a #)}. Rechecks the live
    * dialect shapes at entry, then wraps the BCO in an EXISTING {@link Thunk}
    * with the EXACT synthetic AP_UPD {@link Info} over a one-BCO environment.
    *
    * @param f the running fiber; non-null
-   * @param bco the {@link Bco} to wrap; must still carry the two-op program
+   * @param bco the BCO to wrap, with its executable or inert shape intact
    * @return {@link Abi#RETURN} with the updatable {@link Thunk} in {@code
    *     f.r[0]}, or {@link Abi#FAULT} with a naming {@code REFUSED}
    *     diagnostic
@@ -146,7 +192,7 @@ public final class BcoOps {
     if (!(bco instanceof Bco dialect)) {
       return f.fault("REFUSED: mkApUpd0# on a non-BCO value (partial dialect: wrap exactly a two-op BCO)");
     }
-    String drift = dialect.recheck();
+    String drift = dialect.wrapRefusal();
     if (drift != null) {
       return refuseMkApDrift(f, drift);
     }
@@ -163,6 +209,9 @@ public final class BcoOps {
 
   /** Valid placeholder bitmap for the gate-order shape pass in {@link #newBCO} (read-only there). */
   private static final long[] ZERO_BITMAP = new long[] {0L};
+
+  /** The inert carrier's empty copied bitmap (read-only; cloned by the carrier). */
+  private static final long[] NO_BITMAP = new long[0];
 
   /** Cold refusal for the entries above: identical diagnostics, outlined. */
   private static int refuseBank(Fiber f, String message) {

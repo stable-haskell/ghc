@@ -40,6 +40,21 @@ package ghcjvm.rts;
  * PARTIAL DIALECT everywhere: any claim beyond the two-op program is out of
  * scope for this carrier.
  *
+ * <p>INERT BCOs: exactly one empty shape is admitted as a structurally
+ * empty, permanently non-executable heap object — empty instrs, empty
+ * literals, an empty ptr table, arity 0, and no bitmap words (the
+ * ghc-heap {@code heap_all} construction, purely to inspect it).
+ * {@link #recheck()} (hence entry and {@link #select0()}) always refuses
+ * an inert BCO by name, whatever the live aliases now hold, while
+ * inspection ({@code unpackClosure#}, {@code closureSize#}) decodes it
+ * like any BCO. Every other empty-instrs shape (any literal, pointer,
+ * bitmap, or arity payload, malformed or not) refuses exactly as the
+ * executable dialect gate refuses it. The executable dialect above is
+ * unchanged: a non-empty stream outside it still refuses at
+ * construction, and an executable BCO that drifts (including shrinking
+ * to empty instrs) still refuses at wrap and entry, because inertness is
+ * fixed at construction, never re-derived from live lengths.
+ *
  * <p>Thread safety (INV-RTS-004): the carrier reference itself is safely
  * published through final fields; the copied bitmap is never aliased out
  * (cloned at construction, fresh copy per {@link #bitmap()}), so readers
@@ -89,6 +104,10 @@ public final class Bco {
   public static final long DIALECT_BITMAP_WORD = 0L;
   /** Bitmap {@code ByteArray#} length in bytes at {@code newBCO#}. */
   public static final int DIALECT_BITMAP_BYTES = 8;
+  /** Largest native {@code StgHalfWord} value (arity and BCO size fields). */
+  public static final int MAX_HALFWORD = 0xFFFF;
+  /** Native BCO size in words excluding bitmap words (header + 3 slots + split). */
+  public static final int FIXED_WORDS = 5;
   /** The six instruction bytes {@code 0b 00 00 00 3a 00}. */
   private static final byte[] DIALECT_INSTR_BYTE = new byte[] {11, 0, 0, 0, 58, 0};
 
@@ -96,6 +115,8 @@ public final class Bco {
   private final ByteArray literals;
   private final HsArray ptrs;
   private final long arity;
+  /** True when constructed inert (empty instrs): inspectable, never entered. */
+  private final boolean inert;
   /** COPIED bitmap words (never the caller's array, never aliased out). */
   private final long[] bitmap;
 
@@ -115,7 +136,78 @@ public final class Bco {
     this.literals = literals;
     this.ptrs = ptrs;
     this.arity = arity;
+    this.inert = false;
     this.bitmap = bitmap.clone();
+  }
+
+  /** Carrier constructor for the inert lane; callers pass the inert gate first. */
+  private Bco(ByteArray instrs, ByteArray literals, HsArray ptrs, long arity, long[] bitmap,
+      boolean inert) {
+    this.instrs = instrs;
+    this.literals = literals;
+    this.ptrs = ptrs;
+    this.arity = arity;
+    this.inert = inert;
+    this.bitmap = bitmap.clone();
+  }
+
+  /**
+   * Build an inert BCO over the given (aliased) arrays: empty instrs,
+   * empty literals, an empty ptr table, arity 0, and no bitmap words —
+   * the one structurally empty shape. The result is inspectable but
+   * {@link #recheck()} always refuses it, so it can never be entered.
+   *
+   * @throws IllegalArgumentException when any shape falls outside the
+   *     inert contract; the message names the offending shape
+   */
+  static Bco inert(ByteArray instrs, ByteArray literals, HsArray ptrs, long arity,
+      long[] bitmap) {
+    String refusal = inertRefusal(instrs, literals, ptrs, arity, bitmap);
+    if (refusal != null) {
+      throw new IllegalArgumentException(refusal);
+    }
+    return new Bco(instrs, literals, ptrs, arity, bitmap, true);
+  }
+
+  /**
+   * The inert gate: {@code null} when the shapes are exactly the one
+   * structurally empty inert BCO (empty instrs/literals/ptrs, arity 0,
+   * no bitmap words), otherwise a naming refusal. Reads the LIVE array
+   * state, so post-construction mutation refuses at wrap time too.
+   */
+  static String inertRefusal(
+      ByteArray instrs, ByteArray literals, HsArray ptrs, long arity, long[] bitmap) {
+    if (instrs == null) {
+      return refuseInertNullInstrs();
+    }
+    if (instrs.length() != 0) {
+      return refuseInertInstrsLength(instrs.length());
+    }
+    if (literals == null) {
+      return refuseInertNullLiterals();
+    }
+    if (literals.length() != 0) {
+      return refuseInertLiteralsLength(literals.length());
+    }
+    if (ptrs == null) {
+      return refuseInertNullPtrs();
+    }
+    if (ptrs.length() != 0) {
+      return refuseInertPtrsLength(ptrs.length());
+    }
+    if (arity < 0) {
+      return refuseInertNegativeArity(arity);
+    }
+    if (arity != 0) {
+      return refuseInertArity(arity);
+    }
+    if (bitmap == null) {
+      return refuseInertNullBitmap();
+    }
+    if (bitmap.length != 0) {
+      return refuseInertBitmapLength(bitmap.length);
+    }
+    return null;
   }
 
   /**
@@ -250,13 +342,89 @@ public final class Bco {
     return "bco partial dialect: bitmap word is " + word + " (need copied Word64[0] stack slots)";
   }
 
+  // Inert-lane cold builders (See Note [B3 BCO Bound Hot-Path Budget]):
+  // value-bearing messages assemble with String.concat (plain invokes,
+  // zero StringConcatFactory sites) so the class-wide budget stays 7.
+  private static String refuseInertNullInstrs() {
+    return "bco inert: instrs is null (need empty instrs)";
+  }
+
+  private static String refuseInertInstrsLength(int length) {
+    return "bco inert: instrs length ".concat(Integer.toString(length)).concat(
+        " (need empty instrs; a non-empty stream is executable only in the exact PUSH_G 0; ENTER dialect)");
+  }
+
+  private static String refuseInertNullLiterals() {
+    return "bco inert: literals is null (need empty literals)";
+  }
+
+  private static String refuseInertLiteralsLength(int length) {
+    return "bco inert: literals length ".concat(Integer.toString(length)).concat(
+        " (need empty literals)");
+  }
+
+  private static String refuseInertNullPtrs() {
+    return "bco inert: ptrs is null (need an empty ptr table)";
+  }
+
+  private static String refuseInertPtrsLength(int length) {
+    return "bco inert: ptrs length ".concat(Integer.toString(length)).concat(
+        " (need an empty ptr table)");
+  }
+
+  private static String refuseInertNegativeArity(long arity) {
+    return "bco inert: negative arity ".concat(Long.toString(arity)).concat(
+        " (need arity 0)");
+  }
+
+  private static String refuseInertArity(long arity) {
+    return "bco inert: arity ".concat(Long.toString(arity)).concat(
+        " (need arity 0)");
+  }
+
+  private static String refuseInertNullBitmap() {
+    return "bco inert: bitmap is null (need no bitmap words)";
+  }
+
+  private static String refuseInertBitmapLength(int words) {
+    return "bco inert: bitmap has ".concat(Integer.toString(words)).concat(
+        " words (need no bitmap words)");
+  }
+
+  private static String refuseInertNotExecutable() {
+    return "bco inert: empty-instrs BCO is not executable"
+        + " (partial dialect: only PUSH_G 0; ENTER over one ptr entry may enter)";
+  }
+
   /**
    * Recheck the LIVE shapes (the aliased arrays may have been mutated since
    * construction): {@code null} when the BCO still carries exactly the
    * two-op program, otherwise a naming refusal message.
    */
   public String recheck() {
+    if (inert) {
+      return refuseInertNotExecutable();
+    }
     return dialectRefusal(instrs, literals, ptrs, arity, bitmap);
+  }
+
+  /**
+   * The {@code mkApUpd0#} wrap gate: for an executable BCO the live
+   * dialect recheck; for an inert BCO the live inert structural recheck
+   * (arity 0 is part of that gate, checked in shape order so live drift
+   * names itself first). {@code null} when wrapping is permitted
+   * (wrapping never enters: entry rechecks executability).
+   */
+  String wrapRefusal() {
+    if (!inert) {
+      return recheck();
+    }
+    return inertRefusal(instrs, literals, ptrs, arity, bitmap);
+  }
+
+  /** True when this BCO was constructed inert: inspectable, never entered. */
+  boolean isInert() {
+    return inert;
   }
 
   /** The original instruction-array alias (never reshaped). */
