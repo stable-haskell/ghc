@@ -5327,8 +5327,8 @@ emitBody ctx localWorker cb = do
             Just _ -> pureRecTrialOps ctx cb
             Nothing -> pure []
           eager <- if elig
-            then withCurrentBlock (label, nw, nr, True) (lowerTail ctx env body (cbRes cb))
-            else lowerTail ctx env body (cbRes cb)
+            then withCurrentBlock (label, nw, nr, True) (lowerBodyTail ctx env cb body)
+            else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
           pure (trial ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
@@ -12481,6 +12481,64 @@ lowerVarTail ctx env ident res
       (LRJava slot, ResR) -> deliverVarR slot
       (LFun _, ResR) -> deliverR <$> lowerRArg ctx env (MVarArg ident)
       _ -> refuseGen ("variable lane mismatch " ++ miName ident)
+
+-- Note [Rep-poly identity lane transfer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- RepPolyWrappedVar2 (@unsafeCoerce# \@IntRep \@AddrRep@) inlines
+-- in STG to the identity @\v -> v@ whose formal carries one
+-- physical rep and whose result another: on native code both
+-- ride the same machine register, so the generator never
+-- manipulates the value; here the banks are distinct, so the
+-- tail variable refused as a lane mismatch. The transfer is
+-- admitted only at the body root of this closure, only for a
+-- direct formal (never a let, field or scrutinee variable),
+-- only when the planned result shape agrees with the result
+-- rep, and only across the word\/@addr@ pair for a proved
+-- 64-bit machine-word rep ('machineWord64Reps': @int@\/
+-- @int64@\/@word@\/@word64@; narrow integer reps and the
+-- @float@\/@double@ FP reps are unproved here), through the
+-- bit-preserving carriers @int2Addr#@\/@addr2Int#@ already
+-- emit: a word formal into an @addr@ result rides
+-- @Addr.pure@ (the token is the word bits, ownerless,
+-- granting no native authority), and an @addr@ formal into a
+-- word result rides the @Addr.token@ field after the same
+-- checkcast. Every other cross-lane shape (word to @lifted@,
+-- @lifted@ to word, narrow\/FP words, non-formal variables)
+-- keeps the 'lowerVarTail' refusal unchanged.
+lowerBodyTail :: MCtx -> LEnv -> CodeBind -> MstgExpr -> GenM [COp]
+lowerBodyTail ctx env cb body = case coerceIdentityOps env cb body of
+  Just ops -> GenM (\st -> Right (ops, st))
+  Nothing -> lowerTail ctx env body (cbRes cb)
+
+-- | Proved 64-bit machine-word rep spellings for the transfer
+-- above: the @INT@\/@INT64@\/@WORD@\/@WORD64@ spellings
+-- (@int@\/@int64@\/@word@\/@word64@), excluding the narrow
+-- integer reps and the FP reps @float@\/@double@ that ride
+-- 'wordLaneReps'.
+machineWord64Reps :: Set.Set String
+machineWord64Reps = Set.fromList ["int", "int64", "word", "word64"]
+
+coerceIdentityOps :: LEnv -> CodeBind -> MstgExpr -> Maybe [COp]
+coerceIdentityOps env cb body = case (untick body, cbResReps cb) of
+  (MVar v, Just ["addr"])
+    | cbRes cb == ResR
+    , Just (LWParam slot) <- lookup (locKey v) (leLocs env)
+    , Just rep <- lookup (locKey v) (leFormalReps env)
+    , Set.member rep machineWord64Reps ->
+        Just (deliverR [CLoadLong slot
+          , CInvokeStatic "ghcjvm/rts/Addr" "pure" "(J)Lghcjvm/rts/Addr;"])
+  (MVar v, Just [rep])
+    | cbRes cb == ResW
+    , Set.member rep machineWord64Reps
+    , Just (LRParam slot) <- lookup (locKey v) (leLocs env)
+    , lookup (locKey v) (leFormalReps env) == Just "addr" ->
+        Just (deliverW [CLoadRef slot
+          , CCheckCast "ghcjvm/rts/Addr"
+          , CGetField "ghcjvm/rts/Addr" "token" "J"])
+  _ -> Nothing
+  where
+    untick (MTick _ e) = untick e
+    untick e = e
 
 -- | Tail transfer to a shared join worker (Note [Shared join
 -- workers]): reload every stored capture from its current lexical
