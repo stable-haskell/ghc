@@ -12017,6 +12017,19 @@ lowerThunk ctx env binder rhs found = do
                      , CPushInt lab, CALoadR ]
           wordArr = thunkLaneArray True nw wordLoads
           refArr = thunkLaneArray False nr refLoads
+          -- Array-free direct arms for the (0,1)/(0,2) shapes: the
+          -- RTS @Thunk.of@ dispatch for these lanes constructs
+          -- exactly @new R1(info, refs[0], false)@ /
+          -- @new R2(info, refs[0], refs[1], false)@, and
+          -- @Thunk.singleEntry@ dispatches to the identical flat
+          -- @SingleEntry@ factories, so emitting @ofRef1@/@ofRef2@
+          -- (resp. @singleEntryOfRef1@/@singleEntryOfRef2@) with
+          -- the capture loads in @refCaps@ order is the same cell,
+          -- same descriptor lanes, same update semantics -- minus
+          -- the fresh zero @long[]@ and @Object[n]@ the array arm
+          -- built only to be read once here and never retained
+          -- (the @localPap@ loan argument). Every other shape
+          -- keeps the lane-array arm verbatim.
           cellOps
             | nw == 0 && nr == 0 && not singleEntry =
                 infoLoad ++
@@ -12026,6 +12039,22 @@ lowerThunk ctx env binder rhs found = do
                 infoLoad ++
                   [ CInvokeStatic "ghcjvm/rts/Thunk" "singleEntryOf0"
                       "(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;" ]
+            | nw == 0 && nr == 1 && not singleEntry =
+                infoLoad ++ concat refLoads ++
+                  [ CInvokeStatic "ghcjvm/rts/Thunk" "ofRef1"
+                      "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;" ]
+            | nw == 0 && nr == 2 && not singleEntry =
+                infoLoad ++ concat refLoads ++
+                  [ CInvokeStatic "ghcjvm/rts/Thunk" "ofRef2"
+                      "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)Lghcjvm/rts/Thunk;" ]
+            | nw == 0 && nr == 1 =
+                infoLoad ++ concat refLoads ++
+                  [ CInvokeStatic "ghcjvm/rts/Thunk" "singleEntryOfRef1"
+                      "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;" ]
+            | nw == 0 && nr == 2 =
+                infoLoad ++ concat refLoads ++
+                  [ CInvokeStatic "ghcjvm/rts/Thunk" "singleEntryOfRef2"
+                      "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)Lghcjvm/rts/Thunk;" ]
             | singleEntry =
                 infoLoad ++ wordArr ++ refArr ++
                   [ CInvokeStatic "ghcjvm/rts/Thunk" "singleEntry"
