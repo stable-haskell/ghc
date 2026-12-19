@@ -11705,6 +11705,44 @@ public final class MallocOps {
         f, new CheckedValueJob(sha256, symbol, signature, snapshot, f.deviceErrno));
   }
 
+  // Note [Checked C uint8* ByteArray unsafe scheduling]
+  // The pointer-parameter door is synchronous `ccall unsafe` only and
+  // has no safe scheduling at all, deliberately. The carrier is the
+  // guest ByteArray itself; CheckedCompanion pins it under its pin
+  // monitor, exposes a bounded segment at logical offset 0 for the one
+  // downcall, and unpins in a finally. A pin lifetime cannot span a
+  // fiber park or a SafeIoOps queue (the carrier could be shrunk,
+  // unpinned or written while queued, and a queued job would retain a
+  // native view beyond the call that owns it), so `ccall safe` for
+  // this shape refuses at the boundary (see
+  // CheckedCompanion.checkValueRequest) and no NativeJob carrying a
+  // ByteArray exists. The word result (0..255, zero-extended) is
+  // returned directly to the calling capability thread for the
+  // caller's Word8 lane; no errno cell is touched beyond the
+  // companion's own capture session, exactly as on the synchronous
+  // void door. Every refusal is a REFUSED IllegalStateException
+  // thrown synchronously before any downcall and before any pin when
+  // provenance fails; see CheckedCompanion.invokeByteArrayValue for
+  // the full caller contract.
+
+  /**
+   * Checked C companion ByteArray entry (unsafe scheduling only):
+   * invoke the single pinned {@code uint8*->uint8} export against the
+   * actual guest {@link ByteArray} {@code carrier} at offset {@code 0}
+   * and return its {@code uint8} result zero-extended to {@code long}
+   * ({@code 0..255}). {@code carrier} must be that ByteArray object
+   * (never an {@code Addr}, closure or any other object) with a
+   * non-empty logical payload, quiescent for the call's duration; a
+   * frozen carrier must already be pinned. Synchronous only: never
+   * call this from a safe lane, and never retain the carrier's native
+   * view across the call -- this door exposes no segment or address
+   * to its caller at all.
+   */
+  public static long invokeCheckedCUint8ByteArray(
+      String sha256, String symbol, String signature, Object carrier, long offset) {
+    return CheckedCompanion.invokeByteArrayValue(sha256, symbol, signature, carrier, offset);
+  }
+
   // Note [Checked C nullary void safe scheduling]
   // The default-safe door for exactly one shape: the canonical nullary
   // `void->void` checked call (zero parameters, void result) under

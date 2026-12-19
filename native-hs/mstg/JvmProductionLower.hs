@@ -1603,6 +1603,22 @@ lowerProductionArchiveWith archive modules =
 -- are safe terminal transfers]); the old void\/unsafe path never
 -- routes through it.
 --
+-- Pinned byte-array-head grammar (not a value lane): the single
+-- exact signature @uint8*->uint8@ with recorded parameters
+-- @[\"uint8*\"]@ is admitted only by 'parseCheckedCBinding' as that
+-- literal spelling -- no other pointer spelling, width, or result
+-- folds into it, and 'checkedCValueResultToken' stays 'Nothing'
+-- for it so the @ccall safe@ value transfer never owns it. Its
+-- only door is the synchronous @ccall unsafe@ lowering
+-- 'lowerCheckedCByteArrayHeadCall' (see the Note there): the sole
+-- operand must be a variable whose formal rep is positively
+-- recorded @unlifted@ and emitted uncast onto the @Object@ carrier
+-- parameter, so a same-rep non-@ByteArray@ runtime object reaches
+-- the RTS @instanceof@ refusal rather than a raw @checkcast@ fault.
+-- Every literal, address, lifted or
+-- unknown-rep carrier refuses. Safety is never rewritten to
+-- @safe@.
+--
 -- One further carve-out inside the old void grammar, without
 -- altering it: the canonical nullary @void->void@ binding under
 -- @ccall safe@ (the Haskell default safety) is admitted only as a
@@ -1661,6 +1677,7 @@ checkedCJoin (p : ps) = p ++ case ps of
 checkedCSigParams :: String -> Either String [String]
 checkedCSigParams sig = case checkedCSplitOn '-' sig of
     ["void", ">void"] -> Right []
+    ["uint8*", ">uint8"] | sig == "uint8*->uint8" -> Right ["uint8*"]
     [paramsPart, ">void"] -> checkParams (checkedCSplitOn ',' paramsPart)
     [paramsPart, '>' : resultToken] ->
       checkValueParams resultToken (checkedCSplitOn ',' paramsPart)
@@ -1713,6 +1730,14 @@ checkedCValueResultToken binding = case checkedCSignatureResult (ccbSignature bi
 checkedCNullaryVoidBinding :: CheckedCBinding -> Bool
 checkedCNullaryVoidBinding binding =
   ccbSignature binding == "void->void" && null (ccbParams binding)
+
+-- | True exactly for the pinned byte-array-head binding: signature
+-- text exactly @uint8*->uint8@ with recorded parameters
+-- @[\"uint8*\"]@. A forged binding pairing that text with any other
+-- parameters (or any other pointer spelling) is not this shape.
+checkedCByteArrayHeadBinding :: CheckedCBinding -> Bool
+checkedCByteArrayHeadBinding binding =
+  ccbSignature binding == "uint8*->uint8" && ccbParams binding == ["uint8*"]
 
 -- | Strict parser for the checked-C binding wire value
 -- @<64 lowercase hex image sha256>:<C identifier>:<signature>@.
@@ -15765,6 +15790,11 @@ primTransfer ctx env rawOp args reps =
     -- transfers]): every existing recognizer above keeps its
     -- family, so a supplied companion can never preempt one.
     <|> lowerCheckedCValueTransfer ctx env op args reps
+    -- Byte-array-head guard (see Note [Checked C byte-array-head
+    -- calls are pinned unsafe calls]): refuses every non-unsafe
+    -- shape of the pinned binding here; the exact unsafe shape
+    -- passes through to synchronous lowering.
+    <|> lowerCheckedCByteArrayHeadGuard ctx env op args reps
     -- Nullary void safe transfers (see Note [Checked C nullary void
     -- calls are safe terminal transfers]) dispatch latch-last among
     -- the checked families, after the value transfer.
@@ -18726,6 +18756,96 @@ lowerCheckedCCall ctx env binding actual reps = do
         ++ " operand " ++ show idx ++ " is not a signed numeric operand"
         ++ ": want " ++ want)
 
+-- Note [Checked C byte-array-head calls are pinned unsafe calls]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly the pinned @uint8*->uint8@ binding
+-- ('checkedCByteArrayHeadBinding') matched by symbol on a
+-- @ccall unsafe@ static function, with the erased state token
+-- last, exactly one operand, and physical result reps exactly
+-- @[\"word8\"]@ (the unsigned identity: @uint8@ is the GHC
+-- @word8@ lane, never the signed @int8@ lane). The operand is
+-- admitted only when it is a variable whose formal rep is
+-- positively recorded @unlifted@ in the lowering environment --
+-- the ByteArray carrier lane every ByteArray primop family in
+-- this module keys on. A literal of any kind (address, label,
+-- rubbish, number, string), a variable with no recorded rep, and
+-- a variable recorded @addr@\\/@lifted@\\/@boxed@ or any word lane
+-- all refuse fail-closed before emission: an ambiguous carrier
+-- is never guessed onto this door. The emitted sequence loads
+-- the carrier through 'lowerRArg' with no @checkcast@: the entry
+-- parameter is already @Object@, so a same-rep non-ByteArray
+-- runtime object (e.g. an @Array#@ in the @unlifted@ lane) reaches
+-- the RTS carrier check and refuses deterministically there,
+-- instead of faulting with a raw @ClassCastException@ here. It
+-- then passes it with a zero byte offset to the synchronous
+-- @MallocOps.invokeCheckedCUint8ByteArray@ entry. The RTS checks
+-- the digest, symbol and exact signature before it borrows the
+-- payload. It holds the pin monitor through the downcall and
+-- releases any temporary pin on return, including exceptional exit.
+-- Only the payload address at offset zero is visible to C. The RTS
+-- zero-extends the byte to the @word8@ long lane. No Java reference
+-- crosses to C (INV-HEAP-005) and no upcall\\/callback is
+-- reachable through it. This function is a plain synchronous
+-- op, never a safe terminal transfer: 'lowerCheckedCValueTransfer'
+-- never owns it ('checkedCValueResultToken' is 'Nothing' for
+-- @uint8*@) and '@ccall safe@' refuses in 'selectChecked' and in
+-- 'lowerCheckedCByteArrayHeadGuard' below.
+lowerCheckedCByteArrayHeadCall :: MCtx -> LEnv -> CheckedCBinding -> [MstgArg] -> [MstgRep] -> GenM [COp]
+lowerCheckedCByteArrayHeadCall ctx env binding actual reps = do
+  _ <- liftEither (if physical == ["word8"]
+    then Right ()
+    else Left ("production-rts: checked C call " ++ ccbSymbol binding
+      ++ " result reps " ++ show physical ++ ": want [word8]"))
+  _ <- liftEither (if length actual == 1
+    then Right ()
+    else Left ("production-rts: checked C call " ++ ccbSymbol binding
+      ++ " arity " ++ show (length actual) ++ ": want 1"))
+  carrierOps <- case actual of
+    [arg@(MVarArg v)] -> case lookup (locKey v) (leFormalReps env) of
+      Just "unlifted" -> lowerRArg ctx env arg
+      Just actualRep -> refuseGen ("checked C call " ++ ccbSymbol binding
+        ++ " operand 1 variable rep " ++ actualRep
+        ++ ": want unlifted (ByteArray#)")
+      Nothing -> refuseGen ("checked C call " ++ ccbSymbol binding
+        ++ " operand 1 variable has no positively recorded rep"
+        ++ ": want unlifted (ByteArray#)")
+    [_arg] -> refuseGen ("checked C call " ++ ccbSymbol binding
+      ++ " operand 1 must be a ByteArray# variable"
+      ++ ": want positively recorded unlifted (ByteArray#)")
+    _ -> refuseGen ("checked C call " ++ ccbSymbol binding
+      ++ " arity " ++ show (length actual) ++ ": want 1")
+  markCheckedCUsed
+  pure ([ CPushString (ccbSha256 binding)
+        , CPushString (ccbSymbol binding)
+        , CPushString (ccbSignature binding)
+        ] ++ carrierOps
+      ++ [ CPushLong 0
+         , CInvokeStatic "ghcjvm/rts/MallocOps" "invokeCheckedCUint8ByteArray"
+             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;J)J" ])
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+
+-- | Guard recognizer for the byte-array-head binding in
+-- 'primTransfer': an in-family shape that is not exactly
+-- @ccall unsafe@ static refuses here with no fall-through (never
+-- rewritten to the safe value transfer); the exact @unsafe@
+-- shape returns 'Nothing' so the synchronous
+-- 'lowerCheckedCByteArrayHeadCall' path owns it.
+lowerCheckedCByteArrayHeadGuard :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                                -> Maybe (GenM [COp])
+lowerCheckedCByteArrayHeadGuard _ctx _env op _args _reps = case op of
+  MForeignStatic "ccall" "unsafe" label True
+    | Just binding <- mcCheckedC _ctx
+    , label == ccbSymbol binding
+    , checkedCByteArrayHeadBinding binding -> Nothing
+  MForeignStatic _conv _safety label _isFn
+    | Just binding <- mcCheckedC _ctx
+    , label == ccbSymbol binding
+    , checkedCByteArrayHeadBinding binding ->
+        Just (refuseGen ("checked C call " ++ label
+          ++ " is not a ccall unsafe static function"))
+  _ -> Nothing
+
 foreignCallTable :: [RtsCall]
 foreignCallTable = foreignBoundThreads ++ foreignUnixExec ++ foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
          ++ foreignUnixSpawn ++ foreignUnixSignal ++ foreignUnixOwnership
@@ -19332,6 +19452,21 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     -- symbol under @ccall unsafe@ routes to the checked path, and
     -- never when that symbol is already a closed-table builtin.
     selectChecked actual = case mcCheckedC ctx of
+      -- See Note [Checked C byte-array-head calls are pinned
+      -- unsafe calls]: the pinned binding owns only the
+      -- synchronous unsafe door below; every other safety or
+      -- convention refuses here, never the safe value transfer.
+      Just binding | label == ccbSymbol binding
+                   , checkedCByteArrayHeadBinding binding
+                   , conv == "ccall", safety == "unsafe" ->
+        if label `elem` foreignTableSymbols
+          then refuseGen ("checked C call " ++ label
+                 ++ " names an existing RTS builtin: refusing checked path")
+          else lowerCheckedCByteArrayHeadCall ctx env binding actual reps
+      Just binding | label == ccbSymbol binding
+                   , checkedCByteArrayHeadBinding binding ->
+        refuseGen ("checked C call " ++ label
+          ++ " is not a ccall unsafe static function")
       -- See Note [Checked C value calls are safe terminal
       -- transfers]: a value-grammar binding is owned by the safe
       -- terminal transfer in 'primTransfer'; it must never be

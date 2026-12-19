@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# eleven, in this order: the T23034 ccall companion first, then the
+# twelve, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
 # all.T order, then the two w314 headerful/headerless void->void
 # companions T7040_c and t25150_c, then the w78 headerless mixed-width
-# value companion T18527FFI_c).  Inputs are only the flake-pinned
+# value companion T18527FFI_c, then the w116 headerless typed-pointer
+# companion T16650a_c).  Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -44,7 +45,14 @@
 # the consumer; here it maps to the C ``uintN_t`` token, ``int64`` to
 # ``int64_t``.  No additional shapes are admitted: a uint64 lane, a
 # void result under the value grammar, 11+ parameters, spaced arrows
-# and mixed ``void`` tokens all refuse at eval time.
+# and mixed ``void`` tokens all refuse at eval time.  One further
+# exact-string shape only (never a general pointer grammar): the
+# pinned typed-pointer shape ``uint8*->uint8`` -- a single ``uint8_t *``
+# (a ByteArray payload, C ``uint8_t *arr``) parameter and a ``uint8``
+# result.  ``uint8*`` in any other position, arity or result, and any
+# other pointee (``void**``, ``char *``, bare ``addr``) refuse at eval
+# time; admitting the exact string here grants no consumer permission
+# (see Note [Checked pointer door] at the entry).
 #
 # Note [C ABI is compiler-proven, LP64]: the token mapping
 # int64->"signed long", int32->"signed int", int16->"signed short",
@@ -217,6 +225,45 @@ let
         "func" = "int64,uint32,int64,int64->int64";
       };
     }
+    # w116: exact pinned input for ffi:T16650a (foreign import ccall
+    # unsafe "head_bytearray" :: MutableByteArray# RealWorld -> IO
+    # Word8; the C definition is uint8_t head_bytearray(uint8_t *arr)
+    # over <stdint.h>, headerless).  The sole entry carrying the
+    # pinned pointer shape below.
+    # Note [Checked pointer door]: this entry makes the Python/Nix
+    # producer emit and validate the exact signature
+    # ``uint8*->uint8`` for this exact hash-pinned source, and the
+    # Haskell lowering and Java RTS lanes admit the same exact shape
+    # through the synchronous ByteArray door.  Producer admission
+    # alone grants no consumer permission: each consumer revalidates
+    # the manifest sha/symbol/signature exactly and proves rep, pin
+    # lifetime and classification for itself.  That door's contract
+    # (INV-FFI-002):
+    # synchronous ``ccall unsafe`` only (registered masking/lifetime
+    # classification, never a callback/upcall), the Haskell argument
+    # proved by recorded rep to be an unlifted ByteArray (never a
+    # lifted closure, whose identity is wordless), the payload pinned
+    # for exactly the call and copied back/unpinned in a finally
+    # (roots/lifetime registered for the traversal), C seeing only
+    # the machine address of the pinned view at logical offset 0, and
+    # the ``uint8`` result read back as Word8.  The sibling
+    # UnliftedNewtypesByteArrayOffset fixture (same C shape through
+    # an erased unlifted newtype, distinct .c bytes/hash) and
+    # T16650b's ``void**`` shape deliberately stay undeclared here:
+    # one pinned case only, no arbitrary pointer escape.  The
+    # single-case policy is enforced name-free over this provisioned
+    # data by checkedPinnedPointerCases below (count of the exact
+    # shape; no fixture or symbol name is matched).
+    {
+      imageStem = "T16650a_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "T16650a_c.c" = "705659c70f069503442f44ec21db7563f71f5e7af7aaa3e4b604c334812807ce";
+      };
+      symbols = {
+        "head_bytearray" = "uint8*->uint8";
+      };
+    }
   ];
 
   # -- Signature / name validation (eval-time, fail-closed) -------------
@@ -246,6 +293,12 @@ let
   # Note: the lib assertion helper returns a Boolean, so it cannot be
   # applied as a function to a value; use an explicit if/throw here so
   # a refused entry fails evaluation with the intended message.
+  # The sole pinned pointer shape, admitted as an exact string only
+  # (see the adaptation contract and Note [Checked pointer door] at
+  # the T16650a_c entry).  It is deliberately NOT folded into
+  # stdintTypes, so no general pointer grammar exists to escape
+  # through: ``uint8*`` anywhere else refuses below.
+  pinnedPointerSig = "uint8*->uint8";
   checkedSig = sig:
     let
       parts = lib.splitString "->" sig;
@@ -259,9 +312,32 @@ let
         && lib.length params >= 1 && lib.length params <= 10
         && lib.all (p: lib.hasAttr p stdintTypes) params;
     in
-    if legacyVoid || valueReturn
+    if legacyVoid || valueReturn || sig == pinnedPointerSig
     then sig
-    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, or 1..10 parameters from int8/int16/int32/int64/uint8/uint16/uint32 and a result from the same seven tokens";
+    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, 1..10 parameters from int8/int16/int32/int64/uint8/uint16/uint32 and a result from the same seven tokens, or the exact pinned uint8*->uint8";
+  # Note [One pinned pointer case in provisioned data]: checkedSig
+  # above is deliberately shape-only -- it admits the exact pinned
+  # string for any symbol, exactly like the Python and Haskell
+  # signature validators, because those lanes are data-driven schema
+  # checks over provisioned index data (no fixture or symbol name is
+  # hardcoded there).  The one-pinned-case policy for the pointer
+  # shape lives here, at the provisioning authority that owns the
+  # allowlist data: the total count of symbols carrying the exact
+  # pinned shape across all provisioned entries must be at most one.
+  # The count matches the shape text only -- no imageStem, source or
+  # symbol name is compared -- so a second pointer case refuses at
+  # eval time whatever it is called, while every scalar shape keeps
+  # its existing data-driven admission.  Hash-pinned sources, the
+  # ABI probe binding the actual C definition to
+  # ``uint8_t (*)(uint8_t *)``, and each consumer's exact
+  # sha/symbol/signature revalidation remain the other gates.
+  pinnedPointerCaseCount = entries:
+    builtins.foldl' (n: entry: n + builtins.foldl'
+      (m: s: m + (if entry.symbols.${s} == pinnedPointerSig then 1 else 0))
+      0 (builtins.attrNames entry.symbols)) 0 entries;
+  checkedPinnedPointerCases = entries:
+    if pinnedPointerCaseCount entries <= 1 then entries
+    else throw "pixel-c-companions: refusing more than one 'uint8*->uint8' entry in provisioned allowlist data: the exact pinned pointer case is single by provisioning policy (counted over the data by shape text only; no fixture or symbol name is matched)";
   # Note [Probe tables follow the signature grammar, never headers]:
   # a void result is the legacy grammar and always probes through the
   # signed cTypes/cSizes spellings (including int64->"signed long", so a
@@ -269,10 +345,26 @@ let
   # stdintTypes); a stdintTypes result is the value grammar and always
   # probes through stdintTypes/stdintSizes, headerful or not.  Header
   # presence only decides which declarations the probe includes.
+  # The pinned pointer shape alone probes through stdintTypes plus
+  # these probe-only entries (never merged into stdintTypes, so
+  # checkedSig above keeps admitting the pointer token only as the
+  # exact pinned string, and ordinary scalar shapes keep exactly the
+  # stdintTypes/stdintSizes tables with no ``uint8*`` entry):
+  # ``uint8*`` is ``uint8_t *`` of LP64 pointer width, so the probe's
+  # _Static_assert is ``sizeof(uint8_t *) == 8`` and the bind is to
+  # ``uint8_t (*)(uint8_t *)`` under
+  # -Werror=incompatible-pointer-types -- a ``void *``/``char *``
+  # definition refuses fail-closed.
+  pointerProbeTypes = { "uint8*" = "uint8_t *"; };
+  pointerProbeSizes = { "uint8*" = 8; };
   isValueReturn = sig: lib.hasAttr (resultOf sig) stdintTypes;
-  probeTypesFor = sig: if isValueReturn sig then stdintTypes else cTypes;
-  probeSizesFor = sig: if isValueReturn sig then stdintSizes else cSizes;
-  probeTypeOfFor = sig: if isValueReturn sig then stdintTypeOf else cTypeOf;
+  probeTypesFor = sig:
+    if sig == pinnedPointerSig then stdintTypes // pointerProbeTypes
+    else if isValueReturn sig then stdintTypes else cTypes;
+  probeSizesFor = sig:
+    if sig == pinnedPointerSig then stdintSizes // pointerProbeSizes
+    else if isValueReturn sig then stdintSizes else cSizes;
+  probeTypeOfFor = sig: t: if t == "void" then "void" else (probeTypesFor sig).${t};
   probeTokensFor = sig: lib.unique (paramsOf sig
     ++ lib.optional (isValueReturn sig) (resultOf sig));
   checkedSource = name: hash:
@@ -300,7 +392,7 @@ let
       image = entry.imageStem
         + (stdenv.hostPlatform.extensions.sharedLibrary
           or (if stdenv.hostPlatform.isDarwin then ".dylib" else ".so"));
-    }) rawLibraries;
+    }) (checkedPinnedPointerCases rawLibraries);
 
   # builtins.toJSON renders attrsets with sorted keys, compactly:
   # exactly the canonical nested-object form ghcjvm.rts.Json accepts.
