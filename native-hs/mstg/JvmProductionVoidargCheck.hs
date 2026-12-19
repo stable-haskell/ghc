@@ -95,7 +95,7 @@ main = do
   -- same Info shapes as the long-standing void# case (f: 1 word,
   -- 0 refs, logical arity 2; g likewise).
   mapM_ (\t -> expectRight "token at void formal" (callWith t)
-    ["0,1,1,0,2,0,0,0;", "1,1,1,0,2,0,0,0;"])
+    ["0,1,1,0,2,0,0,1;", "1,1,1,0,2,0,0,1;"])
     [coercionGlobal, realWorldGlobal, voidGlobal]
   expectLeft "undeclared token" "void formal"
     ((callWith realWorldGlobal) { mstgExternals = [] })

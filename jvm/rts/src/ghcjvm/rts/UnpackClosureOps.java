@@ -805,7 +805,6 @@ public final class UnpackClosureOps {
 
   /** Native closure type tags for the wave-303 carrier images (pinned ClosureTypes.h). */
   private static final int TYPE_CONSTR = 1;
-  private static final int TYPE_FUN = 8;
   private static final int TYPE_BCO = 23;
   private static final int TYPE_AP = 24;
   private static final int TYPE_MVAR_DIRTY = 40;
@@ -905,10 +904,27 @@ public final class UnpackClosureOps {
       return unpackBco(f, bco);
     }
     if (closure instanceof Info info && info.kind == Abi.FUNCTION && info.code != null) {
-      return publishCarrier(f, TYPE_FUN, 0, 0, 0,
-          new long[] {ordinal(info)}, new Object[0]);
+      return publishFun(f, info);
     }
     return -1;
+  }
+
+  /**
+   * Bare-FUN publish for a zero-capture function value (see Note [Wave 303
+   * ghc-heap Carrier Unpack] and {@link Info#funOrigin}): the type and
+   * non-pointer count come from the descriptor's codegen-recorded origin
+   * through the faithful {@code rtsClosureType} port — static publishes
+   * {@code FUN_STATIC} (14) with no payload, dynamic publishes the
+   * post-slop shape ({@code FUN_0_1} (10) with one zero data word at
+   * (0,0)), and UNKNOWN keeps the legacy generic {@code FUN} (8) at
+   * (0,0) with no invented payload.
+   */
+  private static int publishFun(Fiber f, Info fun) {
+    int nonptrs = fun.bareFunPadding();
+    int nativeType = fun.bareFunType();
+    long[] image = new long[1 + nonptrs];
+    image[0] = ordinal(fun);
+    return publishCarrier(f, nativeType, 0, nonptrs, 0, image, new Object[0]);
   }
 
   /** Shared triple publish for the wave-303 carriers (see the Note above). */
@@ -974,8 +990,10 @@ public final class UnpackClosureOps {
       return refusePapRef(f, "drifted capture shape");
     }
     if (reps.length == 0) {
-      // Bare FUN closure: header word only, no captured payload.
-      return publishCarrier(f, TYPE_FUN, 0, 0, 0, new long[] {ordinal(fun)}, new Object[0]);
+      // Bare FUN closure: header word, no captured payload (the dynamic
+      // slop word, when the recorded origin calls for one, is published
+      // by publishFun from the descriptor's origin, never guessed here).
+      return publishFun(f, fun);
     }
     int refCount = 0;
     for (byte rep : reps) {

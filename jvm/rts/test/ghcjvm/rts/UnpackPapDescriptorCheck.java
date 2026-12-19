@@ -50,6 +50,21 @@ public final class UnpackPapDescriptorCheck {
     return info;
   }
 
+  /** A real callable FUNCTION descriptor with a codegen-recorded origin. */
+  private static Info realFunOrigin(String name, int formal, int funOrigin) {
+    FunCode code = new FunCode();
+    Info info = Info.functionBlock(code, 0, name, 0, formal, formal, 0, 0, funOrigin);
+    code.self = info;
+    return info;
+  }
+
+  private static long sizeOf(String name, Object carrier) {
+    Fiber f = fiber();
+    int st = HeapClosureOps.closureSize(f, carrier);
+    check(name + " size status", st == Abi.RETURN);
+    return f.w[0];
+  }
+
   /** A descriptor-only fun: kind FUNCTION but no Code (legacy shape). */
   private static Info descriptorFun(String name, int formal) {
     return Info.blockWithFormal(null, 0, Abi.FUNCTION, name, 0, formal, formal, 0, 0);
@@ -132,6 +147,62 @@ public final class UnpackPapDescriptorCheck {
     Unpacked bare = unpackOk("bare-real", Pap.ofFunction(realFun("ppd-bare", 1)));
     check("bare-real tipe FUN", u32(bare.struct, 8) == 8 && bare.bytes.length() == 8
         && bare.array.length() == 0);
+    // (-) Negative control: an UNKNOWN origin invents no slop payload —
+    // the legacy generic FUN at (0,0) above is preserved exactly. A
+    // codegen-recorded origin is the only way the shape below appears.
+    check("unknown-origin pap size 1", sizeOf("unknown-pap", Pap.ofFunction(realFun("ppd-unknown-size", 1))) == 1);
+
+    // Regression (+): the heap_all FUN arm. A dynamic (local) zero-capture
+    // function publishes FUN_0_1 (tipe 10) at ptrs=0/nptrs=1 with one
+    // zero data word — pre-fix it published bare FUN (8) at (0,0) with no
+    // payload word, failing assertClosuresEq exFunClosure.
+    Info dynFun = realFunOrigin("ppd-dyn", 1, Info.FUN_ORIGIN_DYNAMIC);
+    Unpacked dyn = unpackOk("bare-dynamic", Pap.ofFunction(dynFun));
+    check("bare-dynamic FUN_0_1", u32(dyn.struct, 8) == 10 && u32(dyn.struct, 0) == 0
+        && u32(dyn.struct, 4) == 1 && dyn.bytes.length() == 16
+        && dyn.bytes.readInt64(8) == 0L && dyn.array.length() == 0);
+    // Same shape through the bare FUNCTION entry carrier path.
+    Unpacked dynInfo = unpackOk("bare-dynamic-info", dynFun);
+    check("bare-dynamic-info FUN_0_1", u32(dynInfo.struct, 8) == 10
+        && u32(dynInfo.struct, 4) == 1 && dynInfo.bytes.length() == 16
+        && dynInfo.bytes.readInt64(8) == 0L && dynInfo.array.length() == 0);
+    check("dynamic pap size 2", sizeOf("dynamic-pap", Pap.ofFunction(realFunOrigin("ppd-dyn-size", 1, Info.FUN_ORIGIN_DYNAMIC))) == 2);
+    check("dynamic info size 2", sizeOf("dynamic-info", realFunOrigin("ppd-dyn-isize", 1, Info.FUN_ORIGIN_DYNAMIC)) == 2);
+
+    // (+) Positive, static side: a top-level origin publishes FUN_STATIC
+    // (14) at (0,0) with no payload, and still measures size 1 (the
+    // closure_size_noopt static pin) — dynamic slop never leaks here.
+    Info staFun = realFunOrigin("ppd-static", 1, Info.FUN_ORIGIN_STATIC);
+    Unpacked sta = unpackOk("bare-static", Pap.ofFunction(staFun));
+    check("bare-static FUN_STATIC", u32(sta.struct, 8) == 14 && u32(sta.struct, 0) == 0
+        && u32(sta.struct, 4) == 0 && sta.bytes.length() == 8 && sta.array.length() == 0);
+    Unpacked staInfo = unpackOk("bare-static-info", staFun);
+    check("bare-static-info FUN_STATIC", u32(staInfo.struct, 8) == 14
+        && u32(staInfo.struct, 4) == 0 && staInfo.bytes.length() == 8);
+    check("static pap size 1", sizeOf("static-pap", Pap.ofFunction(realFunOrigin("ppd-sta-size", 1, Info.FUN_ORIGIN_STATIC))) == 1);
+    check("static info size 1", sizeOf("static-info", realFunOrigin("ppd-sta-isize", 1, Info.FUN_ORIGIN_STATIC)) == 1);
+
+    // (+) Packed-decoder leg: flags 2/1/0 decode to DYNAMIC/STATIC/UNKNOWN
+    // origins (the exact rows the production emitter now packs), and the
+    // dynamic row unpacks to the heap_all shape end to end.
+    Info[] packed = new Info[3];
+    Info.initPackedInfos(new FunCode(), packed,
+        "0,1,0,0,1,0,0,2;1,1,0,0,1,0,0,1;2,1,0,0,1,0,0,0;",
+        "ppd-packed-dyn\0ppd-packed-static\0ppd-packed-unknown\0", 0);
+    check("packed origins", packed[0].funOrigin == Info.FUN_ORIGIN_DYNAMIC
+        && packed[1].funOrigin == Info.FUN_ORIGIN_STATIC
+        && packed[2].funOrigin == Info.FUN_ORIGIN_UNKNOWN);
+    Unpacked packedDyn = unpackOk("packed-dynamic", Pap.ofFunction(packed[0]));
+    check("packed-dynamic FUN_0_1", u32(packedDyn.struct, 8) == 10
+        && u32(packedDyn.struct, 4) == 1 && packedDyn.bytes.length() == 16);
+
+    // (-) Negative: an unrecorded origin value refuses at construction.
+    try {
+      Info.initPackedInfos(new FunCode(), new Info[1], "0,1,0,1,1,0,0,3;", "bad-origin\0", 0);
+      throw new AssertionError("UnpackPapDescriptorCheck: bad origin admitted");
+    } catch (IllegalArgumentException expected) {
+      check("invalid function origin diagnostic", expected.getMessage().contains("unknown funOrigin"));
+    }
 
     // Regression: descriptor-only fun (code null) takes the legacy
     // refusal — with valid captures, empty, and bare alike. This is

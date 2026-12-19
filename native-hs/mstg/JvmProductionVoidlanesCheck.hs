@@ -112,8 +112,8 @@ main = do
         unless (case byName "alloc" of [b] -> LM.bindingResultReps b == Just ["int"]; _ -> False)
           $ die "alloc result_reps must stay [int]"
         let bytes = bytesText (map snd (prodClasses (plProgram link)))
-        unless ("0,1,1,0,2,0,0,0;" `isInfixOf` bytes) $ die "f Info words=1 refs=0 formalArity=2"
-        unless ("1,1,1,0,2,0,0,0;" `isInfixOf` bytes) $ die "g Info words=1 refs=0 formalArity=2"
+        unless ("0,1,1,0,2,0,0,1;" `isInfixOf` bytes) $ die "f Info words=1 refs=0 formalArity=2"
+        unless ("1,1,1,0,2,0,0,1;" `isInfixOf` bytes) $ die "g Info words=1 refs=0 formalArity=2"
   expectLeft "non-token at void formal" "void formal" badToken
   expectLeft "token at value formal" "" badTokenAtValue
   expectLeft "multi-rep void binder" "multi-rep binder" badMultiRep

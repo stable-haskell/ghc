@@ -140,6 +140,24 @@ public final class Info {
    * at runtime.
    */
   public final boolean captureWordsFullWidth;
+  /** Packed FUNCTION flag 0: origin unrecorded (legacy/test descriptors). */
+  static final int FUN_ORIGIN_UNKNOWN = 0;
+  /** Packed FUNCTION flag 1: a top-level (static) closure, codegen-recorded. */
+  static final int FUN_ORIGIN_STATIC = 1;
+  /** Packed FUNCTION flag 2: a local (dynamic) closure, codegen-recorded. */
+  static final int FUN_ORIGIN_DYNAMIC = 2;
+  /**
+   * Codegen-recorded static/dynamic origin of a FUNCTION descriptor
+   * for heap inspection. {@link #FUN_ORIGIN_STATIC} for a top-level bind
+   * ({@code CgStgTopBinding}), {@link #FUN_ORIGIN_DYNAMIC} for a local
+   * closure allocation site, {@link #FUN_ORIGIN_UNKNOWN} everywhere the
+   * emitter recorded nothing. Never inferred at runtime: consumers treat
+   * UNKNOWN exactly as the legacy generic FUN shape. Meaningless on
+   * non-FUNCTION kinds. This is the JVM carrier of pinned
+   * {@code IsStatic} in {@code GHC.Runtime.Heap.Layout.mkHeapRep} /
+   * {@code rtsClosureType} (pinned {@code Layout.hs}).
+   */
+  final int funOrigin;
   /** A constructor's field representations, in field order; empty otherwise. */
   private final byte[] fieldReps;
   /**
@@ -531,6 +549,26 @@ public final class Info {
     return 1; // CONSTR
   }
 
+  /**
+   * Note [Bare function layout]
+   * GHC.Runtime.Heap.Layout.mkHeapRep pads a dynamic closure to at least
+   * one payload word. With no captures this word is non-pointer slop.
+   * Static functions have no payload. Old rows keep the generic FUN
+   * layout because arity alone cannot tell us where a function was built.
+   */
+  int bareFunPadding() {
+    return funOrigin == FUN_ORIGIN_DYNAMIC ? 1 : 0;
+  }
+
+  /** Pinned rtsClosureType for the zero-capture case only. */
+  int bareFunType() {
+    return switch (funOrigin) {
+      case FUN_ORIGIN_DYNAMIC -> 10; // FUN_0_1
+      case FUN_ORIGIN_STATIC -> 14; // FUN_STATIC
+      default -> 8; // legacy FUN
+    };
+  }
+
   public Info(
       Code code,
       int label,
@@ -656,7 +694,8 @@ public final class Info {
         captureWordsFullWidth,
         deriveLexicalCostCenterId(kind, name),
         resultConInfo,
-        primBoxKind);
+        primBoxKind,
+        FUN_ORIGIN_UNKNOWN);
   }
 
   private Info(
@@ -675,7 +714,8 @@ public final class Info {
       boolean captureWordsFullWidth,
       long lexicalCostCenterId,
       Info resultConInfo,
-      byte primBoxKind) {
+      byte primBoxKind,
+      int funOrigin) {
     this.code = code;
     this.label = label;
     this.kind = kind;
@@ -688,6 +728,7 @@ public final class Info {
     this.refSlots = refSlots;
     this.tag = tag;
     this.captureWordsFullWidth = captureWordsFullWidth;
+    this.funOrigin = funOrigin;
     this.resultConInfo = resultConInfo;
     this.primBoxKind = primBoxKind;
     this.unwindKind = kind == Abi.STOP ? UNWIND_SPECIAL : unwindKindFor(code);
@@ -863,6 +904,27 @@ public final class Info {
     return new Info(code, label, kind, name, wordArgs, refArgs, formalArity, wordSlots, refSlots, 0, new byte[0]);
   }
 
+  /**
+   * A FUNCTION block descriptor carrying the codegen-recorded
+   * static/dynamic origin ({@link #FUN_ORIGIN_STATIC} for a top-level
+   * bind, {@link #FUN_ORIGIN_DYNAMIC} for a local closure site). The
+   * packed-info decoder reaches this factory from the FUNCTION flags
+   * lane; every other construction path keeps {@link #FUN_ORIGIN_UNKNOWN}.
+   *
+   * @throws IllegalArgumentException on an origin
+   *     outside {@code [FUN_ORIGIN_UNKNOWN..FUN_ORIGIN_DYNAMIC]}
+   */
+  static Info functionBlock(
+      Code code, int label, String name, int wordArgs, int refArgs, int formalArity, int wordSlots, int refSlots, int funOrigin) {
+    if (funOrigin < FUN_ORIGIN_UNKNOWN || funOrigin > FUN_ORIGIN_DYNAMIC) {
+      throw new IllegalArgumentException("functionBlock: unknown funOrigin " + funOrigin + " on " + name);
+    }
+    return new Info(
+        code, label, Abi.FUNCTION, name, wordArgs, refArgs, formalArity, wordSlots, refSlots, 0,
+        new byte[0], null, false, deriveLexicalCostCenterId(Abi.FUNCTION, name), null,
+        BOX_PRIM_NONE, funOrigin);
+  }
+
   /** A constructor descriptor. */
   public static Info constructor(String name, int tag, byte[] fieldReps) {
     return new Info(null, 0, Abi.CONSTRUCTOR, name, 0, 0, 0, 0, tag, fieldReps);
@@ -947,7 +1009,9 @@ public final class Info {
    *       {@code names} holds the entry names joined with {@code '\0'}
    *       (with a trailing separator). THUNK entries decode through {@link
    *       #thunkBlock} ({@code flags != 0} is the full-width capture
-   *       proof), FUNCTION entries through {@link #blockWithFormal}, every
+   *       proof), FUNCTION entries through {@link #blockWithFormal}
+   *       (flags 1/2 decode to a recorded static/dynamic origin via
+   *       {@link #functionBlock}; flag 0 stays UNKNOWN), every
    *       other kind through {@link #block}.</li>
    *   <li>PAP-descriptor mode ({@code code == null}): {@code packed} is
    *       ignored and each {@code '\0'}-separated name in {@code names}
@@ -1032,7 +1096,7 @@ public final class Info {
       if (kind == Abi.THUNK) {
         info = thunkBlock(code, label, name, wordArgs, refArgs, wordSlots, refSlots, flags != 0);
       } else if (kind == Abi.FUNCTION) {
-        info = blockWithFormal(code, label, kind, name, wordArgs, refArgs, formalArity, wordSlots, refSlots);
+        info = functionBlock(code, label, name, wordArgs, refArgs, formalArity, wordSlots, refSlots, flags);
       } else {
         info = block(code, label, kind, name, wordArgs, refArgs, wordSlots, refSlots);
       }
@@ -1092,7 +1156,8 @@ public final class Info {
             captureWordsFullWidth,
             id,
             resultConInfo,
-            primBoxKind);
+            primBoxKind,
+            funOrigin);
     copy.heapInfo = this.heapInfo;
     copy.heapInfoSupplier = this.heapInfoSupplier;
     copy.cachedFunctionPap = this.cachedFunctionPap;
@@ -1179,7 +1244,8 @@ public final class Info {
             captureWordsFullWidth,
             lexicalCostCenterId,
             resultConInfo,
-            primBoxKind);
+            primBoxKind,
+            funOrigin);
     copy.heapInfo = this.heapInfo;
     copy.heapInfoSupplier = this.heapInfoSupplier;
     copy.cachedFunctionPap = this.cachedFunctionPap;

@@ -4633,7 +4633,13 @@ allocLabel kind nws refs arity name = allocInfo kind nws refs arity name 0 0
 allocInfo :: Int -> Int -> Int -> Int -> String -> Int -> Int -> GenM Int
 allocInfo kind nws refs arity name sw sr = GenM (\st ->
   let label = gsNext st
-      spec = InfoSpec label kind nws refs arity sw sr (if kind == 6 then 1 else 0) name
+      -- Packed flags lane, per kind (RTS @Info.initPackedInfos@):
+      -- THUNK (6) flag 1 is the full-width capture proof; FUNCTION (1)
+      -- flag 2 records a local (dynamic) closure origin — every
+      -- 'allocLabel' FUNCTION row is a local allocation site, never a
+      -- top-level bind (those are seeded by 'topSpec' with flag 1).
+      spec = InfoSpec label kind nws refs arity sw sr
+        (case kind of 6 -> 1; 1 -> 2; _ -> 0) name
   in Right (label, st { gsNext = label + 1
                       , gsSpecs = (label, spec) : gsSpecs st }))
 
@@ -4957,8 +4963,9 @@ emitInit ctx specs = do
     -- Fail closed on any row the RTS decoder or Java @Codegen@ would
     -- not emit: labels dense from 0 (the @infos@ index IS the label),
     -- kinds FUNCTION\/RETURN_POINT\/THUNK only ('Abi' 1\/2\/6), every
-    -- packed field non-negative, flag 0\/1 and THUNK-only (Java
-    -- @packedInfoFragment@), and no NUL inside a name (the names
+    -- packed field non-negative, flags admitted per kind (THUNK 0\/1
+    -- capture proof; FUNCTION 0 unknown \/ 1 static \/ 2 dynamic origin;
+    -- RETURN_POINT 0), and no NUL inside a name (the names
     -- separator would corrupt the entry count).
     validateSpecs rows
       | map fst rows /= [0 .. length rows - 1] =
@@ -4971,11 +4978,15 @@ emitInit ctx specs = do
             ++ " for " ++ isName s)
       | any (< 0) [isWords s, isRefs s, isArity s, isWordSlots s, isRefSlots s, isFlags s] =
           Left ("production-rts: negative packed info field for " ++ isName s)
-      | isFlags s > 1 || (isFlags s == 1 && isKind s /= 6) =
-          Left ("production-rts: packed info flag must be 0, or 1 on THUNK only, for " ++ isName s)
+      | not (flagAdmitted (isKind s) (isFlags s)) =
+          Left ("production-rts: packed info flag not admitted for its kind, for " ++ isName s)
       | '\0' `elem` isName s =
           Left ("production-rts: NUL in info name " ++ show (isName s))
       | otherwise = Right ()
+    flagAdmitted kind flags = case kind of
+      6 -> flags == 0 || flags == 1
+      1 -> flags >= 0 && flags <= 2
+      _ -> flags == 0
     packedSpec s =
       show (isLabel s) ++ "," ++ show (isKind s) ++ "," ++ show (isWords s)
         ++ "," ++ show (isRefs s) ++ "," ++ show (isArity s) ++ ","
@@ -5154,7 +5165,10 @@ genLeafFor _ _ _ _ = GenM (\st -> Right (Nothing, st))
 -- THUNK rows pack flag 1: a closed CAF captures nothing, so the
 -- full-width capture proof holds vacuously (Java @Codegen@ CAF arm);
 -- the RTS decodes THUNK through @thunkBlock@, which ignores the
--- packed formal arity (lanes sum, here 0).
+-- packed formal arity (lanes sum, here 0). FUNCTION rows pack flag 1:
+-- the static-origin bit of pinned @IsStatic@ (a top bind is a static
+-- closure), decoded by the RTS into @Info.funOrigin@; local FUNCTION
+-- rows pack flag 2 (dynamic origin) in 'allocInfo'.
 topSpec :: MCtx -> CodeBind -> InfoSpec
 topSpec ctx cb = InfoSpec
   { isLabel = cbLabel cb
@@ -5163,7 +5177,7 @@ topSpec ctx cb = InfoSpec
   , isRefs = cbRefs cb
   , isArity = cbArity cb
   , isWordSlots = 0, isRefSlots = 0
-  , isFlags = if isLiftedCafBind cb then 1 else 0
+  , isFlags = 1
   , isName = mcMod ctx ++ "." ++ Closure.escapeBase (miName (cbIdent cb))
   }
 

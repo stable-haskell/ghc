@@ -61,7 +61,8 @@ fBind = MstgBind (binder (top "f") ["lifted"])
     [binder xI ["int"], binder sV ["void"]] (MVar xI)
     (Just [MstgRep "int"]) Nothing)
 
--- entry: Int# -> Int#. Body: a closed lifted local thunk, then a
+-- entry: Int# -> Int#. Each branch uses a different saved lane, so
+-- liveness keeps both the closed local thunk and the word across a
 -- word case on (f x void#) so lowering allocates a RETURN_POINT
 -- continuation. Labels: caf=0, f=1, entry=2, thunk=3, return=4.
 entryBind :: MstgBind
@@ -71,8 +72,10 @@ entryBind = MstgBind (binder (top "entry") ["int"])
       (MCase (MApp (top "f") [MVarArg xI, MVarArg voidGlobal])
         (binder scrI ["int"]) (MPrimAlt (MstgRep "int"))
         [ MstgAlt (MLitAlt (NumberLit "int" "0")) []
-            (MLit (NumberLit "int" "0"))
-        , MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "1")) ]))
+            (MCase (MVar tI) (binder (loc "v" 6) ["lifted"]) MPolyAlt
+              [MstgAlt (MDataAlt intBox) [binder (loc "n" 7) ["int"]]
+                (MVar (loc "n" 7))])
+        , MstgAlt MDefaultAlt [] (MVar xI) ]))
     (Just [MstgRep "int"]) Nothing)
 
 mkMod :: [MstgBind] -> MstgModule
@@ -86,6 +89,30 @@ good :: MstgModule
 good = mkMod [ cafBind (MClosure "updatable" "caf" [] [] cafBody
                   (Just [MstgRep "lifted"]) Nothing)
              , fBind, entryBind ]
+
+-- (+) heap_all FUN origin seam: a top entry returning a closed local
+-- function. The top row packs FUNCTION flag 1 (static origin); the
+-- local function's row packs FUNCTION flag 2 (dynamic origin), which
+-- the RTS publishes as FUN_0_1 with the minimum-payload slop word.
+-- Pre-fix both rows packed flag 0, so the local unpacked as bare FUN.
+gIdent :: MstgIdent
+gIdent = loc "g" 5
+
+numericEntry :: MstgBind
+numericEntry = MstgBind (binder (top "numeric") ["int"])
+  (MClosure "reentrant" "caf" [] [binder xI ["int"]] (MVar xI)
+    (Just [MstgRep "int"]) Nothing)
+
+dynEntryBind :: MstgBind
+dynEntryBind = MstgBind (binder (top "entry2") ["lifted"])
+  (MClosure "reentrant" "caf" []
+    [binder xI ["int"]]
+    (MLet False
+      [MstgBind (binder gIdent ["lifted"])
+        (MClosure "reentrant" "caf" [] [binder (loc "y" 8) ["int"]] (MVar (loc "y" 8))
+          (Just [MstgRep "int"]) Nothing)]
+      (MVar gIdent))
+    (Just [MstgRep "lifted"]) Nothing)
 
 unliftedCaf, openCaf :: MstgBind
 unliftedCaf = cafBind (MClosure "updatable" "caf" [] []
@@ -121,8 +148,10 @@ main = do
         die ("CAF Info must be THUNK flag=1 (closed, vacuous proof); " ++ actual)
       unless (not (has "0,6,0,0,0,0,0,0;")) $
         die ("CAF Info still packs flag 0 (regression); " ++ actual)
-      unless (has "1,1,1,0,2,0,0,0;") $
-        die ("f Info must be FUNCTION words=1 refs=0 formalArity=2 (void counts); " ++ actual)
+      unless (has "1,1,1,0,2,0,0,1;") $
+        die ("f Info must be FUNCTION words=1 refs=0 formalArity=2 (void counts), flag=1 static origin; " ++ actual)
+      unless (not (has "1,1,1,0,2,0,0,0;")) $
+        die ("top FUNCTION Info still packs flag 0 (static origin unrecorded); " ++ actual)
       unless (has "3,6,0,0,0,0,0,1;") $
         die ("local thunk Info must be THUNK flag=1 for Thunk.of0; " ++ actual)
       unless (not (has "3,1,0,0,0,0,0,0;")) $
@@ -136,6 +165,18 @@ main = do
       unless (not (has "4,2,1,0,0,0,0,0;")) $
         die ("return frame Info still packs zero slots (regression); actual info rows: "
              ++ show (infoRows bytes))
+  case lowerProductionProgram [mkMod [dynEntryBind, numericEntry]] (modName ++ ".numeric") of
+    Left why -> die ("dynamic-origin module refused: " ++ why)
+    Right link -> do
+      let bytes = bytesText (map snd (prodClasses (plProgram link)))
+          has frag = frag `isInfixOf` bytes
+          actual = "actual info rows: " ++ show (infoRows bytes)
+      unless (has ",1,0,0,1;") $
+        die ("top Info must pack FUNCTION..flag1 (static origin); " ++ actual)
+      unless (has ",0,0,2;") $
+        die ("local FUNCTION Info must pack flag2 (dynamic origin); " ++ actual)
+      unless (not (has ",0,0,0;")) $
+        die ("a FUNCTION Info still packs flag0 (origin unrecorded); " ++ actual)
   expectLeft "unlifted CAF" "unlifted CAF" unliftedCaf
   expectLeft "open CAF" "open CAF" openCaf
   putStrLn "JvmProductionLowerInfos37Check: ok"
