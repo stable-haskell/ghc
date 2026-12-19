@@ -1,5 +1,13 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## Snapshot #72 in progress (2026-12-19)
+
+- Product revision `b47ab1183` includes ordered resident field suggestions, static and allocated heap function descriptors, the parser string closure, checked C array identity calls, and bounded Integer arithmetic and decimal rendering. The clean installed build passed both numeric triads on the two JVMs against native GHC. GraalVM Pixel remains paused.
+- The earlier combined candidate `bf56121fa` passed 27 of 30 Temurin normal cases with zero framework failures. Six of the 301 previous failures passed (`NoParent`, `heap_all`, `parser_unit_tests`, `T16650b/c/d`). The three T4114 cases still failed. Keep the official matrix at 7,787 passes and 320 failures pending a complete rerun.
+- Scratch root is `/private/var/tmp/astra70-f69a7022a`. Snapshot #72 uses `s72` and `.build/perf-b47ab1183`. Darwin 4 runs GraalVM and Darwin 5 runs Temurin. Check `s72/legs.log` then `s72/nofib.log`. The independent 400-case replay uses `hot/replay209.log` and `hot/delta2090` through `hot/delta2097`.
+- Linux 9 ran only compiled JARs. On `7248dd64b` versus `5fe2895f6`, after / before elapsed time for arithmetic was 1.018 on Temurin and 0.738 on GraalVM across six long pairs. Formatting was 0.110 and 0.100 across two long pairs. All returned native-matched results. These comparisons have no dashboard credit. See `five/ab198`, `linux/sum205.log` and the matching JFR profiles. An additional null descriptor refusal on master passed the RTS regression in both modes on both JVMs.
+- Next, check the arithmetic copy trials on `a70-int210` and the Dataflow constructor dependencies on `a70-api203`. The first captured-prefix recursion fixture also passed on the old compiler, so it cannot establish coverage. Keep unverified work on its own branches.
+
 ## Snapshot #71 and Temurin normal (2026-12-19)
 
 - Both full measurements used `201142d52`. The performance update is `5bb69aeac` and the Pixel update is `b3815edb0`. The latest product commit is `5fe2895f6`. Keep GraalVM Pixel paused. No upstream goldens changed.
