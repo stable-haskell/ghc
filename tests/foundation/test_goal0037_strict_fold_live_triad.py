@@ -42,7 +42,9 @@ elements, ``Integer`` elements, a non-strict ``foldl`` -- link no
 rewrites the entry name in the compiled Main class (same-length
 byte swap) and requires both JVMs to refuse the jar.
 """
+import json
 import os
+import re
 import subprocess
 import unittest
 import zipfile
@@ -128,7 +130,7 @@ import System.Environment (getArgs)
 {-# NOINLINE digitFold #-}
 digitFold :: String -> Int
 digitFold xs = foldl' (\\acc c -> acc + (ord c - ord '0')) 0 xs
-run :: String -> Int -> IO ()
+run :: String -> String -> IO ()
 run xs fallback = do
   r <- (try (evaluate (digitFold xs)) :: IO (Either SomeException Int))
   case r of
@@ -334,7 +336,35 @@ class StrictFoldLiveTriad(InstalledCompilerFixture):
                 "--entry", "main", "-o", "app.jar",
                 "BenchmarkHarness.hs", "Main.hs"]
         self.compile(self.ghc, args, "app.jar", land)
-        self._assert_fold_linkage(land / "app.jar", land, present=True)
+        jar = land / "app.jar"
+        self._assert_fold_linkage(jar, land, present=True)
+        # Identify the closed fold and its sibling with a captured value
+        # from the real linker records. Generated labels vary by build.
+        with zipfile.ZipFile(jar) as archive:
+            bindings = json.loads(archive.read("hs/main/Main.link.json"))["bindings"]
+        folds = {}
+        for binding in bindings:
+            refs = binding["refs"]
+            constructors = {r["name"] for r in refs
+                            if r["entity"] == "constructor"
+                            and r["module"] == "GHC.Internal.Types"}
+            if (binding["kind"] == "function" and binding["id"] in refs
+                    and {"[]", ":", "I#", "C#"} <= constructors):
+                folds[binding["label"]] = binding["arg_reps"]
+        self.assertIn(["lifted", "lifted"], folds.values())
+        self.assertIn(["lifted"] * 3, folds.values())
+        linked = {}
+        current = None
+        for line in self._main_lines(jar, land):
+            if line.endswith(");"):
+                match = re.search(r"\bb(\d+)\$direct\(", line)
+                current = int(match.group(1)) if match else None
+                if current in folds:
+                    linked[current] = False
+            if FOLD_LINK in line and current in folds:
+                linked[current] = True
+        self.assertEqual(linked, {k: reps == ["lifted", "lifted"]
+                                  for k, reps in folds.items()})
 
     def test_positive_char_folds_arbitrary_ascii_and_long(self):
         jar, land = self._check("char", CHAR_ROWS)

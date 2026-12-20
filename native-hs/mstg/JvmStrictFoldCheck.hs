@@ -42,6 +42,7 @@ import Data.List (isInfixOf)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import MstgAst
+import MstgOptGeneral (lambdaLift)
 import JvmProductionLower
   ( ProductionProgram (..), lowerProductionArchive )
 import System.Exit (exitFailure)
@@ -330,6 +331,24 @@ expectNoMarker label cfg = case runMod cfg of
   Right prog -> unless (not (hasUtf8 "strictFoldReady" prog))
     (failCheck (label ++ " unexpectedly emitted strictFoldReady linkage"))
 
+-- Exercise the production archive transformation as well as the
+-- pre-lift join. A no-op lambdaLift must not mask a broken fixture.
+checkLifted :: String -> Cfg -> Bool -> IO ()
+checkLifted label cfg expected = do
+  let before = foldMod cfg
+      lifted = lambdaLift before
+      helpers = [ () | MBindGroup True bs <- mstgItems lifted
+                     , MstgBind _ (MClosure "jumped-to" _ _ _ _ _ _) <- bs ]
+  unless (not (null helpers)) (failCheck (label ++ " did not lift the recursive join"))
+  case lowerProductionArchive [lifted] of
+    Left why -> failCheck (label ++ " refused: " ++ why)
+    Right (classes, _) -> do
+      let program = ProductionProgram "StrictFoldCheck" classes
+      if expected
+        then unless (hasMarker program) (failCheck (label ++ " lost strictFoldReady after lambdaLift"))
+        else unless (not (hasUtf8 "strictFoldReady" program))
+               (failCheck (label ++ " optimized ineligible lifted join"))
+
 main :: IO ()
 main = do
   -- (R)/(+): exact dump shape links the marker (absent pre-fix).
@@ -352,4 +371,8 @@ main = do
   expectNoMarker "-acc-rep-int" baseCfg { cfgAccRep = "int" }
   expectNoMarker "-char-field-rep-int" baseCfg { cfgCharRep = "int" }
   expectNoMarker "-spoof-cons" baseCfg { cfgSpoofCons = True }
-  putStrLn "JvmStrictFoldCheck ok=13"
+  checkLifted "+lifted-char" baseCfg True
+  checkLifted "+lifted-int" baseCfg { cfgLit = "17", cfgIntElem = True } True
+  checkLifted "-lifted-shared" baseCfg { cfgShared = True } False
+  checkLifted "-lifted-quot" baseCfg { cfgQuot = True } False
+  putStrLn "JvmStrictFoldCheck ok=17"

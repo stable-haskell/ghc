@@ -5510,8 +5510,8 @@ checkBlockSpec s cb
       _ -> False
 
 -- | Both kinds of local worker can take a same-block backedge.
--- Only a proved recursive let-no-escape join can keep the strict
--- accumulator unboxed over the evaluated list prefix.
+-- A strict fold may be a recursive let-no-escape join or a closed
+-- module worker after lambda lifting. A local PAP is neither.
 data WorkerOrigin = ModuleWorker | LocalWorker | RecursiveLne
   deriving (Eq)
 
@@ -5621,8 +5621,8 @@ emitBody ctx origin cb = do
           -- untouched eager ops.  The size-fallback replay clears
           -- @prOk@, which disables this prefix exactly like the
           -- other trials, reproducing the exact guest body.
-          sfTrial <- if prOk && origin == RecursiveLne
-            then case strictFoldPlan ctx env cb body of
+          sfTrial <- if prOk && origin /= LocalWorker
+            then case strictFoldPlan ctx env origin cb body of
                    Just trialOps -> trialOps
                    Nothing -> pure []
             else pure []
@@ -6364,15 +6364,37 @@ showFastTrialOps operands = do
 -- the tail transfer costs one. Charge each logical box at commitment.
 -- On exit use the ordinary Int cache without charging twice. Never
 -- look through ticks or explicit charges while matching this tree.
-strictFoldPlan :: MCtx -> LEnv -> CodeBind -> MstgExpr -> Maybe (GenM [COp])
-strictFoldPlan ctx env cb body = do
+--
+-- The production archive runs lambdaLift to a fixed point. Once the
+-- exit is closed the join itself may move to module scope. In that
+-- case there is no LJoin entry. Resolve both applications in the same
+-- module and require the entire call shape again. Never rely on the
+-- generated names, or admit an imported or shadowed application.
+strictFoldPlan :: MCtx -> LEnv -> WorkerOrigin -> CodeBind -> MstgExpr
+               -> Maybe (GenM [COp])
+strictFoldPlan ctx env origin cb body = do
   MClosure "jumped-to" _ _ args _ _ _ <- Just (cbRhs cb)
   let self = cbIdent cb
       ty name = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
                   "t" name Nothing Nothing
       lifted b = binderRepString b == Just "lifted"
       param b = lookup (locKey (binderIdent b)) (leLocs env)
-  LJoin _ lab savedCaps ["lifted", "lifted"] <- lookup (locKey self) (cbJoinLocs cb)
+      moduleLabel ident reps = do
+        let key = locKey ident
+        Monad.guard (key `notElem` map fst (leLocs env))
+        worker <- Map.lookup key (mcTops ctx)
+        Monad.guard (cbIdent worker == ident && cbArgReps worker == reps
+            && cbArity worker == length reps && cbWords worker == 0
+            && cbRefs worker == length reps && cbRes worker == cbRes cb)
+        pure (cbLabel worker)
+  (lab, savedCaps) <- case origin of
+    RecursiveLne -> do
+      LJoin _ label caps ["lifted", "lifted"] <- lookup (locKey self) (cbJoinLocs cb)
+      pure (label, caps)
+    ModuleWorker -> do
+      label <- moduleLabel self ["lifted", "lifted"]
+      pure (label, [])
+    LocalWorker -> Nothing
   let (prefix, formals) = splitAt (length savedCaps) args
   [xs, acc] <- pure formals
   Monad.guard (lab == cbLabel cb && cbArity cb == 2 && cbWords cb == 0
@@ -6395,8 +6417,14 @@ strictFoldPlan ctx env cb body = do
       && listTy == ty "List" && intTy == ty "Int"
       && nil == showConsIdent { miName = "[]" } && cell == showConsIdent
       && box == intBoxIdent && binderRepString a == Just "int")
-  LJoin _ exitLabel exitCaps ["lifted"] <- lookup (locKey exit) (cbJoinLocs cb)
-  Monad.guard (exitLabel /= lab && exitCaps == savedCaps)
+  exitLabel <- case origin of
+    RecursiveLne -> do
+      LJoin _ label caps ["lifted"] <- lookup (locKey exit) (cbJoinLocs cb)
+      Monad.guard (caps == savedCaps)
+      pure label
+    ModuleWorker -> moduleLabel exit ["lifted"]
+    LocalWorker -> Nothing
+  Monad.guard (exitLabel /= lab)
   consIx <- exactCtorIndex ctx cell 2 ["lifted", "lifted"]
   intIx <- exactCtorIndex ctx box 1 ["int"]
   elemRep <- binderRepString x
