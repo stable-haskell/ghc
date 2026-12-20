@@ -20701,6 +20701,14 @@ foreignPlatformCalls =
       (Just (RtsInt "int32")) "StaticPtrOps" "hsSptKeys"
   , RtsCall "ccall" "unsafe" "hs_spt_lookup" [RtsAddr]
       (Just RtsAddr) "StaticPtrOps" "hsSptLookup"
+  -- Pinned @hs_try_putmvar :: CInt -> StablePtr PrimMVar -> IO ()@
+  -- (rts/RtsAPI.c, T15427): @[int32, addr] -> []@ over
+  -- @StablePtrOps.hsTryPutMVar(Fiber,int,Object)V@; the carrier rides
+  -- the @addr@ reference lane as @Object@ (never a native handle) and
+  -- ownership transfers to the RTS leg, which frees it exactly once.
+  , RtsCall "ccall" "unsafe" "hs_try_putmvar"
+      [RtsFiber, RtsInt "int32", RtsRef "addr" "java/lang/Object"]
+      Nothing "StablePtrOps" "hsTryPutMVar"
   ]
 
 foreignPackageBytes :: [RtsCall]

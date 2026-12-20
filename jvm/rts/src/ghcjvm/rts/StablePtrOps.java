@@ -43,6 +43,108 @@ public final class StablePtrOps {
   }
 
   /**
+   * Pinned {@code hs_try_putmvar(capability, sp)} (rts/RtsAPI.c
+   * {@code hs_try_putmvar_with_value} + Threads.c {@code performTryPutMVar}):
+   * non-blocking {@code tryPutMVar mvar ()} of the explicit Haskell unit
+   * ({@link MallocOps#HS_UNIT}, the single shared unit identity — this lane
+   * and the native upcall lane put the identical object).
+   *
+   * <p>Shape: pinned {@code newStablePtrPrimMVar} stores the {@code MVar#}
+   * directly ({@code PrimMVar} is an {@code unsafeCoerce#} of {@code MVar#}),
+   * so the referent must be the {@link MVar} itself; wrapper/box shapes are
+   * refused, never unwrapped.
+   *
+   * <p>Validation before side effects: a scheduler-bound fiber, enabled
+   * capabilities, runtime-carrier ownership, the {@link #deRef} identity
+   * choke point, and the direct-MVar referent all pass before anything is
+   * claimed. Every refusal on those legs leaves the carrier live and still
+   * owned by the caller; null, non-carrier (raw-word/native handles escaping
+   * as {@link Addr} or boxed ids in the pure profile), stale, foreign, and
+   * non-MVar inputs refuse loudly and deterministically. The capability
+   * normalizes exactly as pinned ({@code <0} selects the calling fiber's
+   * capability, then {@code % enabled_capabilities}).
+   *
+   * <p>Owner-deferred, single consumption: the specified call is
+   * bounded-asynchronous and the compiled ccall runs on a Haskell
+   * capability, so <em>every</em> submission — including one addressed to
+   * an idle capability or to the caller's own — is serviced by the target
+   * capability's owner, never by the claimant (there is no idle borrow).
+   * Under {@link RtsLock#LOCK} the winner claims the carrier ({@code
+   * tryPutClaimed}, the same lock {@code free}/{@code deRef} check-and-act
+   * under, so the claim is linearizable against them), queues a {@link
+   * Capability.PendingTryPut} holding carrier and MVar as strong pending
+   * roots FIFO on that capability, raises {@code inboxPending}/{@code
+   * tryPutPending}, refreshes the mounted fiber's summary bit, signals
+   * bound carriers (a parked bound carrier wakes to drain; the signal
+   * never sleeps and runs under the lock in the frozen RtsLock -&gt; task
+   * monitor order), and returns. Concurrent losers refuse before any put
+   * side effect. The owner performs and frees exactly once at the next
+   * safe-point drain ({@link Capability#drainInbox}, pinned
+   * scheduleProcessInbox order), so a following {@code tryTakeMVar} does
+   * <em>not</em> yet see the value — the deferred visibility holds on
+   * every capability, idle or busy. A full MVar refuses the put silently
+   * (pinned void call) but the carrier is still consumed/freed at drain.
+   * No upcall fiber is fabricated: the perform rides {@link
+   * MVar#tryPutValue} on the draining owner carrier, and a queued taker's
+   * wake keeps its real {@code postWake} routing by the taker's capability
+   * at perform time.
+   */
+  public static void hsTryPutMVar(Fiber fiber, int capability, Object carrier) {
+    if (fiber == null || fiber.scheduler == null) {
+      throw new IllegalStateException(
+          "REFUSED: hs_try_putmvar needs a scheduler-bound fiber");
+    }
+    Scheduler sched = fiber.scheduler;
+    int enabled = sched.caps.size();
+    if (enabled < 1) {
+      throw new IllegalStateException(
+          "REFUSED: hs_try_putmvar with no enabled capabilities");
+    }
+    int cap = capability < 0 ? fiber.capId : capability;
+    if (cap < 0) {
+      cap = 0;
+    }
+    cap %= enabled;
+    // The managed ccall receives a StablePtr# object. Native handles
+    // remain confined to the registered foreign entry point.
+    if (!(carrier instanceof StableTable.StablePtr ptr)) {
+      throw new IllegalStateException("REFUSED: hs_try_putmvar requires a StablePtr carrier");
+    }
+    Object payload = deRef(carrier);
+    if (!(payload instanceof MVar mvar)) {
+      throw new IllegalStateException(
+          "REFUSED: hs_try_putmvar referent is not a direct MVar: "
+              + (payload == null ? "null" : payload.getClass().getName()));
+    }
+    Capability c = sched.caps.get(cap);
+    // Claim, enqueue, witness, and signal in one RtsLock section: the
+    // PendingTryPut entry is the claimed carrier's strong root until the
+    // owner drains it, and no competitor (free/deRef/second claim/legacy
+    // consume) can interleave between the claim and the enqueue.
+    synchronized (RtsLock.LOCK) {
+      if (StableTable.RUNTIME.findPtr(ptr.id) != ptr) {
+        throw new IllegalStateException("REFUSED: stale StablePtr " + ptr.id);
+      }
+      if (ptr.tryPutClaimed) {
+        throw faultAlreadyClaimed(ptr);
+      }
+      ptr.tryPutClaimed = true;
+      c.tryPutMVars.addLast(new Capability.PendingTryPut(ptr, mvar));
+      c.tryPutPending = true;
+      c.inboxPending = true;
+      Fiber mounted = c.mountedFiber;
+      if (mounted != null) {
+        mounted.markInboxPending();
+      }
+      // Wake a bound carrier parked awaiting a signal so the owner drains
+      // promptly instead of stranding the put behind a pending witness.
+      // signalCarrier only bumps a generation and notifies (never sleeps),
+      // in the frozen RtsLock -> task-monitor order.
+      sched.signalBoundCarriersLocked();
+    }
+  }
+
+  /**
    * W298: clean Static Pointer Table helpers (native
    * {@code hs_spt_insert} / {@code hs_spt_lookup} / {@code hs_spt_key_count},
    * {@code rts/StaticPtrTable.c}) over the deterministic
@@ -182,6 +284,12 @@ public final class StablePtrOps {
   /** Cold: stale-carrier refusal diagnostic (never on the hot path). */
   private static StableTable.StablePtr faultStale(StableTable.StablePtr ptr) {
     throw new IllegalStateException("REFUSED: stale StablePtr " + ptr.id);
+  }
+
+  /** Cold: already-claimed carrier refusal (single-winner {@code hs_try_putmvar}). */
+  private static IllegalStateException faultAlreadyClaimed(StableTable.StablePtr ptr) {
+    return new IllegalStateException(
+        "REFUSED: StablePtr already claimed by hs_try_putmvar " + ptr.id);
   }
 
   /** Cold: carrier/id mismatch refusal (never on the hot path). */

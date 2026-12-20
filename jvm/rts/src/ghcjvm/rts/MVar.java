@@ -1934,6 +1934,14 @@ public final class MVar implements Blocker {
   }
 
   private int tryPutSlow(Fiber f, Object v) {
+    tryPutCore(f, v);
+    return Abi.CONTINUE;
+  }
+
+  // The owner of a pending hs_try_putmvar has no producer fiber.
+  // Reuse the locked tryPut path so restores, traces and waiter handoff
+  // have exactly the same ordering. Only a staged put writes a result.
+  private void tryPutCore(Fiber f, Object v) {
     // Slot 1 single-lock: the W35B monitor-only pre-claim is deleted (the
     // RtsLock loop below claims flat words first with identical trace
     // lines and bank writes); the loop holds only RtsLock.
@@ -1947,10 +1955,12 @@ public final class MVar implements Blocker {
             continue;
           }
           if (STATE.compareAndSet(this, EMPTY, v)) {
-            consumePut(f);
-            f.w[0] = 1;
+            if (f != null) {
+              consumePut(f);
+              f.w[0] = 1;
+            }
             note("mvar-try-put");
-            return Abi.CONTINUE;
+            return;
           }
           continue;
         }
@@ -1961,16 +1971,20 @@ public final class MVar implements Blocker {
         Contended c = ensureContendedLocked(s);
         if (!c.full) {
           putIntoEmptyLocked(v, c);
-          consumePut(f);
-          f.w[0] = 1;
+          if (f != null) {
+            consumePut(f);
+            f.w[0] = 1;
+          }
           note("mvar-try-put");
           maybeUninstallLocked(c);
-          return Abi.CONTINUE;
+          return;
         }
-        consumePut(f);
-        f.w[0] = 0;
+        if (f != null) {
+          consumePut(f);
+          f.w[0] = 0;
+        }
         note("mvar-try-put-fail");
-        return Abi.CONTINUE;
+        return;
       }
     }
   }
@@ -2013,6 +2027,10 @@ public final class MVar implements Blocker {
     f.r[1] = rawVal;
     tryPut(f);
     return f.w[0];
+  }
+
+  void tryPutValue(Object rawVal) {
+    tryPutCore(null, encode(rawVal));
   }
 
   public int tryTake(Fiber f) {

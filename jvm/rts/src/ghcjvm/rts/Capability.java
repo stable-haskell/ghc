@@ -259,6 +259,87 @@ public final class Capability {
   volatile boolean inboxPending;
 
   /**
+   * Pinned {@code cap->putMVars} queue (rts/RtsAPI.c hs_try_putmvar_with_value,
+   * threaded lane): puts addressed to a busy capability wait here FIFO and
+   * perform — then free their carrier — only when the owner drains at a
+   * semantic safe point ({@link #drainInbox}, mirroring scheduleProcessInbox:
+   * inbox messages first, then putMVars, looping while either is non-empty).
+   * Every compiled {@code hs_try_putmvar} submission queues here — there is
+   * no idle-borrow fast path: the specified call is bounded-asynchronous
+   * and the compiled ccall runs on a Haskell capability, so the owner
+   * alone performs. Guarded by {@link RtsLock#LOCK} (the same section that
+   * claims the carrier); enqueue raises {@link #inboxPending} and signals
+   * bound carriers so step ingress and dispatcher safe points drain
+   * promptly, including a parked bound carrier. Each entry strongly roots
+   * its carrier and its {@link MVar} until drained (INV-HEAP-002: pending
+   * roots are explicit, never Java locals).
+   *
+   * <p>{@link ArrayDeque} is not thread-safe, so no thread may read this
+   * queue outside {@code RtsLock}: emptiness is witnessed only by {@link
+   * #tryPutPending} (set under the lock on enqueue, cleared under the lock
+   * only when a drain poll observes the queue empty), never by a racy
+   * {@code isEmpty()} probe. {@link #hasPendingWork()} folds the witness
+   * into the existing {@link #inboxPending} protocol so scheduler
+   * run/idle/deadlock gates see the second queue.
+   */
+  final ArrayDeque<PendingTryPut> tryPutMVars = new ArrayDeque<>();
+
+  /**
+   * Volatile pending witness for {@link #tryPutMVars}: raised under {@link
+   * RtsLock#LOCK} on every enqueue, cleared under the same lock only when
+   * {@link #drainTryPutMVars} polls the queue empty — enqueue and
+   * witness-clear are therefore serialized, and a foreign reader either
+   * sees the raised witness or the enqueue has not happened yet.
+   */
+  volatile boolean tryPutPending;
+
+  /** True when either the owner inbox or the {@code hs_try_putmvar} queue may hold work. */
+  boolean hasPendingWork() {
+    return inboxPending || tryPutPending;
+  }
+
+  /** One queued {@code hs_try_putmvar} put: carrier (freed at drain) + target. */
+  static final class PendingTryPut {
+    final StableTable.StablePtr carrier;
+    final MVar mvar;
+
+    PendingTryPut(StableTable.StablePtr carrier, MVar mvar) {
+      this.carrier = carrier;
+      this.mvar = mvar;
+    }
+  }
+
+  /**
+   * Drain queued {@code hs_try_putmvar} puts FIFO on this capability's owner
+   * (called only from {@link #drainInbox} at safe points). Each entry
+   * performs the fiber-free {@link MVar#tryPutValue} of the shared unit and
+   * then frees its carrier exactly once (the claim in {@link
+   * StablePtrOps#hsTryPutMVar} made this drain the sole freer, via
+   * {@link StableTable#freeClaimed}). A stale-free refusal propagates
+   * loudly instead of being swallowed: with the claim enforced, it can
+   * only mean an ownership breach that must not pass silently.
+   */
+  private void drainTryPutMVars() {
+    for (;;) {
+      PendingTryPut p;
+      synchronized (RtsLock.LOCK) {
+        p = tryPutMVars.pollFirst();
+        if (p == null) {
+          tryPutPending = false;
+        }
+      }
+      if (p == null) {
+        return;
+      }
+      try {
+        p.mvar.tryPutValue(MallocOps.HS_UNIT);
+      } finally {
+        StableTable.RUNTIME.freeClaimed(p.carrier.id);
+      }
+    }
+  }
+
+  /**
    * Wave 19 Track 4: the fiber currently mounted on this capability's
    * scratch (see {@link Fiber#mountedCap}), or null while none is mounted.
    * Maintained by {@link Fiber#mount} / {@link Fiber#saveAndUnmount} on the
@@ -612,7 +693,7 @@ public final class Capability {
     // with the tail re-raise still covering mid-drain posts
     // (INV-RTS-002/004).
     boolean pending = inboxPending;
-    if (FAST_RUNTIME && !pending) {
+    if (FAST_RUNTIME && !pending && !tryPutPending) {
       return;
     }
     // W3-5b: clear first so a post that lands mid-drain re-raises the flag;
@@ -632,7 +713,7 @@ public final class Capability {
     if (s == null) {
       return;
     }
-    if (FAST_RUNTIME && inbox.isEmpty()) {
+    if (FAST_RUNTIME && inbox.isEmpty() && !tryPutPending) {
       return;
     }
     // D-015: the whole poll-apply loop runs inside an owner activity, also
@@ -654,23 +735,32 @@ public final class Capability {
         drainActive = true;
       }
       try {
-      for (;;) {
-        int n = 0;
-        synchronized (RtsLock.LOCK) {
-          Message msg;
-          while (n < batchCap && (msg = inbox.pollFirst()) != null) {
-            drainBatch[n++] = msg;
+      // Pinned scheduleProcessInbox order: drain the inbox, then the
+      // hs_try_putmvar queue, repeating while either is non-empty (a drained
+      // put's taker wake may post a fresh inbox message to this capability).
+        for (;;) {
+          for (;;) {
+            int n = 0;
+            synchronized (RtsLock.LOCK) {
+              Message msg;
+              while (n < batchCap && (msg = inbox.pollFirst()) != null) {
+                drainBatch[n++] = msg;
+              }
+            }
+            if (n == 0) {
+              break;
+            }
+            for (int i = 0; i < n; i++) {
+              Message msg = drainBatch[i];
+              drainBatch[i] = null;
+              s.applyInboxMessage(this, msg);
+            }
+          }
+          drainTryPutMVars();
+          if (!tryPutPending && inbox.isEmpty()) {
+            break;
           }
         }
-        if (n == 0) {
-          break;
-        }
-        for (int i = 0; i < n; i++) {
-          Message msg = drainBatch[i];
-          drainBatch[i] = null;
-          s.applyInboxMessage(this, msg);
-        }
-      }
       } finally {
         if (outermost) {
           drainActive = false;
@@ -688,7 +778,7 @@ public final class Capability {
       // re-raise store runs exactly as before, so a post landing after
       // the final poll is still observed at the next safe point
       // (INV-RTS-002/004, Slot 7D guarded-store shape).
-      if (!inboxPending && !inbox.isEmpty()) {
+      if (!inboxPending && (!inbox.isEmpty() || tryPutPending)) {
         inboxPending = true;
       }
       normal = true;

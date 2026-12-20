@@ -274,8 +274,13 @@ public final class Scheduler implements Waker {
     }
   }
 
-  /** Signal every registered bound carrier. Caller holds {@link RtsLock#LOCK}. */
-  private void signalBoundCarriersLocked() {
+  /**
+   * Signal every registered bound carrier. Caller holds {@link RtsLock#LOCK}.
+   * Package-visible for the {@code hs_try_putmvar} enqueue, which queues
+   * owner-deferred work on a capability whose bound carrier may be parked
+   * in {@code awaitCarrierSignal} and must be woken to drain it.
+   */
+  void signalBoundCarriersLocked() {
     if (!boundTasks.isEmpty()) {
       for (BoundTask task : boundTasks.values()) {
         task.signalCarrier();
@@ -4340,7 +4345,7 @@ public final class Scheduler implements Waker {
         return false;
       }
       for (Capability cap : caps) {
-        if (cap.inboxPending || cap.dispatchingFiber != null) {
+        if (cap.hasPendingWork() || cap.dispatchingFiber != null) {
           return false;
         }
         for (Fiber queued : cap.runq) {
@@ -4512,7 +4517,7 @@ public final class Scheduler implements Waker {
         return true;
       }
       for (Capability cap : caps) {
-        if (cap.inboxPending || cap.dispatchingFiber != null) {
+        if (cap.hasPendingWork() || cap.dispatchingFiber != null) {
           return true;
         }
       }
@@ -5489,7 +5494,7 @@ public final class Scheduler implements Waker {
       // owner activity). Saves one begin/close pair per inbox-pending
       // turn and one dequeue/restore per occupied-record turn on
       // wake-heavy rings.
-      if (c.inboxPending || pendingMigrationCount != 0 || c.dispatchingFiber != null
+      if (c.hasPendingWork() || pendingMigrationCount != 0 || c.dispatchingFiber != null
           || boundaryPermitBlocksLocked()) {
         return null;
       }
@@ -5624,7 +5629,7 @@ public final class Scheduler implements Waker {
     // into ONE lock section; the marker is still cleared BEFORE any
     // later drain/apply, so D-014/ADR-0019 ordering holds bit-for-bit.
     if ((st == Abi.BLOCK || st == Abi.YIELD)
-        && !c.inboxPending
+        && !c.hasPendingWork()
         && !Weak.isPendingPass()) {
       synchronized (RtsLock.LOCK) {
         if (c.dispatchingFiber == f) {
@@ -5692,7 +5697,7 @@ public final class Scheduler implements Waker {
     // ownership. Saves the volatile load-acquire per batch entry.
     if (c.carrierOpaque() != self
         || c.dispatchingFiber != null
-        || c.inboxPending
+        || c.hasPendingWork()
         || (timers != null && timers.hasDueFast())
         || TimeoutOps.hasDueFast(timeoutQueue)
         || Weak.isPendingPass()) {
@@ -5740,7 +5745,7 @@ public final class Scheduler implements Waker {
     }
     pollIngress();
     fusedCadenceIngress++;
-    if (c.inboxPending
+    if (c.hasPendingWork()
         || (timers != null && timers.hasDueFast())
         || TimeoutOps.hasDueFast(timeoutQueue)
         || Weak.isPendingPass()) {
@@ -5810,7 +5815,7 @@ public final class Scheduler implements Waker {
         throw t;
       }
       if ((st == Abi.BLOCK || st == Abi.YIELD)
-          && !c.inboxPending
+          && !c.hasPendingWork()
           && !Weak.isPendingPass()) {
         ran++;
         Fiber next;
@@ -5894,7 +5899,7 @@ public final class Scheduler implements Waker {
     // the async legs under the lock (needSlow = !fused || async || ... is
     // identical either way), while async may still arrive between the hint
     // and the section and the waiter/index legs must observe it there.
-    boolean fused = !c.inboxPending && !Weak.isPendingPass();
+    boolean fused = !c.hasPendingWork() && !Weak.isPendingPass();
     Fiber next = null;
     boolean needSlow;
     synchronized (RtsLock.LOCK) {
@@ -5916,7 +5921,7 @@ public final class Scheduler implements Waker {
           || f.deferredAsync != null
           || f.hasPendingAsync()
           || (!throwToWaitIndex.isEmpty() && throwToWaitIndex.hasWaiters(f))
-          || c.inboxPending;
+          || c.hasPendingWork();
       if (!needSlow) {
         // Default-mode harness still observes the death event on the fused
         // path (a guarded no-op record in fast runtime).
@@ -5974,7 +5979,7 @@ public final class Scheduler implements Waker {
         || c.carrierOpaque() != self
         || c.dispatchingFiber != null
         || boundaryPermitBlocksLocked()
-        || c.inboxPending
+        || c.hasPendingWork()
         || pendingMigrationCount != 0
         || ((c.ingressTick + 1) & 63) == 1
         // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
@@ -6123,7 +6128,7 @@ public final class Scheduler implements Waker {
   private void finishTerminalArms(Capability c, Fiber f, int st) {
     if (st == Abi.DONE) {
       ackThrowers(f, "dead");
-      if (c.inboxPending) {
+      if (c.hasPendingWork()) {
         drainOwnerInbox(c);
       }
       // Slice G: the death drain above leaves the shell quiescent.
@@ -6131,13 +6136,13 @@ public final class Scheduler implements Waker {
     } else if (st == Abi.FAULT) {
       f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
-      if (c.inboxPending) {
+      if (c.hasPendingWork()) {
         drainOwnerInbox(c);
       }
     } else if (st == Abi.EXIT_REQUEST) {
       f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
-      if (c.inboxPending) {
+      if (c.hasPendingWork()) {
         drainOwnerInbox(c);
       }
     }
@@ -6171,7 +6176,7 @@ public final class Scheduler implements Waker {
       // the drain's throwTo guard behaves exactly as in runOne. Skipped
       // only when the volatile shows nothing arrived (a straggler is
       // drained at the next step, as in the slow path).
-      if (c.inboxPending) {
+      if (c.hasPendingWork()) {
         drainOwnerInbox(c);
       }
       // Wave 29V: the terminal pre-publish above already sets DONE (via
@@ -6265,7 +6270,7 @@ public final class Scheduler implements Waker {
     // kernel syscall. Owner-activity protection, recursive-carrier refusal
     // (above), migration ownership, exact-token wakes, and owner cleanup
     // all live in the drain/apply path, unchanged.
-    if (c.inboxPending) {
+    if (c.hasPendingWork()) {
       drainOwnerInbox(c);
     }
     // Wave 29I fused fast path: production profile, off-cadence tick,
@@ -6375,7 +6380,7 @@ public final class Scheduler implements Waker {
       // modulo an in-flight post (see Capability.drainInbox), so the
       // unconditional cadence drain skips its queue poll; the non-fast
       // path keeps the exact poll.
-      if (!fastRt || c.inboxPending) {
+      if (!fastRt || c.hasPendingWork()) {
         drainOwnerInbox(c);
       }
       Fiber f = takeNext(c);
@@ -6478,7 +6483,7 @@ public final class Scheduler implements Waker {
     int nCaps = caps.size();
     for (int i = 0; i < nCaps; i++) {
       Capability c = caps.get(i);
-      if (c.inboxPending && c.carrier == self) {
+      if (c.hasPendingWork() && c.carrier == self) {
         drainOwnerInbox(c);
       }
     }

@@ -9654,12 +9654,15 @@ public final class MallocOps {
   /**
    * The {@code ()} value put by {@code hs_try_putmvar} (GHC {@code
    * TAG_CLOSURE(1, Unit_closure)}). Stored opaquely in the MVar; takers in
-   * the testsuite probe ignore the payload.
+   * the testsuite probe ignore the payload. Package-visible single shared
+   * instance: {@link StablePtrOps#hsTryPutMVar} and the owner-capability
+   * drain ({@link Capability#drainTryPutMVars}) put this identical object,
+   * so unit identity is never forked across lanes.
    */
   private static final Info HS_UNIT_INFO =
       Info.constructor("ghc-internal:GHC.Internal.Tuple.()", 1, new byte[0], new String[0]);
 
-  private static final Con HS_UNIT = new Con.C0(HS_UNIT_INFO);
+  static final Con HS_UNIT = new Con.C0(HS_UNIT_INFO);
 
   /**
    * Unwrap a StablePtr referent to its {@code MVar}: the direct case is
@@ -9696,6 +9699,15 @@ public final class MallocOps {
    * W298: the put rides {@link MVar#tryPut}, whose slow path wakes queued
    * takers/readers, so a Concurrent {@code takeMVar} waiter (and any STM
    * transaction retrying on the MVar) observes the value — no lost wakeup.
+   * Legacy foreign-lane behavior is preserved (consume-before-unwrap,
+   * upcall-fiber put, silent no-op towards C on stale/non-MVar), with one
+   * correction: consumption is the atomic consume-or-noop under {@link
+   * RtsLock#LOCK} ({@link StableTable#consumeUnclaimed}). A carrier a
+   * compiled submission already claimed, or that a concurrent {@code
+   * free} already removed, is neither consumed nor put here — the queued
+   * owner drain remains the sole performer/freer, and the lost race is a
+   * harmless silent no-op exactly like a stale id. The capability-queued
+   * owner-deferred lane is {@link StablePtrOps#hsTryPutMVar}.
    */
   public static void hsTryPutMvarUpcall(int cap, long spId) {
     // P2-5: C ran immediately before this upcall entry; mark then drain.
@@ -9704,15 +9716,12 @@ public final class MallocOps {
     if (spId == 0L) {
       return;
     }
-    StableTable.StablePtr sp = StableTable.RUNTIME.findPtr(spId);
-    if (sp == null) {
+    // Atomic under RtsLock with the compiled claim: wins and removes the
+    // carrier only when still registered and unclaimed (null covers
+    // stale, already-freed, claimed, and lost-race — all silent no-ops).
+    Object referent = StableTable.RUNTIME.consumeUnclaimed(spId);
+    if (referent == null) {
       return;
-    }
-    Object referent = sp.referent;
-    try {
-      StableTable.RUNTIME.free(spId);
-    } catch (RuntimeException ignored) {
-      // Already freed elsewhere: the put below still applies.
     }
     MVar mvar = asMVarReferent(referent);
     if (mvar == null) {

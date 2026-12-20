@@ -33,6 +33,21 @@ public final class StableTable {
     public final Object referent;
     public final WaitEdge edge; // ADMIN_ONLY classification for HRP
 
+    /**
+     * Single-consumption claim for the pinned {@code hs_try_putmvar} lane
+     * ({@link StablePtrOps#hsTryPutMVar}): set once, under {@link
+     * RtsLock#LOCK}, by the winning claimant before the put is queued for
+     * the owner drain; never reset (the claim makes the queued perform the
+     * sole freer). {@link StableTable#free}/{@link StableTable#deRef} and
+     * the legacy consume ({@link #consumeUnclaimed}) take the same lock
+     * around check-and-act, so claim/free/deRef are linearizable: a public
+     * leg either runs strictly before the claim or refuses a claimed
+     * carrier, never interleaving between the check and the act. A second
+     * claimant refuses before any put side effect. Not a root and not part
+     * of table registration.
+     */
+    volatile boolean tryPutClaimed;
+
     StablePtr(long id, Object referent, WaitEdge edge) {
       this.id = id;
       this.referent = referent;
@@ -221,11 +236,20 @@ public final class StableTable {
   }
 
   public Object deRef(long id) {
-    StablePtr sp = ptrs.get(id);
-    if (sp == null) {
-      throw staleFailure(id);
+    // Linearizable with the hs_try_putmvar claim: check and referent read
+    // run in the same RtsLock section that sets tryPutClaimed, so a deRef
+    // either completes strictly before the claim or refuses claimed —
+    // never returns the referent after ownership transfer.
+    synchronized (RtsLock.LOCK) {
+      StablePtr sp = ptrs.get(id);
+      if (sp == null) {
+        throw staleFailure(id);
+      }
+      if (sp.tryPutClaimed) {
+        throw claimedFailure(id);
+      }
+      return sp.referent;
     }
-    return sp.referent;
   }
 
   /**
@@ -266,8 +290,60 @@ public final class StableTable {
   }
 
   public void free(long id) {
-    if (ptrs.remove(id) == null) {
-      throw staleFailure(id);
+    // Linearizable with the hs_try_putmvar claim: check and remove run in
+    // the same RtsLock section that sets tryPutClaimed, so a free either
+    // completes strictly before the claim (the claim then refuses stale)
+    // or refuses claimed (the owner drain remains the sole freer) — the
+    // sole-freer guarantee cannot be stolen between check and remove.
+    synchronized (RtsLock.LOCK) {
+      StablePtr sp = ptrs.get(id);
+      if (sp == null) {
+        throw staleFailure(id);
+      }
+      if (sp.tryPutClaimed) {
+        throw claimedFailure(id);
+      }
+      if (!ptrs.remove(id, sp)) {
+        throw staleFailure(id);
+      }
+    }
+  }
+
+  /**
+   * Sole-freer removal for a carrier claimed by {@code hs_try_putmvar}:
+   * the owner drain calls this after the perform, bypassing the public
+   * {@link #free} refusal. Still refuses a stale id loudly (never
+   * swallowed by callers). Serialized on {@link RtsLock#LOCK} with every
+   * other remover so the claim's sole-freer ownership is total.
+   */
+  void freeClaimed(long id) {
+    synchronized (RtsLock.LOCK) {
+      StablePtr ptr = ptrs.get(id);
+      if (ptr == null || !ptr.tryPutClaimed || !ptrs.remove(id, ptr)) {
+        throw staleFailure(id);
+      }
+    }
+  }
+
+  /**
+   * Atomic consume-or-noop for the legacy foreign lane
+   * ({@link MallocOps#hsTryPutMvarUpcall}): under {@link RtsLock#LOCK}
+   * (the same lock as the claim), wins the carrier only if it is still
+   * registered and unclaimed, removes it, and returns its referent.
+   * Returns null — consuming and applying nothing — when the id is
+   * stale, already freed, or lost the race to a compiled-lane claim
+   * (the queued owner drain then remains the sole performer/freer).
+   * Null is unambiguous here: {@link #mkPtr} refuses a null referent.
+   * Never throws: the legacy lane's contract is a harmless silent no-op
+   * towards its C caller on every refusal.
+   */
+  Object consumeUnclaimed(long id) {
+    synchronized (RtsLock.LOCK) {
+      StablePtr sp = ptrs.get(id);
+      if (sp == null || sp.tryPutClaimed) {
+        return null;
+      }
+      return ptrs.remove(id, sp) ? sp.referent : null;
     }
   }
 
@@ -288,6 +364,11 @@ public final class StableTable {
 
   private static IllegalStateException staleFailure(long id) {
     return new IllegalStateException("stale StablePtr " + id);
+  }
+
+  private static IllegalStateException claimedFailure(long id) {
+    return new IllegalStateException(
+        "REFUSED: StablePtr claimed by hs_try_putmvar " + id);
   }
 
   private static IllegalStateException idReuseFailure(long id) {
