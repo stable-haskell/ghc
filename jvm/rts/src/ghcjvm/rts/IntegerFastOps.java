@@ -1725,6 +1725,49 @@ public final class IntegerFastOps {
     return evalBinarySmall(f, binOp, x, y, isInfo, null, null);
   }
 
+  /**
+   * {@code IS(scalar) * boxed} with the scalar operand held unboxed, or
+   * {@code null} to run the normal imported call (See Note [Scalar-word
+   * multiply without input box] in {@code BigNatOps}). Answers exactly
+   * what {@link #evalBinaryOrNull}{@code (f, MUL, IS(scalar), boxed, ...)}
+   * answers -- same canonical result, same alias legs, same allocation
+   * charge -- except that no {@code IS(scalar)} box is constructed or
+   * charged here (that box, when a caller chooses to make one, is the
+   * caller's own allocation). The boxed operand is certified by the
+   * same single-pass {@link #obsOf} proof and raw-limb cap as the
+   * binary entry; any miss (unevaluated thunk, foreign or mismatched
+   * descriptor, malformed or zero wide backing, oversized backing)
+   * declines before any allocation, charge, or register write, so a
+   * decline has no observable effect.
+   */
+  public static Con evalMulScalarOrNull(
+      Fiber f, long scalar, Object boxed, Info isInfo, Info ipInfo, Info inInfo) {
+    if (isInfo == null) {
+      return null;
+    }
+    Con cb = BigNatOps.unwrapEvaluatedCon(boxed);
+    long ob = obsOf(cb, isInfo, ipInfo, inInfo, EVAL_BINARY_RAW_LIMB_CAP);
+    if (ob < 0L) {
+      return null;
+    }
+    if (cb.info == isInfo) {
+      // IS * IS, including the 128-bit overflow pack, through the same
+      // small leg (and charge) as the binary entry. An overflow with
+      // no IP descriptor declines inside that leg before allocating.
+      return evalBinarySmall(f, MUL, scalar, ((Con.W1) cb).w0, isInfo, ipInfo, inInfo);
+    }
+    if (standardTags(isInfo, ipInfo, inInfo)) {
+      int bSign = cb.info == ipInfo ? 1 : -1;
+      return BigNatOps.integerMulScalarWord(
+          f, scalar, cb, bSign, (int) ob, isInfo, ipInfo, inInfo);
+    }
+    // Non-standard descriptors: the same BigInteger fallback the binary
+    // entry's wide leg takes, on the scalar value directly.
+    BigInteger product =
+        BigInteger.valueOf(scalar).multiply(toBigInteger(cb, isInfo, inInfo));
+    return BigNatOps.packInteger(f, product, isInfo, ipInfo, inInfo);
+  }
+
   /** Direct {@code integerAnd} entry; {@code null} declines to the imported call. */
   public static Con andInteger(Fiber f, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
     return evalBinaryOrNull(f, AND, a, b, isInfo, ipInfo, inInfo);

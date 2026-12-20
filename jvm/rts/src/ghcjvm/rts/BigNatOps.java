@@ -12228,6 +12228,72 @@ public final class BigNatOps {
         mulLimbs(ma, ma.length, mb, mb.length), infoIS, infoIP, infoIN);
   }
 
+  // Note [Scalar-word multiply without input box]
+  //
+  // <p>{@code IntegerFastOps.evalMulScalarOrNull} holds one operand as a
+  // raw {@code long} scalar (the {@code IS} payload its caller already
+  // owns unboxed), so this twin of {@link #tryMulLimbsCon} never
+  // materialises that operand as a {@code Con.W1}: the scalar supplies
+  // its sign and its single unsigned magnitude word directly. The
+  // zero/unit legs are the same legs {@code tryMulLimbsCon} owns
+  // ({@code newIS} for a zero scalar, the {@code isCanonicalValid}
+  // alias for {@code +1}, {@link #negateValid} for {@code -1}); every
+  // other scalar multiplies the boxed magnitude by the single word in
+  // one carry loop and packs through {@link #packTrimmed}, so the
+  // canonical shape and the single-constructor charge match the
+  // boxed-operand multiply bit-for-bit. {@code bEff} is the caller's
+  // already-measured trimmed limb count (the packed validation
+  // observation), so no second trim walk runs. Call only with an
+  // already-validated wide operand.
+
+  /**
+   * {@code IS(scalar) * b} for an already-validated wide {@code b}
+   * (sign {@code bSign}, trimmed magnitude {@code bEff} limbs), without
+   * constructing the scalar operand. Returns the canonical product
+   * (or {@code b} itself on the {@code +1} alias leg).
+   */
+  static Con integerMulScalarWord(Fiber f, long scalar, Con b, int bSign, int bEff,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (scalar == 0L) {
+      return newIS(f, 0L, infoIS);
+    }
+    if (scalar == 1L && isCanonicalValid(b, bSign, bEff)) {
+      return b;
+    }
+    if (scalar == -1L) {
+      return negateValid(f, b, infoIS, infoIP, infoIN);
+    }
+    long[] vw = wordsView(b);
+    if (bSign > 0 && bEff == 1 && limbOf(b, vw, 0) == 1L) {
+      // Boxed +1 unit: the boxed-operand leg aliases the IS(scalar)
+      // operand itself and charges nothing, so the scalar twin answers
+      // the same IS(scalar) value with the charge suppressed (a null
+      // fiber is the charge-free $jvmDirect box convention).
+      return boxIS(null, scalar, infoIS);
+    }
+    long u = scalar < 0L ? -scalar : scalar;
+    int sign = scalar < 0L ? -bSign : bSign;
+    long[] out = new long[bEff + 1];
+    long carry = 0L;
+    for (int i = 0; i < bEff; i++) {
+      long limb = limbOf(b, vw, i);
+      long lo = limb * u;
+      long hi = Math.unsignedMultiplyHigh(limb, u);
+      long s = lo + carry;
+      if (Long.compareUnsigned(s, lo) < 0L) {
+        hi++;
+      }
+      out[i] = s;
+      carry = hi;
+    }
+    out[bEff] = carry;
+    int eff = bEff + 1;
+    while (eff > 0 && out[eff - 1] == 0L) {
+      eff--;
+    }
+    return packTrimmed(f, sign, out, eff, infoIS, infoIP, infoIN);
+  }
+
   private static Con[] shortOneSubWide(Fiber f, Con a, Con b, int need,
       Info infoIS, Info infoIP, Info infoIN) {
     long[] ma = magLimbsCons(a);

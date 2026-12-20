@@ -113,6 +113,8 @@ import MstgAst
   , maxPureRecDepth
   , boundBindersItem
   , freeVarsExprSet
+  , freeVarsExprStrict
+  , isLocalIdent
   )
 import MstgTotal (indexList)
 
@@ -6313,10 +6315,10 @@ freeVars expr = go Set.empty expr []
 -- Only the exact primitive under a single default arm gets this rule.
 -- 'lowerStackMeta' still checks both argument lanes. Constructor
 -- discrimination and ordinary reference cases retain their demands.
-lowerRefCase :: MCtx -> LEnv -> MstgExpr -> MstgBinder
+lowerRefCase :: MCtx -> LEnv -> GenM [COp] -> MstgExpr -> MstgBinder
             -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
             -> ResShape -> GenM [COp]
-lowerRefCase ctx env scrut binder dataAlts defBody res =
+lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
   case (dataAlts, defBody) of
     ([], Just body) | rawStackClosure scrut binder ->
       rawDefaultOnly scrut body
@@ -6383,7 +6385,7 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
         && map repSpelling (binderReps bnd) == ["lifted"]
     rawStackClosure _ _ = False
     -- Receive at 'ResR' with no implicit force and bind raw.
-    rawDefaultOnly scrutE body = do
+    rawDefaultOnly _ body = do
       (prelude, _) <- nonTailPrelude ctx ResR "stackClosureCase" env
         (Just (liveKeysOfBodies [(body, [binderIdent binder])]))
         $ \envA -> do
@@ -6391,7 +6393,7 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
           armOps <- lowerTail ctx
             (extendEnvBinders [(binder, LRJava vSlot)] envA) body res
           pure (takeR0Store vSlot ++ armOps)
-      transfer <- lowerTail ctx env scrutE ResR
+      transfer <- refTransfer
       pure (prelude ++ transfer)
     -- Arm bodies with the case binder and each arm's field binders
     -- (all rebound by the continuation) removed from the live set.
@@ -6423,7 +6425,7 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
         (cont, _) <- continuationPrelude ctx DemandWHNF "caseA" envR liveIn contGen
         forceOps <- forceEnter sSlot
         pure (takeR0Store sSlot ++ cont ++ forceOps)
-      transfer <- lowerTail ctx env scrutE ResR
+      transfer <- refTransfer
       pure (prelude ++ transfer)
 
 -- Note [Invariant constructor projections on a backedge]
@@ -7022,7 +7024,14 @@ lowerCaseTail ctx env (MTick _ e) binder ty@(MPrimAlt _) alts res =
   lowerCaseTail ctx env e binder ty alts res
 lowerCaseTail ctx env (MChargeBytes _ e) binder ty@(MPrimAlt _) alts res =
   lowerCaseTail ctx env e binder ty alts res
-lowerCaseTail ctx env scrut binder ty alts res = do
+lowerCaseTail ctx env scrut binder ty alts res =
+  lowerCaseTailWith ctx env scrut binder ty alts res (lowerTail ctx env scrut ResR)
+
+-- The reference transfer runs after the usual reservation and saves.
+-- See Note [Scalar IS elimination].
+lowerCaseTailWith :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
+                  -> [MstgAlt] -> ResShape -> GenM [COp] -> GenM [COp]
+lowerCaseTailWith ctx env scrut binder ty alts res refTransfer = do
   let dataAlts =
         [(con, binders, body) | MstgAlt (MDataAlt con) binders body <- alts]
       litAlts =
@@ -7071,10 +7080,10 @@ lowerCaseTail ctx env scrut binder ty alts res = do
                 refuseGen "literal alternative in unlifted reference case"
             | otherwise ->
                 refuseGen "unlifted reference case requires one default alternative"
-      | null litAlts -> lowerRefCase ctx env scrut binder dataAlts defBody res
+      | null litAlts -> lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res
       | otherwise -> refuseGen "literal alternative in reference case"
     MAlgAlt _
-      | null litAlts -> lowerRefCase ctx env scrut binder dataAlts defBody res
+      | null litAlts -> lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res
       | otherwise -> refuseGen "literal alternative in reference case"
     MMultiAlt arity -> lowerMultiSingleTail ctx env scrut binder arity alts res
 
@@ -11668,6 +11677,8 @@ tryRecursiveJoin ctx env envR binder rhs cb body res =
                   pure (Just ops)
 
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
+lowerLetTail ctx env False _ [binding] body res
+  | Just emit <- scalarMulLet ctx env binding body res = emit
 lowerLetTail ctx env False noEsc binds body res = do
   (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
   bodyOps <- lowerTail ctx env' body res
@@ -24933,6 +24944,85 @@ lowerAppTail ctx env callee args res =
         ++ integerTrialGate lSlow ++ call ++ integerTrialHit
         ++ deliverR [CLoadRef outSlot]
         ++ [CLabel lSlow] ++ slowOps)
+
+-- Note [Scalar IS elimination]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- In @let t = IS x# in case integerMul t y of ...@ the strict box
+-- can die at the call. Keep the value in a long slot and account for the
+-- logical allocation at the original let. This also evaluates a computed
+-- word exactly once, before the case reserves its continuation. Only
+-- the immediate saturated call sees the scalar. In particular there is
+-- no entry for t in the environment saved by the continuation. Check all
+-- arms with freeVarsExprStrict, which includes managed calls and captures.
+--
+-- The regular case path still validates the alternatives and pushes the
+-- real continuation before the trial. A poll, fuel exhaustion or a miss
+-- reconstructs the box without charging twice and transfers to the same
+-- imported worker with its original argument order. There is no deopt
+-- point between the local scalar load and that transfer.
+scalarMulLet :: MCtx -> LEnv -> MstgBind -> MstgExpr -> ResShape
+             -> Maybe (GenM [COp])
+scalarMulLet ctx env (MstgBind b (MConRhs _ con [MVarArg x] _)) body res
+  | con == showIsIdent
+  , isLocalIdent box, box /= x
+  , map repSpelling (binderReps b) == ["lifted"]
+  , lookup (locKey x) (leFormalReps env) == Just "int"
+  , Just wordLoc <- lookup (locKey x) (leLocs env)
+  , wordOperand wordLoc =
+      case body of
+        MApp fun args -> trial fun args res id
+        MCase app@(MApp fun args) binder ty alts
+          | referenceCase ty
+          , map repSpelling (binderReps binder) == ["lifted"]
+          , all independent alts ->
+              trial fun args ResR
+                (lowerCaseTailWith ctx env app binder ty alts res)
+        _ -> Nothing
+  where
+    box = binderIdent b
+    wordOperand (LWParam _) = True
+    wordOperand (LWField _ _) = True
+    wordOperand (LWExpr _) = True
+    wordOperand _ = False
+    referenceCase (MAlgAlt _) = True
+    referenceCase MPolyAlt = True
+    referenceCase (MPrimAlt _) = False
+    referenceCase (MMultiAlt _) = False
+    independent (MstgAlt _ _ rhs) = Set.notMember box (freeVarsExprStrict rhs)
+    trial fun args shape wrap = do
+      (2, isIx, ipIx, inIx, a, c) <- integerFastPlan ctx env fun args shape
+      other <- case (a == MVarArg box, c == MVarArg box) of
+        (True, False) -> Just c
+        (False, True) -> Just a
+        _ -> Nothing
+      let isInfo = loadCons ctx isIx
+      pure $ do
+        xOps <- lowerWArg ctx env (MVarArg x)
+        scalar <- freshSlot SLong
+        ops <- wrap $ do
+          input <- freshSlot SRef
+          boxed <- freshSlot SRef
+          out <- freshSlot SRef
+          slow <- freshLabel "mulScalarMiss"
+          inputOps <- lowerRArg ctx env other
+          fallback <- lowerAppTailGeneral ctx
+            (extendEnv [(box, LRJava boxed)] env) fun args shape
+          pure (inputOps ++ [CStoreRef input] ++ integerTrialGate slow
+            ++ [CLoadRef 1, CLoadLong scalar, CLoadRef input]
+            ++ isInfo ++ loadCons ctx ipIx ++ loadCons ctx inIx
+            ++ [ CInvokeStatic "ghcjvm/rts/IntegerFastOps" "evalMulScalarOrNull"
+                   "(Lghcjvm/rts/Fiber;JLjava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Lghcjvm/rts/Con;"
+               , CStoreRef out, CLoadRef out, CIfNull slow ]
+            ++ integerTrialHit ++ deliverR [CLoadRef out]
+            ++ [CLabel slow, CNew "ghcjvm/rts/Con$W1", CDup] ++ isInfo
+            ++ [ CLoadLong scalar
+               , CInvokeSpecial "ghcjvm/rts/Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V"
+               , CStoreRef boxed ] ++ fallback)
+        pure (xOps ++ [CStoreLong scalar, CLoadRef 1] ++ isInfo
+          ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+             , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess"
+                 "(Lghcjvm/rts/Fiber;J)V" ] ++ ops)
+scalarMulLet _ _ _ _ _ = Nothing
 
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTailGeneral :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
