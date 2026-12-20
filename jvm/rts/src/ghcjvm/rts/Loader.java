@@ -253,6 +253,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/FloatClassifyOps",
       "ghcjvm/rts/DoubleClassifyOps",
       "ghcjvm/rts/ByteArrayAddrCopyOps",
+      "ghcjvm/rts/RtsFlags",
       "ghcjvm/rts/TraceSink",
       "ghcjvm/rts/Queue2VoidApply",
       "ghcjvm/rts/Weak",

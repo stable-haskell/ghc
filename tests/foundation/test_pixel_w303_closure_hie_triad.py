@@ -12,10 +12,13 @@ source-backed, with its Types dependency boot-covered. Negative (-):
 no non-allowlisted ``ghc-9.14`` compiler-library spec (only the
 exact 22 modules in the compiler subset are spec'd; the rest
 need build-generated CPP includes such as Unique.h, absent
-out-of-tree) and no Stats/RTS.Flags spec (``.hsc`` ccalls
+out-of-tree) and no Stats spec (``.hsc`` ccalls
 getRTSStatsEnabled are refused by JVM lowering) may enter either
-builder; the deferred gate refuses them fail-closed instead of
-fabricating stubs. ``GHC.Settings.Config`` contributes only the
+builder; the deferred gate refuses it fail-closed instead of
+fabricating stubs. The RTS.Flags facade/defining pair is the sole
+planned-lowering addition: exactly its two real rows are spec'd
+(+1 base, +1 ghc-internal over the pre-pair census), neither stays
+deferred, and Stats stays separately deferred. ``GHC.Settings.Config`` contributes only the
 project-name slice from the pinned generated source.
 """
 from __future__ import annotations
@@ -38,6 +41,16 @@ STATS_PAIR = [("base-4.22.0.0", "GHC.Stats"),
               ("ghc-internal", "GHC.Internal.Stats")]
 FLAGS_PAIR = [("base-4.22.0.0", "GHC.RTS.Flags"),
               ("ghc-internal", "GHC.Internal.RTS.Flags")]
+# Exact real rows for the planned-lowering RTS.Flags pair (defining
+# module first, facade second, as in CLOSURE_SPECS).
+FLAGS_ROWS = {
+    ("GHC.Internal.RTS.Flags.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.RTS.Flags"),
+    ("GHC.RTS.Flags.jstg.json", "base-4.22.0.0",
+     "libraries/base/src", "GHC.RTS.Flags"),
+}
+FLAGS_DOCS = {"GHC.Internal.RTS.Flags.jstg.json",
+              "GHC.RTS.Flags.jstg.json"}
 GHCI_ROWS = [("ghci-9.14", "libraries/ghci", "GHCi." + leaf) for leaf in
              ("RemoteTypes", "BreakArray", "ResolvedBCO", "BinaryArray")]
 # Exact ghc-9.14 compiler subset (compiler/, in-tree batch) and the
@@ -173,10 +186,50 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
                      "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Settings.Config")
         self.assertEqual(closure.deferred_closure_offenders([misplaced]), [misplaced])
         have = {(s[1], s[3]) for s in closure.CLOSURE_SPECS}
-        for pair in (STATS_PAIR, FLAGS_PAIR):
-            for ident in pair:
-                self.assertNotIn(ident, have)
-                self.assertIn(ident, closure.DEFERRED_CLOSURE_MODULES)
+        # Stats stays separately deferred: absent from the spec set
+        # and refused by the deferred gate.
+        for ident in STATS_PAIR:
+            self.assertNotIn(ident, have)
+            self.assertIn(ident, closure.DEFERRED_CLOSURE_MODULES)
+        # RTS.Flags is no longer deferred: the exact planned pair is
+        # spec'd once each and clears the gate.
+        for ident in FLAGS_PAIR:
+            self.assertIn(ident, have)
+            self.assertNotIn(ident, closure.DEFERRED_CLOSURE_MODULES)
+            self.assertEqual(len(rows_for(*ident)), 1, ident)
+        self.assertEqual(
+            {s for s in closure.CLOSURE_SPECS if s[3].endswith("RTS.Flags")},
+            FLAGS_ROWS)
+        self.assertEqual(closure.deferred_closure_offenders(sorted(FLAGS_ROWS)), [])
+        self.assertEqual(jar.deferred_closure_offenders(sorted(FLAGS_ROWS)), [])
+
+    def test_regression_rts_flags_exact_census_increase(self):
+        # Regression (pre-fix): this census still asserted the
+        # RTS.Flags pair absent/deferred alongside Stats, failing
+        # against the real planned-lowering rows. Positive (+): the
+        # increase over the pre-pair census is exactly +2 specs
+        # (+1 base, +1 ghc-internal) and exactly +2 expected unified
+        # docs (505 -> 507 under the 207 boot set); no other row
+        # rides the increase, and Stats gains nothing.
+        self.assertEqual(len(closure.CLOSURE_SPECS), 511)
+        self.assertEqual(
+            len([s for s in closure.CLOSURE_SPECS
+                 if (s[1], s[3]) not in FLAGS_PAIR]), 509)
+        per_unit = Counter(s[1] for s in closure.CLOSURE_SPECS)
+        self.assertEqual(per_unit["base-4.22.0.0"], 52)
+        self.assertEqual(per_unit["ghc-internal"], 32)
+        docs = closure.expected_unified_docs(set(BOOT))
+        self.assertEqual(len(docs), 507)
+        self.assertEqual(len(docs - FLAGS_DOCS), 505)
+        self.assertEqual({d for d in docs if "RTS.Flags" in d}, FLAGS_DOCS)
+        self.assertTrue(FLAGS_DOCS <= docs)
+        # Freshness marker for the defining document, as for InfoProv.
+        self.assertIn(("GHC.Internal.RTS.Flags.jstg.json",
+                       '"name":"getGCFlags"'),
+                      closure.OOT_REQUIRED_CONTENT["ghc-internal"])
+        have = {(s[1], s[3]) for s in closure.CLOSURE_SPECS}
+        for ident in STATS_PAIR:
+            self.assertNotIn(ident, have)
 
     def test_negative_synthetic_deferred_specs_flagged(self):
         # Non-allowlisted compiler modules still refuse; the
@@ -203,6 +256,18 @@ class PixelW303ClosureHieTriad(unittest.TestCase):
         self.assertEqual(
             closure.deferred_closure_offenders(sorted(GHC_ROWS)), [])
         self.assertEqual(jar.deferred_closure_offenders(sorted(GHC_ROWS)), [])
+        # Genuine RTS.Flags rows are never flagged, but the same
+        # modules under the deferred compiler unit still offend.
+        genuine_flags = [s for s in closure.CLOSURE_SPECS
+                         if (s[1], s[3]) in FLAGS_PAIR]
+        self.assertEqual(len(genuine_flags), 2)
+        self.assertEqual(closure.deferred_closure_offenders(genuine_flags), [])
+        self.assertEqual(jar.deferred_closure_offenders(genuine_flags), [])
+        for module in ("GHC.RTS.Flags", "GHC.Internal.RTS.Flags"):
+            misplaced = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
+                         "compiler", module)
+            self.assertEqual(
+                closure.deferred_closure_offenders([misplaced]), [misplaced])
 
 
 if __name__ == "__main__":

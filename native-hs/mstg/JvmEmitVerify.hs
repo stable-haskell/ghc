@@ -288,6 +288,7 @@ loaderRtsAllowlist =
   , "ghcjvm/rts/PrimitiveFillOps"
   , "ghcjvm/rts/CStringOps", "ghcjvm/rts/EnvOps", "ghcjvm/rts/CharPredTables"
   , "ghcjvm/rts/FloatClassifyOps", "ghcjvm/rts/DoubleClassifyOps", "ghcjvm/rts/ByteArrayAddrCopyOps"
+  , "ghcjvm/rts/RtsFlags"
   , "ghcjvm/rts/TraceSink", "ghcjvm/rts/Queue2VoidApply", "ghcjvm/rts/Weak"
   , "ghcjvm/rts/WeakResume", "ghcjvm/rts/TopHandlerOps", "ghcjvm/rts/SubwordAddrCasOps"
   , "ghcjvm/rts/AnnotateStackFrame", "ghcjvm/rts/ThreadObserveOps", "ghcjvm/rts/NativeMath"

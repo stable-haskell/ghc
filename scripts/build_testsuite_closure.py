@@ -525,11 +525,19 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         # Quoted-binder markers name wrappers defined in the pinned
         # sources (InfoProv.hs whereFrom, Blank.hsc getEnv); a stale
         # document lacking them trips the whole-unit internal rebuild.
-        # GHC.Internal.Stats / GHC.Internal.RTS.Flags deliberately
-        # carry no marker and no spec (closure53delta): production JVM
-        # lowering refuses them (unsupported ccall getRTSStatsEnabled;
-        # RTS flag address cannot escape), so they stay on the
+        # GHC.Internal.RTS.Flags (T12870g/h, stack004): `getGCFlags`
+        # is the wrapper the samples reach through the GHC.RTS.Flags
+        # facade. The quoted-binder marker cannot be met by primop
+        # references alone, so a stale defining document lacking the
+        # wrapper trips the whole-unit internal rebuild instead of
+        # refusing importers at link. Only getGCFlags is backed by
+        # the symbolic GCFlags production-lowering lane; the remaining RTSFlags getters stay
+        # refused bindings in that lane. GHC.Internal.Stats
+        # deliberately carries no marker and no spec
+        # (closure53delta): production JVM lowering refuses it
+        # (unsupported ccall getRTSStatsEnabled), so it stays on the
         # previous scratch branch with no result credit.
+        ("GHC.Internal.RTS.Flags.jstg.json", '"name":"getGCFlags"'),
         ("GHC.Internal.InfoProv.jstg.json", '"name":"whereFrom"'),
         ("GHC.Internal.System.Environment.Blank.jstg.json", '"name":"getEnv"'),
         # tc213: `modifySTRef` is defined only in
@@ -1412,7 +1420,25 @@ def _batch_rebuild_units(
 # untouched -- at acceptance time; a malformed document or a
 # missing seed fails closed (spec skipped, stamp withheld), never
 # a guessed or invented bind.
+#
+# Note [GCFlags binding slice]
+# The base facade converts the internal record to its own GCFlags.
+# Keep both readers and all 28 selectors. Capturing either full
+# module would retain $wgetTraceFlags, whose readInt32OffAddr#
+# has no corresponding symbolic RTS field. An importer of any
+# omitted getter must still fail at link time.
+_GC_FLAGS_API = frozenset({
+    "getGCFlags", "statsFile", "giveStats", "maxStkSize", "initialStkSize",
+    "stkChunkSize", "stkChunkBufferSize", "maxHeapSize", "minAllocAreaSize",
+    "largeAllocLim", "nurseryChunkSize", "minOldGenSize", "heapSizeSuggestion",
+    "heapSizeSuggestionAuto", "oldGenFactor", "returnDecayFactor", "pcFreeHeap",
+    "generations", "squeezeUpdFrames", "compact", "compactThreshold", "sweep",
+    "ringBell", "idleGCDelayTime", "doIdleGC", "heapBase", "allocLimitGrace",
+    "numa", "numaMask"})
+
 SLICED_CLOSURE_SEEDS: dict[str, frozenset[str]] = {
+    "GHC.Internal.RTS.Flags": _GC_FLAGS_API,
+    "GHC.RTS.Flags": _GC_FLAGS_API,
     "GHC.Parser.Errors.Types": frozenset({
         "$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
     # Config defines cProjectName itself. Its Version re-exports
@@ -2481,11 +2507,20 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # generated-first internal recipe, exactly like the generated-only
     # PrimopWrappers row; no pinned .hsc is ever fed to the frontend
     # and no facade is spec'd without its defining module.
-    # GHC.Stats/GHC.RTS.Flags are excluded (closure53delta): JVM
-    # production lowering refuses their defining modules, so they are
-    # left on the previous scratch branch, unsupported, no credit.
+    # GHC.RTS.Flags (T12870g/h, stack004): the defining
+    # GHC.Internal.RTS.Flags module is an .hsc source whose
+    # getGCFlags peeks the C GC_FLAGS struct; those peeks are backed
+    # by the symbolic GCFlags lane in production lowering, so the pair is spec'd like InfoProv/Blank above:
+    # the defining module rides the generated-first internal recipe
+    # and the facade rides the plain base recipe. Only getGCFlags
+    # is backed; the other RTSFlags getters stay refused bindings.
+    # GHC.Stats stays excluded (closure53delta): JVM production
+    # lowering refuses its defining module, so it is left on the
+    # previous scratch branch, unsupported, no credit.
     # See Note [w303 deferred closure identities] and
     # deferred_closure_offenders below.
+    ("GHC.Internal.RTS.Flags.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.RTS.Flags"),
+    ("GHC.RTS.Flags.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.RTS.Flags"),
     ("GHC.Internal.InfoProv.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.InfoProv"),
     ("GHC.Internal.System.Environment.Blank.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Environment.Blank"),
     ("GHC.InfoProv.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.InfoProv"),
@@ -3329,19 +3364,20 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 # them (ghc-boot's only refused leaf, GHC.Data.SizedSeq, is already
 # spec'd above). The 22 subset modules are exempted by name only;
 # any other ghc-9.14 spec row offends.
-# (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
-# defining modules are .hsc sources issuing ccalls
-# (getRTSStatsEnabled, getRTSStats) that production JVM lowering
-# refuses (closure53delta), so a spec would only move the refusal
-# from "unknown import" to a downstream linker/lowering refusal.
+# (2) the GHC.Stats facade/defining pair -- its defining module is
+# an .hsc source whose stats ccalls (getRTSStatsEnabled,
+# getRTSStats) production JVM lowering refuses (closure53delta), so
+# a spec would only move the refusal from "unknown import" to a
+# downstream linker/lowering refusal. The GHC.RTS.Flags pair is
+# *not* deferred: its getGCFlags peeks are backed by the symbolic
+# GCFlags production-lowering lane, its pair is spec'd and canary'd above, and
+# the remaining RTSFlags getters stay refused bindings there.
 # GHC.Internal.InfoProv is *not* deferred: its pair is spec'd and
 # canary'd above and its Types dependency is boot-covered.
 DEFERRED_CLOSURE_UNITS: frozenset[str] = frozenset({"ghc-9.14"})
 DEFERRED_CLOSURE_MODULES: frozenset[tuple[str, str]] = frozenset({
     ("base-4.22.0.0", "GHC.Stats"),
     ("ghc-internal", "GHC.Internal.Stats"),
-    ("base-4.22.0.0", "GHC.RTS.Flags"),
-    ("ghc-internal", "GHC.Internal.RTS.Flags"),
 })
 
 

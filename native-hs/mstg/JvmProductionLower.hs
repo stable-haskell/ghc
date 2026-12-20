@@ -23013,16 +23013,211 @@ rtsFlagsOffset env (MVarArg v)
   | Just (LRtsFlags n) <- lookup (locKey v) (leLocs env) = Just n
 rtsFlagsOffset _ _ = Nothing
 
+rtsFlagsBaseArg :: [MstgArg] -> MstgArg
+rtsFlagsBaseArg [] = MLitArg (NumberLit "int" "0")
+rtsFlagsBaseArg (a : _) = a
+
+-- Note [Symbolic GCFlags field access]
+-- The pinned GC_FLAGS layout (LP64, from the generated
+-- GHC.Internal.RTS.Flags peeks) puts the demanded fields at:
+-- statsFile 0 (pointer), giveStats 8, maxStkSize 12,
+-- initialStkSize 16, stkChunkSize 20, stkChunkBufferSize 24,
+-- maxHeapSize 28, minAllocAreaSize 32, largeAllocLim 36,
+-- nurseryChunkSize 40, minOldGenSize 44, heapSizeSuggestion 48
+-- (all Word32), heapSizeSuggestionAuto 52 (bool),
+-- oldGenFactor 56, returnDecayFactor 64, pcFreeHeap 72,
+-- compactThreshold 96 (all Double), generations 84 (Word32),
+-- squeezeUpdFrames 88, compact 89, sweep 104, ringBell 105,
+-- doIdleGC 128, numa 168 (all bool), idleGCDelayTime 112
+-- (Word64 Time), heapBase 144, allocLimitGrace 152,
+-- numaMask 176 (all Word). Only these offsets materialize;
+-- the hosted runtime owns the values (see Note [GCFlags
+-- pinned-unit getters for GHC.RTS.Flags] in RtsFlags.java for
+-- the unit/default contract). The TraceFlags.user byte at
+-- 392+11 keeps its pre-existing TraceSink lane.
+--
+-- The @read*@\/@index*@ primops take a scaled element index, not
+-- a byte offset: the byte offset of a field is the symbolic
+-- @plusAddr#@ base (itself a byte delta, e.g. 80 for
+-- @generations@) plus @index * elementSize@ (Word32 x4;
+-- Double\/Word64\/Word\/Addr\/Int64 x8; the Word8 lane above is
+-- x1 and unchanged). So @generations@ (byte 84) is Word32 index
+-- 21 from the @RtsFlags@ base, or index 1 from byte base 80;
+-- @maxStkSize@ is index 3, @oldGenFactor@ Double index 7,
+-- @idleGCDelayTime@ Word64 index 14, @heapBase@ Word index 18.
+-- Scaling is exact 'Integer' arithmetic with both the symbolic
+-- base and the index required non-negative and the total byte
+-- offset required to fit a signed 64-bit word: a huge index
+-- whose wrapped Int64 product would land on a pinned field
+-- (e.g. Word32 index 2^62+21, whose x4 wraps to byte 84)
+-- refuses fail-closed instead of laundering signed overflow
+-- into a valid offset. No pinned GC field is an Int64
+-- (@RtsTime@ is Word64), so @readInt64OffAddr#@ over the
+-- symbolic base refuses like every other non-pinned peek.
+rtsFlagsWord8Field :: Integer -> Maybe [COp]
+rtsFlagsWord8Field off = case off of
+  403 -> Just [CInvokeStatic "ghcjvm/rts/TraceSink" "userTraceFlag" "()Z", CI2L]
+  52 -> boolField "gcHeapSizeSuggestionAuto"
+  88 -> boolField "squeezeUpdFrames"
+  89 -> boolField "compactGc"
+  104 -> boolField "sweep"
+  105 -> boolField "ringBell"
+  128 -> boolField "gcDoIdleGc"
+  168 -> boolField "gcNuma"
+  _ -> Nothing
+  where
+    boolField meth = Just [CInvokeStatic "ghcjvm/rts/RtsFlags" meth "()Z", CI2L]
+
+rtsFlagsLoadNames :: [String]
+rtsFlagsLoadNames =
+  [ "readWord32OffAddr#", "readDoubleOffAddr#", "readWord64OffAddr#"
+  , "readWordOffAddr#", "readAddrOffAddr#", "readInt64OffAddr#"
+  , "indexWord32OffAddr#", "indexDoubleOffAddr#", "indexWord64OffAddr#"
+  , "indexWordOffAddr#", "indexAddrOffAddr#", "indexInt64OffAddr#" ]
+
+-- | Element size of a symbolic-load primop: its index operand is
+-- scaled by this factor to a byte delta (see Note [Symbolic
+-- GCFlags field access]). Every name in 'rtsFlagsLoadNames' is a
+-- 4-byte (Word32) or 8-byte (Double\/Word64\/Word\/Addr\/Int64)
+-- element.
+rtsFlagsElementScale :: String -> Integer
+rtsFlagsElementScale name
+  | name `elem` ["readWord32OffAddr#", "indexWord32OffAddr#"] = 4
+  | otherwise = 8
+
+-- | Total byte offset of a symbolic-base scaled peek, or a
+-- fail-closed refusal. Exact 'Integer' arithmetic: the base and
+-- the index must be non-negative and the total must fit a
+-- signed 64-bit word, so no signed-overflow wrap can launder an
+-- out-of-range index into a pinned field offset.
+rtsFlagsScaledByteOffset :: String -> Integer -> Integer -> Either String Integer
+rtsFlagsScaledByteOffset name offset delta
+  | offset < 0 || delta < 0 || total > 9223372036854775807 =
+      Left ("unsupported RTS flag scaled index out of bounds for "
+        ++ name ++ ": symbolic base " ++ show offset
+        ++ ", element index " ++ show delta)
+  | otherwise = Right total
+  where
+    total = offset + delta * rtsFlagsElementScale name
+
+rtsFlagsLoadField :: String -> Integer -> [String] -> GenM [COp]
+rtsFlagsLoadField name byteOffset reps
+  | "index" `isPrefixOf` name =
+      refuseGen "unsupported RTS flag field offset for index addr load"
+  | otherwise = case name of
+      "readWord32OffAddr#" -> word32Field byteOffset reps
+      "readDoubleOffAddr#" -> doubleField byteOffset reps
+      "readWord64OffAddr#" -> word64Field byteOffset reps
+      "readWordOffAddr#" -> wordField byteOffset reps
+      "readAddrOffAddr#" -> addrField byteOffset reps
+      -- No pinned GC field is an Int64 (@RtsTime@ is Word64):
+      -- refuse here, fail-closed, never via the generic carrier.
+      "readInt64OffAddr#" -> unsupportedPrim "readInt64OffAddr#"
+      _ -> refuseGen "unsupported RTS flag field access"
+  where
+    unsupportedPrim prim = refuseGen
+      ("addr load carrier <symbolic RtsFlags>: unsupported RTS flag "
+        ++ "field offset for " ++ prim)
+    wantReps prim want got = if got == want then Right ()
+      else Left ("addr load carrier <symbolic RtsFlags>: " ++ prim
+        ++ " requires result reps " ++ show want ++ ", saw " ++ show got)
+    word32Field off got = case lookup off word32Table of
+      Just (meth, desc, post) -> case wantReps "readWord32OffAddr#" ["word32"] got of
+        Right () -> pure ([CInvokeStatic "ghcjvm/rts/RtsFlags" meth desc] ++ post)
+        Left why -> refuseGen why
+      Nothing -> unsupportedPrim "readWord32OffAddr#"
+    word32Table =
+      [ (8, ("gcGiveStats", "()J", []))
+      , (12, ("gcMaxStkSizeWords", "()J", []))
+      , (16, ("gcInitialStkSizeWords", "()J", []))
+      , (20, ("gcStkChunkSizeWords", "()J", []))
+      , (24, ("gcStkChunkBufferSizeWords", "()J", []))
+      , (28, ("gcMaxHeapSizeBlocks", "()J", []))
+      , (32, ("gcMinAllocAreaBlocks", "()J", []))
+      , (36, ("gcLargeAllocLimBlocks", "()J", []))
+      , (40, ("gcNurseryChunkBlocks", "()J", []))
+      , (44, ("gcMinOldGenBlocks", "()J", []))
+      , (48, ("gcHeapSizeSuggestionBlocks", "()J", []))
+      , (84, ("generations", "()I", [CI2L]))
+      ]
+    doubleField off got = case lookup off doubleTable of
+      Just meth -> case wantReps "readDoubleOffAddr#" ["double"] got of
+        Right () -> pure
+          [ CInvokeStatic "ghcjvm/rts/RtsFlags" meth "()D"
+          , CInvokeStatic "java/lang/Double" "doubleToRawLongBits" "(D)J" ]
+        Left why -> refuseGen why
+      Nothing -> unsupportedPrim "readDoubleOffAddr#"
+    doubleTable =
+      [ (56, "gcOldGenFactor"), (64, "gcReturnDecayFactor")
+      , (72, "gcPcFreeHeap"), (96, "gcCompactThreshold") ]
+    word64Field off got = case lookup off word64Table of
+      Just meth -> case wantReps "readWord64OffAddr#" ["word64"] got of
+        Right () -> pure [CInvokeStatic "ghcjvm/rts/RtsFlags" meth "()J"]
+        Left why -> refuseGen why
+      Nothing -> unsupportedPrim "readWord64OffAddr#"
+    word64Table = [(112, "gcIdleGCDelayTime")]
+    wordField off got = case lookup off wordTable of
+      Just meth -> case wantReps "readWordOffAddr#" ["word"] got of
+        Right () -> pure [CInvokeStatic "ghcjvm/rts/RtsFlags" meth "()J"]
+        Left why -> refuseGen why
+      Nothing -> unsupportedPrim "readWordOffAddr#"
+    wordTable =
+      [ (144, "gcHeapBase"), (152, "gcAllocLimitGraceBlocks")
+      , (176, "gcNumaMask") ]
+    addrField off got = case off of
+      0 -> case wantReps "readAddrOffAddr#" ["addr"] got of
+        Right () -> pure
+          [CInvokeStatic "ghcjvm/rts/RtsFlags" "gcStatsFileAddr"
+             "()Lghcjvm/rts/Addr;"]
+        Left why -> refuseGen why
+      _ -> unsupportedPrim "readAddrOffAddr#"
+
 lowerAddrLoads :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
                -> Maybe (GenM [COp])
 lowerAddrLoads _ env "readWord8OffAddr#" [base, idx, tok] reps
   | Just offset <- rtsFlagsOffset env base = Just $ case idx of
       MLitArg (NumberLit "int" raw) | reps == ["word8"], primStateToken env tok -> do
         delta <- liftEither (wordLitValue "int" raw)
-        if offset + delta == 392 + 11
-          then pure [CInvokeStatic "ghcjvm/rts/TraceSink" "userTraceFlag" "()Z", CI2L]
-          else refuseGen "unsupported RTS flag byte offset"
+        case rtsFlagsWord8Field (offset + delta) of
+          Just ops -> pure ops
+          Nothing -> refuseGen "unsupported RTS flag byte offset"
       _ -> refuseGen "RTS flag read requires constant Int# index, State# and Word8# result"
+-- See Note [Symbolic GCFlags field access]: the remaining
+-- @GHC.Internal.RTS.Flags.getGCFlags@ peeks (Word32 sizes/enums,
+-- Double factors, Word64/Word times and limits, the stats-file
+-- pointer) over the same symbolic base. Only the exact pinned
+-- GC_FLAGS offsets below materialize a value, each from the
+-- matching pinned-unit @ghcjvm\\/rts\\/RtsFlags@ getter; every
+-- other offset, primop twin, rep shape, or non-constant index
+-- refuses fail-closed here instead of falling through to the
+-- generic carrier lane.
+lowerAddrLoads _ env name args reps
+  | name `elem` rtsFlagsLoadNames
+  , Just offset <- rtsFlagsOffset env (rtsFlagsBaseArg args) = Just $ case args of
+      [_, MLitArg (NumberLit "int" raw), tok] | primStateToken env tok -> do
+        delta <- liftEither (wordLitValue "int" raw)
+        byteOff <- liftEither (rtsFlagsScaledByteOffset name offset delta)
+        rtsFlagsLoadField name byteOff reps
+      _ -> if "index" `isPrefixOf` name
+             then refuseGen "unsupported RTS flag field offset for index addr load"
+             else refuseGen ("RTS flag read requires constant Int# index, "
+                    ++ "State# and the pinned result rep for " ++ name)
+-- Every other @read*@\/@index*@ peek over the symbolic RtsFlags
+-- carrier (Int8\/Char\/WideChar\/Int16\/Word16\/Int32\/Float\/Int,
+-- the byte-offset @Word8OffAddrAs*@ twins, the pointer-cell and
+-- StablePtr loads) refuses here fail-closed: no pinned GCFlags
+-- reader uses those spellings at a symbolic offset, and none may
+-- fall through to the generic carrier lane, which would have to
+-- materialise the symbolic address as a value. The admitted
+-- Word8 lane (first clause, x1) and the scaled families above
+-- are the only symbolic peeks.
+lowerAddrLoads _ env name args _reps
+  | name /= "readWord8OffAddr#"
+  , ("read" `isPrefixOf` name || "index" `isPrefixOf` name)
+  , "OffAddr#" `isSuffixOf` name
+  , Just _ <- rtsFlagsOffset env (rtsFlagsBaseArg args) = Just $
+      refuseGen ("unsupported RTS flag field offset for " ++ name
+        ++ " addr load")
 lowerAddrLoads ctx env name args reps =
   case lookup name addrLoadSpecs of
     Nothing -> Nothing

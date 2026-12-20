@@ -31,7 +31,9 @@ import java.util.List;
  *
  * <p>Executed shapes (everything else refuses fail-closed, never silently
  * dropped): {@code -G<n>} generations (pinned default 2, minimum 1);
- * {@code -c[<threshold>]} compacting GC (acknowledged: HotSpot owns
+ * {@code -c[<threshold>]} compacting GC (pinned: bare {@code -c} sets
+ * {@code compact}, a valued {@code -c<n>} sets only the threshold and
+ * never sets or clears {@code compact}; acknowledged: HotSpot owns
  * collection and compact regions are simulated objects here, so the flag
  * is observably a no-op beyond {@link #compactGc()}); {@code -B} ring-bell
  * (pinned case {@code 'B'} sets {@code GcFlags.ringBell}; rung once per
@@ -100,7 +102,7 @@ import java.util.List;
  * parallel-GC family, {@code -e<n>} sparks, {@code -R/-L} profiling
  * sizes, detailed profiling {@code -P/-Pa/-Pj/-pa/-pj}, {@code -w},
  * {@code -Z}, the {@code -x*} extended family ({@code -xn},
- * {@code -xq/-xr} sizes, {@code -xb/-xm} hex), {@code -ol<file>}, and
+ * {@code -xq/-xr} sizes, {@code -xb} base-0 heap base, {@code -xm} hex), {@code -ol<file>}, and
  * the acknowledged long {@code --*} spellings (pinned
  * {@code RtsFlags.c} {@code case '-'} set). Sizes decode via pinned
  * {@link #decodeSize}; decimal sizes ({@code -xr0.125T}) via
@@ -193,7 +195,22 @@ public final class RtsFlags {
   private static volatile boolean squeezeUpdFrames = true;
   private static volatile boolean nonmovingGc;
   private static volatile int gcStatsMode;
-  private static volatile double idleGcSecs = -1;
+  /** Pinned {@code GcFlags.statsFile} non-NULL state: {@code openStatsFile}
+   *  yields NULL for a bare or {@code stderr} suffix and a live pointer for
+   *  any other file; {@code -T} never touches it (see Note [GCFlags
+   *  pinned-unit getters]). */
+  private static volatile boolean statsFilePresent;
+  /** Pinned default {@code GcFlags.compactThreshold} (30.0); the {@code -c}
+   * threshold was parsed and discarded before the GCFlags backing
+   * (see Note [GCFlags pinned-unit getters]). */
+  private static volatile double compactThreshold = 30.0;
+  /** Pinned {@code GcFlags.heapBase} (default 0 = don't care), set by
+   * {@code -xb<value>} (pinned {@code strToStgWord(..., 0)} base-0). */
+  private static volatile long heapBase;
+  /** Pinned {@code GcFlags.idleGCDelayTime} in nanoseconds (default
+   * 300ms). Each non-{@code w} {@code -I} token updates it in argv
+   * order; a zero value disables idle GC and leaves it unchanged. */
+  private static volatile long idleGcDelayNs = 300_000_000L;
   private static volatile double idleWaitSecs = -1;
   private static volatile boolean idleGcDisabled;
   private static volatile double heapSampleSecs = -1;
@@ -318,13 +335,16 @@ public final class RtsFlags {
   private static volatile boolean launchPropertiesApplied;
   private static volatile boolean envApplied;
 
-  /** Current {@code -G<n>} generations value (pinned default {@link #DEFAULT_GENERATIONS}). */
-  static int generations() {
+  /** Current {@code -G<n>} generations value (pinned default {@link #DEFAULT_GENERATIONS}).
+   * Public: generated {@code hs.main.Main} classes outside this package
+   * invoke the symbolic GCFlags getters by exact name/descriptor (see
+   * Note [GCFlags pinned-unit getters for GHC.RTS.Flags]). */
+  public static int generations() {
     return generations;
   }
 
   /** Whether {@code -c} (compacting GC) was requested; execution is HotSpot-owned. */
-  static boolean compactGc() {
+  public static boolean compactGc() {
     return (flags & FLAG_COMPACT_GC) != 0;
   }
 
@@ -333,7 +353,7 @@ public final class RtsFlags {
    * rung once via {@code ErrorBelchOps.debugBelch2} (pinned
    * {@code stat_startGC}); see {@code ThreadCensus.collectRuntime}.
    */
-  static boolean ringBell() {
+  public static boolean ringBell() {
     return (flags & FLAG_RING_BELL) != 0;
   }
 
@@ -412,8 +432,8 @@ public final class RtsFlags {
   static long maxHeapGraceBytes() { return maxHeapGraceBytes; }
   static long addressSpaceBytes() { return addressSpaceBytes; }
   static boolean heapSizeAuto() { return heapSizeAuto; }
-  static boolean sweep() { return sweep; }
-  static boolean squeezeUpdFrames() { return squeezeUpdFrames; }
+  public static boolean sweep() { return sweep; }
+  public static boolean squeezeUpdFrames() { return squeezeUpdFrames; }
   static boolean nonmovingGc() { return nonmovingGc; }
   static boolean idleGcDisabled() { return idleGcDisabled; }
   static int gcStatsMode() { return gcStatsMode; }
@@ -421,6 +441,166 @@ public final class RtsFlags {
   static double heapSampleSecs() { return heapSampleSecs; }
   static int maxLocalSparks() { return maxLocalSparks; }
   static String eventlogFile() { return eventlogFile; }
+
+  /*
+   * Note [GCFlags pinned-unit getters for GHC.RTS.Flags]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The pinned {@code GHC.Internal.RTS.Flags.getGCFlags} peeks the C
+   * {@code GC_FLAGS} struct field by field: byte sizes are stored by
+   * this parser in bytes, but the struct (and therefore the Haskell
+   * record) holds stack sizes in words (8 bytes) and heap sizes in
+   * blocks (4096 bytes, pinned {@code BLOCK_SHIFT 12}). Unset here is
+   * the 0 / -1 sentinel the byte getters expose; where the pinned
+   * {@code initRtsFlagsDefaults} default is a constant, the getter
+   * substitutes it exactly. One field has no pinned constant
+   * default reachable here: {@code maxStkSize} (pinned default is
+   * 80% of physical memory -- a host value this target deliberately
+   * does not fabricate; the JVM explicit stack is unbounded, so
+   * unset reports 0, the pinned "no stack limit" spelling that
+   * {@code stack004} sets explicitly with {@code -K0}).
+   * {@code heapBase} is recorded from pinned {@code -xb<value>}
+   * (base-0 {@code strToStgWord}) and reported as the plain pinned
+   * {@code Word} value, never as an escaping address; only
+   * {@code numa}/{@code numaMask} (pinned defaults false/1) stay
+   * constant, because their tokens ({@code --numa[=]},
+   * {@code --debug-numa}) refuse in this parser, so the constants
+   * are exact for every run that reaches Haskell code.
+   * {@code giveStats} remaps this parser's mode numbering
+   * (-T=1, -S=2, -s=3, -t=4) onto the pinned enum (none 0, collect 1,
+   * oneline 2, summary 3, verbose 4). The pinned {@code statsFile}
+   * pointer is independent state: cases {@code 'S'}/{@code 's'}/
+   * {@code 't'} all reach {@code openStatsFile(suffix, NULL, ...)}
+   * (pinned {@code -t} also opens the stats file; the timing-file
+   * string recorded here is the legacy lane spelling), which yields
+   * NULL for a bare or {@code "stderr"} suffix and a live pointer for
+   * any other file, while case {@code 'T'} sets {@code giveStats}
+   * only and leaves the pointer untouched. The returned address is
+   * only ever null-tested by {@code peekFilePath}, which discards it.
+   * The heap/idle getters additionally apply pinned
+   * {@code normaliseRtsOpts} (post-parse, in pinned order): a zero
+   * tick interval (bare {@code -V}/{@code -V0}) zeroes
+   * {@code idleGCDelayTime}; a nonzero {@code maxHeapSize} smaller
+   * than {@code heapSizeSuggestion} is bumped to the suggestion;
+   * {@code minAllocAreaSize} larger than the (bumped) maximum heap
+   * is clamped to it; and a clamped {@code minAllocAreaSize} of at
+   * least 16MiB forces {@code nurseryChunkSize} to 1024 blocks,
+   * overriding any {@code -n}. The raw byte getters stay
+   * unnormalised (the older profile).
+   * {@code idleGCDelayTime} is Time (nanoseconds): each {@code -I}
+   * token applies in argv order with pinned {@code atof} semantics
+   * (a legacy suffixed spelling such as {@code -I1k} reads 1.0s; its
+   * decoded size is still recorded in {@link #idleGcBytes()}), a
+   * zero value sets {@code doIdleGC=false} and leaves the delay
+   * unchanged, and bare {@code -I}/{@code -Iw} change neither.
+   * Unset keeps the pinned 300ms default. No getter here reads a
+   * host statistic.
+   *
+   * <p>Visibility: exactly these symbolic getters (plus
+   * {@link #generations()}, {@link #compactGc()}, {@link #ringBell()},
+   * {@link #sweep()} and {@link #squeezeUpdFrames()}) are {@code public},
+   * because generated {@code hs.main.Main} classes outside
+   * {@code ghcjvm.rts} invoke them by exact name/descriptor. Every
+   * other getter in this class stays package-private.
+   */
+  private static long words32(long bytes) { return (bytes / 8) & 0xffffffffL; }
+  private static long blocks32(long bytes) { return (bytes / 4096) & 0xffffffffL; }
+
+  public static long gcGiveStats() {
+    return switch (gcStatsMode) {
+      case 1 -> 1L;   // -T collect
+      case 2 -> 4L;   // -S verbose
+      case 3 -> 3L;   // -s summary
+      case 4 -> 2L;   // -t oneline
+      default -> 0L;
+    };
+  }
+
+  public static Addr gcStatsFileAddr() {
+    return statsFilePresent ? Addr.pure(8) : Addr.nullAddr();
+  }
+
+  // Pinned normaliseRtsOpts derivation, in pinned order (see Note
+  // [GCFlags pinned-unit getters]): bump maxHeap to the suggestion,
+  // then clamp minAlloc to the bumped maximum. Computed here rather
+  // than stored, so later tokens and partial parses cannot desync it.
+  private static long effectiveMaxHeapBlocks() {
+    long maxHeap = blocks32(maxHeapSizeBytes);
+    long suggestion = blocks32(initialHeapSizeBytes);
+    return maxHeap != 0 && suggestion > maxHeap ? suggestion : maxHeap;
+  }
+
+  private static long effectiveMinAllocBlocks() {
+    long minAlloc = allocAreaBytes == 0 ? 1024L : blocks32(allocAreaBytes);
+    long maxHeap = effectiveMaxHeapBlocks();
+    return maxHeap != 0 && minAlloc > maxHeap ? maxHeap : minAlloc;
+  }
+
+  /** {@code -K}: pinned caps the byte size at UINT32_MAX before /8. */
+  public static long gcMaxStkSizeWords() {
+    return Math.min(stackSizeBytes, 0xffffffffL) / 8;
+  }
+
+  public static long gcInitialStkSizeWords() {
+    return initialStkBytes == 0 ? 128L : words32(initialStkBytes);
+  }
+
+  public static long gcStkChunkSizeWords() {
+    return stkChunkBytes == 0 ? 4096L : words32(stkChunkBytes);
+  }
+
+  public static long gcStkChunkBufferSizeWords() {
+    return stkChunkBufferBytes == 0 ? 128L : words32(stkChunkBufferBytes);
+  }
+
+  public static long gcMaxHeapSizeBlocks() { return effectiveMaxHeapBlocks(); }
+
+  public static long gcMinAllocAreaBlocks() { return effectiveMinAllocBlocks(); }
+
+  public static long gcLargeAllocLimBlocks() { return blocks32(largeAllocBytes); }
+
+  public static long gcNurseryChunkBlocks() {
+    // Pinned: minAllocAreaSize >= 16MiB (4096 blocks, after the -M
+    // clamp above) forces nurseryChunkSize to 4MiB (1024 blocks).
+    return effectiveMinAllocBlocks() >= 4096L ? 1024L : blocks32(nurseryChunkBytes);
+  }
+
+  public static long gcMinOldGenBlocks() {
+    return oldGenBytes == 0 ? 256L : blocks32(oldGenBytes);
+  }
+
+  public static long gcHeapSizeSuggestionBlocks() {
+    return blocks32(initialHeapSizeBytes);
+  }
+
+  public static boolean gcHeapSizeSuggestionAuto() { return heapSizeAuto; }
+
+  public static double gcOldGenFactor() { return oldGenFactor < 0 ? 2.0 : oldGenFactor; }
+
+  public static double gcReturnDecayFactor() {
+    return returnDecayFactor < 0 ? 4.0 : returnDecayFactor;
+  }
+
+  public static double gcPcFreeHeap() { return pcFreeHeapPct < 0 ? 3.0 : pcFreeHeapPct; }
+
+  public static double gcCompactThreshold() { return compactThreshold; }
+
+  public static boolean gcDoIdleGc() { return !idleGcDisabled; }
+
+  public static long gcIdleGCDelayTime() {
+    // Pinned normaliseRtsOpts: a zero master tick interval (bare -V
+    // or -V0, in any argv position) zeroes idleGCDelayTime.
+    return tickSecs == 0.0 ? 0L : idleGcDelayNs;
+  }
+
+  public static long gcHeapBase() { return heapBase; }
+
+  public static long gcAllocLimitGraceBlocks() {
+    return allocLimitGraceBytes == 0 ? 25L : allocLimitGraceBytes / 4096;
+  }
+
+  public static boolean gcNuma() { return false; }
+
+  public static long gcNumaMask() { return 1L; }
 
   /**
    * Parses {@code args} with pinned bracket semantics, applies every RTS
@@ -828,6 +1008,13 @@ public final class RtsFlags {
     return (long) bytes;
   }
 
+  /** Pinned {@code openStatsFile(suffix, NULL, ...)} pointer outcome:
+   *  NULL (= stderr) for a bare or exactly {@code "stderr"} suffix, a
+   *  live pointer for any other file name. */
+  private static boolean statsFilePresentFor(String suffix) {
+    return !(suffix.isEmpty() || suffix.equals("stderr"));
+  }
+
   /** Applies one in-bracket RTS token; unknown shapes refuse. */
   private static void applyFlag(String tok) {
     if (tok.startsWith("-G")) {
@@ -841,7 +1028,10 @@ public final class RtsFlags {
       setFlag(FLAG_RING_BELL, true);
     } else if (tok.startsWith("-c")) {
       String rest = tok.substring(2);
-      if (!rest.isEmpty()) {
+      if (rest.isEmpty()) {
+        // Pinned case 'c': only bare -c sets GcFlags.compact.
+        setFlag(FLAG_COMPACT_GC, true);
+      } else {
         double threshold;
         try {
           threshold = Double.parseDouble(rest);
@@ -853,8 +1043,10 @@ public final class RtsFlags {
         if (Double.isNaN(threshold) || Double.isInfinite(threshold) || threshold < 0) {
           throw refuse("bad compact threshold in " + tok);
         }
+        // Pinned: a valued -c<n> sets only compactThreshold; it
+        // neither sets nor clears compact, in either token order.
+        compactThreshold = threshold;
       }
-      setFlag(FLAG_COMPACT_GC, true);
     } else if (tok.startsWith("-l")) {
       String styles = tok.substring(2);
       for (int k = 0; k < styles.length(); k++) {
@@ -908,18 +1100,23 @@ public final class RtsFlags {
       // W299: pinned nursery chunk size -n<size> (acknowledged).
       nurseryChunkBytes = decodeSize(tok.substring(2), tok);
     } else if (tok.equals("-T")) {
-      // W299: pinned -T collects GC statistics (no file).
+      // W299: pinned -T collects GC statistics; case 'T' never opens
+      // or clears the stats file, so a prior -s<file> pointer survives.
       gcStatsMode = 1;
     } else if (tok.startsWith("-S")) {
-      // W299: pinned -S[<file>] verbose GC statistics.
+      // W299: pinned -S[<file>] verbose GC statistics (openStatsFile).
       gcStatsMode = 2;
       statsFile = tok.substring(2);
+      statsFilePresent = statsFilePresentFor(statsFile);
     } else if (tok.startsWith("-s")) {
       gcStatsMode = 3;
       statsFile = tok.substring(2);
+      statsFilePresent = statsFilePresentFor(statsFile);
     } else if (tok.startsWith("-t")) {
       gcStatsMode = 4;
       timingFile = tok.substring(2);
+      // Pinned case 't' also reaches openStatsFile for statsFile.
+      statsFilePresent = statsFilePresentFor(timingFile);
     } else if (tok.startsWith("-D")) {
       debugFile = tok.substring(2);
     } else if (tok.startsWith("-v") && tok.length() > 2) {
@@ -1066,13 +1263,25 @@ public final class RtsFlags {
       }
       return;
     }
+    double secs;
     try {
-      double secs = parseInterval(rest, tok);
-      idleGcSecs = secs;
-      idleGcDisabled = secs == 0.0;
+      secs = parseInterval(rest, tok);
     } catch (IllegalStateException notAPlainInterval) {
-      // Legacy acknowledged lane: -I<size> recorded via decodeSize.
-      idleGcBytes = decodeSize(rest, tok);
+      // Legacy acknowledged lane: -I<size> recorded via decodeSize
+      // (preserved in idleGcBytes), but pinned atof reads only the
+      // leading number as seconds (-I1k is 1.0s, not 1024ns).
+      long legacyBytes = decodeSize(rest, tok);
+      secs = leadingAtofSeconds(rest, tok);
+      idleGcBytes = legacyBytes;
+    }
+    // Pinned case 'I': t == 0 only clears doIdleGC and leaves
+    // idleGCDelayTime unchanged; t > 0 re-enables and replaces it.
+    // Tokens apply in argv order, so the last non-zero -I wins.
+    if (secs == 0.0) {
+      idleGcDisabled = true;
+    } else {
+      idleGcDisabled = false;
+      idleGcDelayNs = (long) (secs * 1_000_000_000.0);
     }
   }
 
@@ -1121,7 +1330,7 @@ public final class RtsFlags {
     } else if (tok.startsWith("-xr") && tok.length() > 3) {
       addressSpaceBytes = parseDecimalSize(tok.substring(3), tok);
     } else if (tok.startsWith("-xb") && tok.length() > 3) {
-      parseHex(tok.substring(3), tok);
+      heapBase = parseHeapBase(tok.substring(3), tok);
     } else if (tok.startsWith("-xm")) {
       String rest = tok.substring(3);
       if (!rest.isEmpty() && parseHex(rest, tok) > 0x80000000L) {
@@ -1271,6 +1480,50 @@ public final class RtsFlags {
       return Long.parseUnsignedLong(digits, 16);
     } catch (NumberFormatException e) {
       throw refuse("bad hex value in " + tok);
+    }
+  }
+
+  /** Pinned {@code atof} leading-number prefix for a legacy
+   * {@code -I<size>} token (the {@code decodeSize} suffix is not a
+   * time unit; {@code -I1k} reads 1.0 seconds). */
+  private static double leadingAtofSeconds(String digits, String tok) {
+    int end = 0;
+    while (end < digits.length() && Character.isDigit(digits.charAt(end))) {
+      end++;
+    }
+    if (end == 0) {
+      throw refuse("bad idle GC interval in " + tok);
+    }
+    try {
+      double secs = Double.parseDouble(digits.substring(0, end));
+      if (Double.isNaN(secs) || Double.isInfinite(secs) || secs < 0.0) {
+        throw refuse("bad idle GC interval in " + tok);
+      }
+      return secs;
+    } catch (NumberFormatException e) {
+      throw refuse("bad idle GC interval in " + tok);
+    }
+  }
+
+  /** Pinned {@code -xb} value: {@code strToStgWord(s, NULL, 0)}
+   * base-0 (leading {@code 0x} hex, leading {@code 0} octal, else
+   * decimal). Malformed or negative spellings refuse fail-closed
+   * rather than wrapping or truncating as raw {@code strtoull} would. */
+  private static long parseHeapBase(String digits, String tok) {
+    if (digits.isEmpty() || digits.charAt(0) == '-') {
+      throw refuse("bad heap base in " + tok);
+    }
+    try {
+      if (digits.length() > 2 && digits.charAt(0) == '0'
+          && (digits.charAt(1) == 'x' || digits.charAt(1) == 'X')) {
+        return Long.parseUnsignedLong(digits.substring(2), 16);
+      }
+      if (digits.length() > 1 && digits.charAt(0) == '0') {
+        return Long.parseUnsignedLong(digits, 8);
+      }
+      return Long.parseUnsignedLong(digits, 10);
+    } catch (NumberFormatException e) {
+      throw refuse("bad heap base in " + tok);
     }
   }
 
@@ -1436,7 +1689,10 @@ public final class RtsFlags {
     squeezeUpdFrames = true;
     nonmovingGc = false;
     gcStatsMode = 0;
-    idleGcSecs = -1;
+    statsFilePresent = false;
+    compactThreshold = 30.0;
+    heapBase = 0;
+    idleGcDelayNs = 300_000_000L;
     idleWaitSecs = -1;
     idleGcDisabled = false;
     heapSampleSecs = -1;

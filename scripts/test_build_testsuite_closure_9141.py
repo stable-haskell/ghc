@@ -367,6 +367,117 @@ class TextIoClosureTest(unittest.TestCase):
                              closure._stale_batch_units(root))
 
 
+class RtsFlagsCensus9141Test(unittest.TestCase):
+    """RTS.Flags census/marker cases for the planned lowering.
+
+    Regression: stale censuses still pinned the RTS.Flags pair as
+    absent/deferred next to GHC.Stats. Positive (+): exactly the
+    real defining/facade pair is spec'd (exact +2 over the
+    pre-pair census, +1 per unit, +2 expected docs), carrying the
+    ``getGCFlags`` freshness marker, under both producer profiles.
+    Negative (-): GHC.Stats stays separately deferred (alone or
+    paired with the genuine Flags rows), and RTS.Flags modules
+    under the deferred ghc-9.14 unit still offend. Behaviour over
+    ``CLOSURE_SPECS`` / ``expected_unified_docs`` /
+    ``_stale_batch_units`` / the deferred gate; no compiler runs.
+    """
+
+    PAIR = {("base-4.22.0.0", "GHC.RTS.Flags"),
+            ("ghc-internal", "GHC.Internal.RTS.Flags")}
+    ROWS = {
+        ("GHC.Internal.RTS.Flags.jstg.json", "ghc-internal",
+         "libraries/ghc-internal/src", "GHC.Internal.RTS.Flags"),
+        ("GHC.RTS.Flags.jstg.json", "base-4.22.0.0",
+         "libraries/base/src", "GHC.RTS.Flags"),
+    }
+    DOCS = {"GHC.Internal.RTS.Flags.jstg.json", "GHC.RTS.Flags.jstg.json"}
+    STATS = {("base-4.22.0.0", "GHC.Stats"),
+             ("ghc-internal", "GHC.Internal.Stats")}
+
+    # --- regression: exact increase only from the real pair ----------
+    def test_regression_flags_pair_exact_census_increase(self) -> None:
+        specs = closure.CLOSURE_SPECS
+        without = [s for s in specs if (s[1], s[3]) not in self.PAIR]
+        self.assertEqual({s for s in specs if s[3].endswith("RTS.Flags")},
+                         self.ROWS)
+        self.assertEqual(len(specs) - len(without), 2)
+        for unit in ("base-4.22.0.0", "ghc-internal"):
+            with self.subTest(unit=unit):
+                self.assertEqual(
+                    sum(1 for s in specs if s[1] == unit)
+                    - sum(1 for s in without if s[1] == unit), 1)
+        # Defining module precedes its facade; no duplicates.
+        files = [s[0] for s in specs]
+        self.assertLess(files.index("GHC.Internal.RTS.Flags.jstg.json"),
+                        files.index("GHC.RTS.Flags.jstg.json"))
+        self.assertEqual(len(files), len(set(files)))
+        # Expected docs grow by exactly the pair filenames.
+        docs = closure.expected_unified_docs(
+            {"GHC.Internal.Types", "GHC.Internal.CString"})
+        self.assertEqual({d for d in docs if "RTS.Flags" in d}, self.DOCS)
+        self.assertEqual(len(docs), 507)
+        # Both producer profiles map both units exactly.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for bump, base, internal in (
+                    (False, "base-4.22.0.0", "ghc-internal"),
+                    (True, "base-4.22.0.0-1a0f", "ghc-internal")):
+                lib = make_libdir(root / f"v{bump}", bump=bump)
+                unit_map = closure.exact_unit_map(lib)
+                with self.subTest(bump=bump):
+                    self.assertEqual(unit_map["base-4.22.0.0"], base)
+                    self.assertEqual(unit_map["ghc-internal"], internal)
+
+    # --- positive: marker behaviour over synthetic documents ---------
+    def test_positive_flags_marker_trips_stale_unit(self) -> None:
+        markers = closure.OOT_REQUIRED_CONTENT["ghc-internal"]
+        self.assertIn(("GHC.Internal.RTS.Flags.jstg.json",
+                       '"name":"getGCFlags"'), markers)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            grouped: dict[str, list[str]] = {}
+            for filename, marker in markers:
+                grouped.setdefault(filename, []).append(marker)
+            for filename, parts in grouped.items():
+                (root / filename).write_text("\n".join(parts),
+                                             encoding="utf-8")
+            self.assertNotIn("ghc-internal",
+                             closure._stale_batch_units(root))
+            # A stale defining document lacking getGCFlags trips the
+            # whole-unit internal rebuild again.
+            (root / "GHC.Internal.RTS.Flags.jstg.json").write_text(
+                "{}", encoding="utf-8")
+            self.assertIn("ghc-internal",
+                          closure._stale_batch_units(root))
+
+    # --- negative: Stats deferral is separate; misplacement refuses --
+    def test_negative_stats_stays_deferred_and_misplaced_flags(self) -> None:
+        have = {(s[1], s[3]) for s in closure.CLOSURE_SPECS}
+        self.assertTrue(self.PAIR <= have)
+        self.assertTrue(self.PAIR.isdisjoint(
+            closure.DEFERRED_CLOSURE_MODULES))
+        for ident in self.STATS:
+            with self.subTest(stats=ident):
+                self.assertNotIn(ident, have)
+                self.assertIn(ident, closure.DEFERRED_CLOSURE_MODULES)
+                row = (f"{ident[1]}.jstg.json", ident[0], "src", ident[1])
+                self.assertEqual(
+                    closure.deferred_closure_offenders([row]), [row])
+        # Pairing Stats with the genuine Flags rows cannot launder it.
+        stats_row = ("GHC.Stats.jstg.json", "base-4.22.0.0",
+                     "libraries/base/src", "GHC.Stats")
+        self.assertEqual(
+            closure.deferred_closure_offenders(
+                sorted(self.ROWS) + [stats_row]), [stats_row])
+        for module in ("GHC.RTS.Flags", "GHC.Internal.RTS.Flags"):
+            with self.subTest(module=module):
+                row = (f"ghc-9.14_{module}.jstg.json", "ghc-9.14",
+                       "compiler", module)
+                self.assertEqual(
+                    closure.deferred_closure_offenders([row]), [row])
+        self.assertEqual(closure.deferred_closure_offenders(), [])
+
+
 class CompilerSubset914Test(unittest.TestCase):
     """Exact 22-module ghc-9.14 compiler closure subset.
 
@@ -858,9 +969,20 @@ class CompilerSubset914Test(unittest.TestCase):
              ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"foldlWithKey"'),
              ("ghc-9.14_GHC.Data.Word64Map.Internal.jstg.json", '"name":"Nil","ns":"v"'),
              ("ghc-9.14_GHC.Data.Word64Set.Internal.jstg.json", '"name":"Nil","ns":"v"')])
+        gc_exports = frozenset({
+            "getGCFlags", "statsFile", "giveStats", "maxStkSize",
+            "initialStkSize", "stkChunkSize", "stkChunkBufferSize", "maxHeapSize",
+            "minAllocAreaSize", "largeAllocLim", "nurseryChunkSize",
+            "minOldGenSize", "heapSizeSuggestion", "heapSizeSuggestionAuto",
+            "oldGenFactor", "returnDecayFactor", "pcFreeHeap", "generations",
+            "squeezeUpdFrames", "compact", "compactThreshold", "sweep",
+            "ringBell", "idleGCDelayTime", "doIdleGC", "heapBase",
+            "allocLimitGrace", "numa", "numaMask"})
         self.assertEqual(
             closure.SLICED_CLOSURE_SEEDS,
-            {"GHC.Parser.Errors.Types": frozenset(
+            {"GHC.Internal.RTS.Flags": gc_exports,
+             "GHC.RTS.Flags": gc_exports,
+             "GHC.Parser.Errors.Types": frozenset(
                 {"$tcLexErr", "$w$cshowsPrec", "LexNumEscapeRange"}),
              "GHC.Settings.Config": frozenset({"cProjectName"}),
              "GHC.Cmm.Dataflow.Label": frozenset(
