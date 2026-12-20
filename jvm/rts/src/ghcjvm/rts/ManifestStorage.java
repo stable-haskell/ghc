@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.AbstractMap;
 import java.util.AbstractSet;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -25,6 +26,32 @@ import java.util.Set;
 final class ManifestStorage {
   private final Map<String, String> strings = new HashMap<>();
 
+  /**
+   * Note [Manifest row scratch]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The parser checks canonical key order and rejects duplicates before
+   * storing a member. For the first sixteen fields a hash table would
+   * provide no extra validation. Nested objects can interrupt a partially
+   * built row while parsing a value, so each active depth owns one buffer.
+   * Siblings reuse it only after freezeRow copies the occupied prefix or
+   * the parser has promoted the row to a private map. References in the
+   * scratch already belong to the retained graph and die with the parser.
+   */
+  private static final int ROW_FIELDS = 16;
+  private final Object[][] rows = new Object[Json.MAX_MANIFEST_DEPTH][];
+
+  Object[] rowAt(int depth) {
+    int index = depth - 1;
+    if (rows[index] == null) {
+      rows[index] = new Object[2 * ROW_FIELDS];
+    }
+    return rows[index];
+  }
+
+  Map<String, Object> freezeRow(Object[] row, int used) {
+    return Collections.unmodifiableMap(new Row(Arrays.copyOf(row, used)));
+  }
+
   String share(String value) {
     Objects.requireNonNull(value, "ManifestStorage.share: value must not be null");
     if (value.length() > 128) {
@@ -45,11 +72,15 @@ final class ManifestStorage {
     // W304: copy on the wide path too — wrapping the caller's map would
     // let later caller mutations leak into the supposedly frozen row.
     return Collections.unmodifiableMap(
-        fields.size() <= 16 ? new Row(fields) : new LinkedHashMap<>(fields));
+        fields.size() <= ROW_FIELDS ? new Row(fields) : new LinkedHashMap<>(fields));
   }
 
   private static final class Row extends AbstractMap<String, Object> {
     private final Object[] pairs;
+
+    Row(Object[] detached) {
+      pairs = detached;
+    }
 
     Row(Map<String, Object> fields) {
       pairs = new Object[2 * fields.size()];

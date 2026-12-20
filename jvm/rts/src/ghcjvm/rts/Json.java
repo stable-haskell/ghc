@@ -663,12 +663,16 @@ public final class Json {
     private Map<String, Object> object() throws Refused {
       enter();
       pos++;
-      Map<String, Object> m = new LinkedHashMap<>(16);
       if (peek('}')) {
         pos++;
         depth--;
-        return storage == null ? Collections.unmodifiableMap(m) : storage.freeze(m);
+        return storage == null ? Collections.unmodifiableMap(new LinkedHashMap<>()) : Map.of();
       }
+      // See Note [Manifest row scratch]. Only the manifest parser has
+      // bounded depth. Keep the ordinary parser on its original map path.
+      Object[] row = storage == null ? null : storage.rowAt(depth);
+      Map<String, Object> m = row == null ? new LinkedHashMap<>(16) : null;
+      int used = 0;
       String previous = null;
       while (true) {
         if (!peek('"')) {
@@ -686,7 +690,20 @@ public final class Json {
           throw refuse("expected ':'");
         }
         pos++;
-        m.put(key, value());
+        Object member = value();
+        if (m == null && used < row.length) {
+          row[used++] = key;
+          row[used++] = member;
+        } else {
+          if (m == null) {
+            // Promote once. This map is private until the final wrapper.
+            m = new LinkedHashMap<>(32);
+            for (int i = 0; i < used; i += 2) {
+              m.put((String) row[i], row[i + 1]);
+            }
+          }
+          m.put(key, member);
+        }
         // W293: one read serves both separator arms (see array()); pos
         // advances only on a match, keeping the refusal offset exact.
         if (pos >= n) {
@@ -698,7 +715,7 @@ public final class Json {
         } else if (sep == '}') {
           pos++;
           depth--;
-          return storage == null ? Collections.unmodifiableMap(m) : storage.freeze(m);
+          return m == null ? storage.freezeRow(row, used) : Collections.unmodifiableMap(m);
         } else {
           throw refuse("expected ',' or '}'");
         }

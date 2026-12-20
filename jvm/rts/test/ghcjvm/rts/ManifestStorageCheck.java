@@ -69,7 +69,44 @@ public final class ManifestStorageCheck {
     }
     return sb.append('}').toString();
   }
+  private static void rowReuse() throws Exception {
+    // All three siblings use the same depth. Finish a nested value while
+    // the enclosing row is partially full, then overwrite the same slots.
+    String nested = "{\"a\":1,\"b\":" + wideDoc(16) + ",\"c\":2}";
+    String doc = "[" + nested + "," + wideDoc(17) + ",{\"x\":3}]";
+    parity(doc);
+    List<Object> rows = arr(Json.parseManifest(bytes(doc)));
+    Map<String, Object> first = obj(rows.get(0));
+    check("sibling-snapshot", first.size() == 3 && first.get("a").equals(1)
+        && first.get("c").equals(2) && obj(first.get("b")).get("k15").equals(15));
+    immutableMap(first);
+    immutableMap(obj(first.get("b")));
+    immutableMap(obj(rows.get(1)));
+    String deepest = "[".repeat(127) + wideDoc(16) + "]".repeat(127);
+    parity(deepest);
+    // A malformed key must fail at the same offset on either side of
+    // promotion, before the parser attempts to consume the bad value.
+    for (int n : new int[] {16, 17}) {
+      String prefix = wideDoc(n);
+      prefix = prefix.substring(0, prefix.length() - 1);
+      check("duplicate-at-" + n, bothRefuse(bytes(prefix + ",\"k" + (n - 1) + "\":?}"))
+          .contains("duplicate key"));
+      check("unsorted-at-" + n, bothRefuse(bytes(prefix + ",\"a\":?}"))
+          .contains("keys not sorted"));
+    }
+    // A separate parser cache must respect the same limit. A full table
+    // must leave repeated, previously unseen keys unshared as well.
+    StringBuilder full = new StringBuilder("[");
+    for (int i = 0; i < 8192; i++) full.append("\"s").append(i).append("\",");
+    full.append("{\"fresh\":1},{\"fresh\":2}]");
+    List<Object> capped = arr(Json.parseManifest(bytes(full.toString())));
+    String k1 = obj(capped.get(8192)).keySet().iterator().next();
+    String k2 = obj(capped.get(8193)).keySet().iterator().next();
+    check("share-cap-key-miss", k1.equals(k2) && k1 != k2);
+  }
+
   public static void main(String[] args) throws Exception {
+    rowReuse();
     String doc = "{\"a\":[1,true,\"x\",[],{}],\"b\":{\"c\":false,\"d\":0},\"e\":\"x\"}";
     parity(doc);
     Map<String, Object> top = obj(Json.parseManifest(bytes(doc)));
