@@ -1,5 +1,12 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## Temurin normal refresh and next warm run (2026-12-20)
+
+- `e8e64b671` publishes all 10,773 selections at `d2d5fe465` on Darwin 3/4/5. The harness counted 7,824 expected passes, 283 unexpected failures, five unexpected passes, five fragile failures and zero framework failures. Against the 8,860 stock passes the ledger records 7,827 passes, 281 failures and 752 absent. All 34 native-size failures remain visible. Eighteen earlier failures passed. Imported field order changed in `T11167_ambiguous_fixity`, `overloadedrecfldsfail04` and `overloadedrecfldsfail11`.
+- `60ed65468` integrates single-use small Integer multiplication, checked C companions, capability-owned `hs_try_putmvar` and the strict list-fold loop before and after lambda lifting. The last two commits change test fixtures only. On the exact product `698157bd9`, 50/52 selected Temurin cases passed, including `T11983`, `ffi018` and `T15427`. The repeat passed 5/6. `T4114c` failed both times. `T8025` and the imported-field diagnostics need repeatability checks. Keep GraalVM Pixel paused.
+- Linux 9 compared five compiled Suite programs against `d571ae1a8` with eight seeded canaries. Six alternating pairs gave median formatting time ratios of 0.320 on Temurin and 0.283 on GraalVM. Arithmetic was mixed at 0.984 and 1.036. The two-pair byte array and PAP controls were slightly slower. These ratios compare JVM builds. Snapshot #74 is running against native on Darwin 4/5 at `698157bd9`.
+- Scratch under `/private/var/tmp/astra70-f69a7022a` holds `five/total364.log`, `pixel321/ledger381.log`, `r364/test374.log`, `replay366/{delta357,delta378}`, `s74/legs.log` and `wave381/logs/`. The next full failure replay is staged in `replay382`. The HIE candidate `cec8a785c` is under test in `hot/api383`. Do not drop `-single-threaded` on the current threaded JVM RTS.
+
 ## Snapshot #73 and Temurin replay (2026-12-20)
 
 - `19797bad6` publishes Snapshot #73 for `ff6e5a046`. The same 32 warm cells as #72 measured 13.16× native on Temurin (Darwin 5) and 16.69× on GraalVM (Darwin 4), down from 13.45× and 16.76×. The same 35 cold cells measured 35.60× and 43.57×, previously 37.75× and 41.54×. NoFib fast matched 116/118 on each VM. `smallpt` had a golden mismatch and `fannkuch-redux` failed to run. The six receipts, source hashes, seeded canaries, quiet-host checks and rendered provenance passed. The first Temurin warm and GraalVM NoFib runs exceeded the load threshold. Only the complete same-host repeats supplied their timings.
