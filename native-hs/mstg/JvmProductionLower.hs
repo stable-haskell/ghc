@@ -20033,6 +20033,101 @@ ccMathCall ctx env op args reps = do
       MLitArg _ -> refuseGen ("ccmath ccall " ++ label
         ++ " operand is not a " ++ wantRep ++ " carrier: want " ++ wantRep)
 
+-- | The bare label of the unsafe @strerror@ family (see Note
+-- [unsafe strerror via StrerrorOps.strerrorCString]). This one list
+-- is the label recognition for both the 'lowerRtsCall' strerror
+-- clause and the 'strerrorCall' shape check, so the two can
+-- never drift apart. It is deliberately not added to
+-- 'foreignTableSymbols': no checked-C path changes here (see
+-- the dispatch guard).
+strerrorLabels :: [String]
+strerrorLabels = ["strerror"]
+
+-- Note [unsafe strerror via StrerrorOps.strerrorCString]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly @ccall unsafe static \"strerror\"@ (a function;
+-- pinned T14125: @IOErrno UnixReturn -> IO CString@) with
+-- physical result reps (void filtered) exactly @[addr]@ and
+-- exactly one operand behind the erased state token. The
+-- operand must positively carry the pinned @CInt@ lane: a
+-- variable whose recorded formal rep is exactly @int32@, or a
+-- number literal typed exactly @int32@ and in canonical signed
+-- range (via 'wordLitValue'). The bare MSTG label is the whole
+-- recognition: the source header spelling (@\"string.h\"@) is
+-- not consulted and no privileged header is read.
+--
+-- Emission is synchronous (the pinned @unsafe@ spelling: no
+-- async delivery during the call, no parking, no resume frame):
+-- after the pinned @int32@ validation above, the operand on the
+-- long lane is narrowed with @l2i@ (@CL2I@) and passed to the
+-- exact approved static RTS leg
+-- @ghcjvm/rts/StrerrorOps.strerrorCString(I)Lghcjvm/rts/Addr;@,
+-- whose @Addr@ result is left directly as the single reference
+-- for the @[addr]@ result (no cast). There is no boxing, no
+-- @Object[]@, and no generic symbol resolution: this emitter
+-- never routes @strerror@ through @MallocOps.invokeForeign@ or
+-- any other generic FFM downcall plan, and admits no unbounded
+-- writable borrow of the libc static string. The native call,
+-- any errno capture, and the returned @Addr@'s lifetime and
+-- bounding are owned by that RTS leg (implemented separately);
+-- this family only pins the exact call shape. This is a static
+-- call only: no dynamic FunPtr shape is admitted here.
+--
+-- Every other convention, safety, label shape, result rep,
+-- arity, state token, or operand lane (including an unrecorded
+-- variable) refuses here in this family's own name with no
+-- fall-through. A label named by a checked-C binding never
+-- enters this family (see the 'lowerRtsCall' dispatch guard)
+-- and keeps the generic clause's checked handling unchanged.
+strerrorCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+             -> GenM [COp]
+strerrorCall ctx env op args reps = do
+  checkShape
+  checkResultReps
+  case reverse args of
+    token : [operand] | primStateToken env token -> do
+      checkOperand operand
+      operandOps <- lowerWArg ctx env operand
+      pure (operandOps
+          ++ [ CL2I
+             , CInvokeStatic "ghcjvm/rts/StrerrorOps" "strerrorCString"
+                 "(I)Lghcjvm/rts/Addr;" ])
+    token : _ | primStateToken env token -> refuseGen
+      ("strerror ccall arity: want 1 operand behind the state token, saw "
+        ++ show (length args - 1))
+    _ -> refuseGen "strerror ccall missing state token"
+  where
+    label = case op of
+      MForeignStatic _ _ lab _ -> lab
+      _ -> ""
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkShape = case op of
+      MForeignStatic "ccall" "unsafe" lab True
+        | lab `elem` strerrorLabels -> pure ()
+      MForeignStatic conv safety lab isFn -> refuseGen
+        ("strerror ccall " ++ lab ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want ccall unsafe static function \"strerror\"")
+      _ -> refuseGen "strerror ccall: not a static foreign call"
+    checkResultReps
+      | physical == ["addr"] = pure ()
+      | otherwise = refuseGen ("strerror ccall " ++ label
+          ++ " result reps " ++ show physical ++ ": want [addr]")
+    checkOperand arg = case arg of
+      MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+        Just "int32" -> pure ()
+        Just actual -> refuseGen ("strerror ccall " ++ label
+          ++ " operand variable rep " ++ actual ++ ": want int32")
+        Nothing -> refuseGen ("strerror ccall " ++ label
+          ++ " operand variable rep unrecorded: want int32")
+      MLitArg (NumberLit "int32" raw) -> do
+        _ <- liftEither (wordLitValue "int32" raw)
+        pure ()
+      MLitArg (NumberLit typ _) -> refuseGen ("strerror ccall " ++ label
+        ++ " operand literal type " ++ typ ++ ": want int32")
+      MLitArg _ -> refuseGen ("strerror ccall " ++ label
+        ++ " operand is not an int32 carrier: want int32")
+
 -- See Note [Static foreign calls to RTS methods].
 lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
              -> Maybe (GenM [COp])
@@ -20077,6 +20172,17 @@ lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
            Just binding -> ccbSymbol binding == label
            Nothing -> False)
   = Just (ccMathCall ctx env op args reps)
+-- See Note [unsafe strerror via StrerrorOps.strerrorCString]: the
+-- exact bare @strerror@ label routes to its dedicated family
+-- ahead of the generic table. A label named by a checked-C
+-- binding is excluded here and keeps the generic clause's
+-- checked handling unchanged (no checked-C change).
+lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
+  | label `elem` strerrorLabels
+  , not (case mcCheckedC ctx of
+           Just binding -> ccbSymbol binding == label
+           Nothing -> False)
+  = Just (strerrorCall ctx env op args reps)
 lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
   Just $ case reverse args of
     token : rest | primStateToken env token -> selectChecked (reverse rest)

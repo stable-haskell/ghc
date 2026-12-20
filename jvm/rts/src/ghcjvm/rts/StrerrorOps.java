@@ -9,6 +9,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.NoSuchElementException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -318,6 +319,266 @@ public final class StrerrorOps {
 
   private static IllegalStateException downcallFailed(Throwable t) {
     return new IllegalStateException("StrerrorOps downcall failed: strerror_r: " + t, t);
+  }
+
+  // ---------------------------------------------------------------
+  // Unsafe strerror row: bounded private snapshot of the libc text.
+  // ---------------------------------------------------------------
+
+  /**
+   * Hard cap on one unsafe-{@code strerror} snapshot, NUL included.
+   * C-locale messages on both pinned profiles (including the
+   * {@code "Unknown error: N"} / {@code "Unknown error N"} forms for
+   * arbitrary host errnos) are a few hundred bytes at most; 4096 is
+   * generous headroom while keeping the scan strictly bounded.
+   */
+  static final int STRERROR_CSTRING_MAX_BYTES = 4096;
+
+  private static final Object STRERROR_BIND_LOCK = new Object();
+  private static volatile MethodHandle STRERROR_BOUND = null;
+
+  /**
+   * The unsafe {@code char *strerror(int errnum)} leg: one downcall
+   * into the already-bound frozen libc, then an immediate bounded
+   * byte-exact snapshot of the returned text into private read-only
+   * storage.
+   *
+   * <p>Hazard replaced: the generic {@code int32->addr} downcall
+   * exposed libc's process-lifetime static buffer itself as a
+   * writable, {@code Long.MAX_VALUE}-span borrowed segment — guest
+   * stores could fault or corrupt libc storage, the span was
+   * unbounded, and a later {@code strerror} call (unknown errnos
+   * format into a reusable static buffer) could silently overwrite
+   * an earlier result. This leg never exposes that memory: the
+   * bytes (NUL included, no charset decode/re-encode) are copied
+   * into a fresh {@link NativeSegment#readOnlyCString} owner before
+   * returning, so each result is independent, read-only, and
+   * exactly {@code strlen + 1} bytes.
+   *
+   * <p>Resolution reuses only the trusted pinned binding: the
+   * {@code strerror_r} handle is bound first (frozen absolute libc
+   * candidates via {@link PosixLibcLookup}, full self-checks), and
+   * {@code strerror} is then resolved in that same bound library —
+   * no additional libraries, no loader search, no arbitrary
+   * symbols, no user-shadowable lookup. Binding additionally
+   * cross-checks this symbol's bytes against the checked XSI leg
+   * for ENOENT and EEXIST, so a wrong-profile symbol refuses the
+   * binding instead of serving text.
+   *
+   * <p>The libc buffer is process-lifetime shared storage: unknown
+   * errnos are formatted into a reusable static buffer, so the
+   * downcall and the snapshot copy are serialized as one operation
+   * under {@code STRERROR_BIND_LOCK} (the existing private bind lock,
+   * reentered by the bind-time self-check). Without that pairing a
+   * concurrent call on another capability thread could overwrite
+   * the buffer mid-copy and yield the other caller's text or a
+   * hybrid. The snapshot-to-private-storage step runs after the
+   * lock is released; the per-thread RTS errno cell is saved before
+   * and restored after (outside the lock): libc may set the C
+   * {@code errno} (EINVAL) for unknown errnos, but that never leaks
+   * into {@link DeviceErrno}. Real host unknown errnos succeed with
+   * libc's own text. A null return, a missing terminator within
+   * {@link #STRERROR_CSTRING_MAX_BYTES}, or a non-NATIVE result
+   * refuses fail-closed with no fabricated text.
+   *
+   * @param errnum platform errno value (any int; unknown values use
+   *     libc's own formatting)
+   * @return a NATIVE {@link Addr} at offset 0 of a fresh read-only
+   *     snapshot holding the message bytes plus the terminating NUL
+   */
+  @SuppressWarnings("restricted")
+  public static Addr strerrorCString(int errnum) {
+    int savedErrno = DeviceErrno.get();
+    try {
+      MethodHandle h = strerrorHandle();
+      final byte[] bytes;
+      // Serialize downcall + snapshot as one operation: libc's
+      // buffer backs the returned pointer and a concurrent
+      // unknown-errno call would overwrite it mid-copy. The
+      // snapshot bytes are a private copy once this block exits.
+      synchronized (STRERROR_BIND_LOCK) {
+        MemorySegment ptr;
+        try {
+          ptr = (MemorySegment) h.invokeExact(errnum);
+        } catch (Throwable t) {
+          throw new IllegalStateException(
+              "StrerrorOps downcall failed: strerror: " + t, t);
+        }
+        bytes = snapshotCStringBytes(scanView(ptr), STRERROR_CSTRING_MAX_BYTES);
+      }
+      Addr result = NativeSegment.readOnlyCString(bytes).addr(0);
+      if (result.profile() != Addr.Profile.NATIVE) {
+        throw new IllegalStateException(
+            "REFUSED: StrerrorOps strerrorCString result is not NATIVE");
+      }
+      return result;
+    } finally {
+      DeviceErrno.set(savedErrno);
+    }
+  }
+
+  /**
+   * The bound libc returns a NUL-terminated string, but a plain ADDRESS
+   * result has a zero-byte view. Keep this bounded view inside the copy
+   * and stop at the first terminator. Never pass it to guest code.
+   */
+  @SuppressWarnings("restricted")
+  private static MemorySegment scanView(MemorySegment ptr) {
+    if (ptr != null
+        && !ptr.equals(MemorySegment.NULL)
+        && ptr.byteSize() == 0L
+        && ptr.address() != 0L) {
+      return ptr.reinterpret(STRERROR_CSTRING_MAX_BYTES);
+    }
+    return ptr;
+  }
+
+  /**
+   * Bounded byte-exact snapshot of a NUL-terminated string: copies
+   * {@code [0, nul]} (terminator included) from {@code ptr} with no
+   * charset decode/re-encode. The scan never exceeds
+   * {@code min(bound, ptr.byteSize())}, so a finite segment is never
+   * read past its own end and an unbounded external segment is
+   * still capped by {@code bound}. Package-visible for hermetic
+   * boundary checks on finite arena segments (no arbitrary
+   * pointers, no dangerous access).
+   *
+   * @throws IllegalStateException {@code REFUSED} on a null/NULL
+   *     segment, an out-of-range bound, or no terminator within the
+   *     bound
+   */
+  static byte[] snapshotCStringBytes(MemorySegment ptr, long bound) {
+    if (ptr == null || ptr.equals(MemorySegment.NULL)) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerrorCString null result segment");
+    }
+    if (bound < 1L || bound > STRERROR_CSTRING_MAX_BYTES) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerrorCString bound " + bound + " outside 1.."
+              + STRERROR_CSTRING_MAX_BYTES);
+    }
+    long limit = Math.min(bound, ptr.byteSize());
+    if (limit < 1L) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerrorCString unterminated within bound " + bound);
+    }
+    byte[] buf = new byte[(int) limit];
+    for (int i = 0; i < buf.length; i++) {
+      byte b = ptr.get(ValueLayout.JAVA_BYTE, i);
+      buf[i] = b;
+      if (b == 0) {
+        return i + 1 == buf.length ? buf : Arrays.copyOf(buf, i + 1);
+      }
+    }
+    throw new IllegalStateException(
+        "REFUSED: StrerrorOps strerrorCString unterminated within bound " + bound);
+  }
+
+  /** Checked XSI bytes for one errnum, for the strerror cross-check. */
+  private static byte[] strerrorRBytesForCheck(int errnum) {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment probe = arena.allocate(512, 1);
+      probe.fill((byte) 0xA5);
+      int rc = (int) handle().invokeExact(errnum, probe, 512L);
+      if (rc != 0) {
+        throw new IllegalStateException(
+            "REFUSED: StrerrorOps strerror cross-check: strerror_r(" + errnum
+                + ") returned " + rc);
+      }
+      byte[] buf = new byte[512];
+      for (int i = 0; i < buf.length; i++) {
+        byte b = probe.get(ValueLayout.JAVA_BYTE, i);
+        buf[i] = b;
+        if (b == 0) {
+          return Arrays.copyOf(buf, i + 1);
+        }
+      }
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerror cross-check: strerror_r(" + errnum
+              + ") unterminated");
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerror cross-check failed: " + t, t);
+    }
+  }
+
+  /**
+   * The {@code strerror} handle in the bound frozen libc. Binding
+   * the XSI leg first (see {@link #handle()}) makes {@link #BOUND_LIBRARY}
+   * the one pinned, self-checked provider; this symbol is resolved
+   * only there and cross-checked byte-for-byte against that leg.
+   */
+  @SuppressWarnings("restricted")
+  private static MethodHandle strerrorHandle() {
+    MethodHandle h = STRERROR_BOUND;
+    if (h != null) {
+      return h;
+    }
+    synchronized (STRERROR_BIND_LOCK) {
+      h = STRERROR_BOUND;
+      if (h == null) {
+        requireNativeAccess();
+        handle();
+        String library = BOUND_LIBRARY;
+        Linker linker = Linker.nativeLinker();
+        FunctionDescriptor desc =
+            FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
+        MethodHandle bound;
+        try {
+          SymbolLookup lookup = SymbolLookup.libraryLookup(library, Arena.global());
+          bound = linker.downcallHandle(lookup.findOrThrow("strerror"), desc);
+        } catch (Throwable t) {
+          throw new IllegalStateException(
+              "REFUSED: StrerrorOps strerror resolution failed in bound libc "
+                  + library + ": " + t, t);
+        }
+        strerrorSelfCheck(bound);
+        STRERROR_BOUND = bound;
+        h = bound;
+      }
+      return h;
+    }
+  }
+
+  /**
+   * Cross-check {@code strerror} against the checked XSI leg (ENOENT, EEXIST).
+   * Every {@code strerror} downcall-plus-snapshot pair runs under
+   * {@code STRERROR_BIND_LOCK}, exactly like the serving path (the
+   * bind caller already holds it, so this reenters): no concurrent
+   * serving call can overwrite libc's shared buffer between a
+   * self-check downcall and its snapshot.
+   */
+  @SuppressWarnings("restricted")
+  private static void strerrorSelfCheck(MethodHandle h) {
+    try {
+      synchronized (STRERROR_BIND_LOCK) {
+        for (int errnum : new int[] {2, EEXIST}) {
+          MemorySegment ptr = (MemorySegment) h.invokeExact(errnum);
+          byte[] viaStrerror =
+              snapshotCStringBytes(scanView(ptr), STRERROR_CSTRING_MAX_BYTES);
+          byte[] viaStrerrorR = strerrorRBytesForCheck(errnum);
+          if (!Arrays.equals(viaStrerror, viaStrerrorR)) {
+            throw new IllegalStateException(
+                "REFUSED: StrerrorOps strerror check: strerror(" + errnum
+                    + ") disagrees with strerror_r");
+          }
+        }
+        MemorySegment unknown = (MemorySegment) h.invokeExact(0x3FFF_FFFF);
+        byte[] unknownBytes =
+            snapshotCStringBytes(scanView(unknown), STRERROR_CSTRING_MAX_BYTES);
+        if (unknownBytes.length < 2 || unknownBytes[unknownBytes.length - 1] != 0) {
+          throw new IllegalStateException(
+              "REFUSED: StrerrorOps strerror check: unknown-errno text malformed");
+        }
+      }
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw new IllegalStateException(
+          "REFUSED: StrerrorOps strerror self-check failed: " + t, t);
+    }
   }
 
   /** The exact shim ellipsis rule on the libc return. */
