@@ -6730,6 +6730,22 @@ integerTrialHit =
   [ CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
   , CPushLong 1, CLSub, CPutField "ghcjvm/rts/Fiber" "fuel" "J" ]
 
+-- | Two-debit sibling of 'integerTrialGate' for the scalar chain:
+-- both logical operations debit only at the final hit, so the gate
+-- must prove room for BOTH debits up front (@fuel >= 2@, i.e. decline
+-- at @fuel <= 1@).  'integerTrialGate' (@fuel > 0@) admitted
+-- @fuel == 1@ at each of the two chain gates and the deferred pair
+-- of hits underflowed fuel to @-1@.  Between the two gates nothing
+-- debits fuel: the admitted operands are plain slot loads, the
+-- projection is read-only, and the allocation charges touch only
+-- the allocation counter (see Note [Scalar IS integer chain
+-- without intermediate boxes]), so a pass here still leaves
+-- @fuel >= 2@ at the hits and neither debit can underflow.
+integerTrialGate2 :: String -> [COp]
+integerTrialGate2 decline =
+  [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+  , CPushLong 1, CLCmp, CIfLe decline ] ++ pureRecPoll decline
+
 -- | The @$direct@ trial for the fast decimal worker (see the Note
 -- above): gate poll, one @BigNatOps.cshowsPrec2@ call over the
 -- parameter slots, @RETURN@ on success (the worker already wrote
@@ -13141,6 +13157,7 @@ tryRecursiveJoin ctx noEsc env envR binder rhs cb body res =
 
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False _ [binding] body res
+  | Just emit <- scalarChainLet ctx env binding body res = emit
   | Just emit <- scalarMulLet ctx env binding body res = emit
 lowerLetTail ctx env False noEsc binds body res = do
   (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
@@ -26548,6 +26565,260 @@ scalarMulLet ctx env (MstgBind b (MConRhs _ con [MVarArg x] _)) body res
              , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess"
                  "(Lghcjvm/rts/Fiber;J)V" ] ++ ops)
 scalarMulLet _ _ _ _ _ = Nothing
+
+-- Note [Scalar IS integer chain without intermediate boxes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Generalisation of Note [Scalar IS elimination] from one multiply
+-- to a straight-line chain of two pinned binary @Integer@ workers
+-- over register ops (@ADD@\/@SUB@\/@XOR@\/@AND@\/@OR@ only): in
+-- @let t = IS x# in case op1 t y of r1 -> case op2 r1 z of r2 -> e@
+-- (either operand order at each op, each case a single default arm
+-- binding a @lifted@ result, @t@ and @r1@ otherwise unused) the
+-- @IS@ box and the intermediate result box can both die.  The word
+-- is evaluated once and charged at the let exactly as in
+-- 'scalarMulLet'; each other operand is admitted only when
+-- 'BigNatOps.unwrapEvaluatedCon' (the same read-only projection the
+-- binary RTS entry performs first) yields a @Con@ whose info is the
+-- pinned @IS@ info, giving its raw long word.  @XOR@\/@AND@\/@OR@
+-- are total on longs; @ADD@\/@SUB@ carry the exact signed-overflow
+-- predicates of 'IntegerFastOps.evalBinarySmall' and decline on
+-- overflow, where the wide result belongs to the fallback.  Every
+-- decline (gate, non-@IS@ or unevaluated operand, overflow) jumps
+-- to the untouched body with the @IS@ box reconstructed uncharged,
+-- before any fuel debit or intermediate charge, preserving forcing
+-- order, @DivideByZero@ shapes (never admitted here) and lazy
+-- semantics.  On a hit both logical operations pay their fuel
+-- debit and the intermediate @IS@ charge, and the final result is
+-- boxed once through 'BigNatOps.boxIS' -- the canonical pack,
+-- shared small-value cache and charge the binary entry would have
+-- produced -- then @e@ runs with the final binder bound to that
+-- box.  Admission is by the pinned worker classification of
+-- 'integerFastPlan' plus the shape above; no program-specific
+-- identity is consulted.
+--
+-- Fuel and charge discipline (both gates are 'integerTrialGate2',
+-- @fuel >= 2@ plus 'pureRecPoll', never the one-debit gate): the
+-- two hits are deferred to the end, so each gate must prove room
+-- for both debits before any hit can fire; nothing between the
+-- gates debits fuel (plain @LRParam@/@LRJava@ slot loads only --
+-- a speculative @Pap@ build or refusal from 'lowerRArg' is
+-- compile-time excluded -- read-only projection, local overflow
+-- arithmetic), so @fuel >= 2@ at the second gate still covers
+-- both deferred debits and fuel never underflows.  The let charge
+-- and the deferred intermediate charge are
+-- 'AllocationCharge.chargeAfterSuccess' calls: by that class's
+-- contract they are one counter RMW that never throws (beyond a
+-- null fiber, which frame slot 1 cannot be), yields, parks, or
+-- trips a limit synchronously, and limit delivery lives only at
+-- dispatcher safe points; the intermediate charge is in fact
+-- deferred past both hits, so it cannot bounce, poll the debugger,
+-- or interpose between the ops at all.  The three charges match
+-- the three logical boxes exactly: the let box, the intermediate
+-- (this deferred charge, the same @chargeBytes@ 'BigNatOps.boxIS'
+-- charges internally on both its cache-hit and miss legs), and
+-- the final box inside 'boxIS'.  The carrier read mirrors
+-- 'IntegerFastOps.obsOf': pinned @IS@ info alone never suffices --
+-- the @Con@ must also be a @Con.W1@ (@instanceof@, declining to
+-- the slow body otherwise), so a malformed carrier with the right
+-- info declines instead of faulting on the cast.  All six chain
+-- identities (@box@, the word variable, both case binders, both
+-- other operands) are pairwise disjoint by 'locKey'; in
+-- particular @box `op` box@ and @r1 `op` r1@ never enter.
+
+-- | Split a saturated binary application around its designated
+-- operand: @(other, swapped)@ where @swapped@ records the
+-- designated operand in second position.
+scalarChainOperand :: MstgIdent -> [MstgArg] -> Maybe (MstgIdent, Bool)
+scalarChainOperand wanted [MVarArg a, MVarArg b]
+  | locKey a == locKey wanted, locKey b /= locKey wanted = Just (b, False)
+  | locKey b == locKey wanted, locKey a /= locKey wanted = Just (a, True)
+scalarChainOperand _ _ = Nothing
+
+-- | The straight-line chain shape of Note [Scalar IS integer chain
+-- without intermediate boxes]: @(fun1, other1, midBinder, swapped1,
+-- fun2, other2, finalBinder, swapped2, escape)@.
+scalarChainShape :: MstgIdent -> MstgExpr
+                 -> Maybe (MstgIdent, MstgIdent, MstgBinder, Bool
+                          , MstgIdent, MstgIdent, MstgBinder, Bool
+                          , MstgExpr)
+scalarChainShape box (MCase (MApp fun1 args1) midB ty1
+                       [MstgAlt MDefaultAlt []
+                         (MCase (MApp fun2 args2) finB ty2
+                           [MstgAlt MDefaultAlt [] escape])])
+  | referenceCase ty1
+  , referenceCase ty2
+  , map repSpelling (binderReps midB) == ["lifted"]
+  , map repSpelling (binderReps finB) == ["lifted"] = do
+      (o1, sw1) <- scalarChainOperand box args1
+      (o2, sw2) <- scalarChainOperand (binderIdent midB) args2
+      pure (fun1, o1, midB, sw1, fun2, o2, finB, sw2, escape)
+  | otherwise = Nothing
+  where
+    referenceCase (MAlgAlt _) = True
+    referenceCase MPolyAlt = True
+    referenceCase (MPrimAlt _) = False
+    referenceCase (MMultiAlt _) = False
+scalarChainShape _ _ = Nothing
+
+-- | Register chain of Note [Scalar IS integer chain without
+-- intermediate boxes] over the 'scalarMulLet' admission evidence.
+-- Only the two classified pinned workers at ADD\/SUB\/XOR\/AND\/OR
+-- opcodes reach the register leg; every other shape declines to
+-- 'scalarMulLet' and the ordinary lowering, untouched.
+scalarChainLet :: MCtx -> LEnv -> MstgBind -> MstgExpr -> ResShape
+               -> Maybe (GenM [COp])
+scalarChainLet ctx env (MstgBind b (MConRhs _ con [MVarArg x] _)) body res
+  | con == showIsIdent
+  , isLocalIdent box, box /= x
+  , map repSpelling (binderReps b) == ["lifted"]
+  , lookup (locKey x) (leFormalReps env) == Just "int"
+  , Just wordLoc <- lookup (locKey x) (leLocs env)
+  , wordOperand wordLoc
+  , res == ResR
+  , Just (fun1, o1, midB, sw1, fun2, o2, finB, sw2, escape)
+      <- scalarChainShape box body
+  , Just (op1, isIx, _, _, _, _) <- integerFastPlan ctx env fun1
+      (if sw1 then [MVarArg o1, MVarArg box]
+              else [MVarArg box, MVarArg o1]) ResR
+  , Just (op2, _, _, _, _, _) <- integerFastPlan ctx env fun2
+      (if sw2 then [MVarArg o2, MVarArg (binderIdent midB)]
+              else [MVarArg (binderIdent midB), MVarArg o2]) ResR
+  , Just rop1 <- regOpOf op1, Just rop2 <- regOpOf op2
+  , simpleEscape escape
+  , Set.size (Set.fromList (map locKey
+      [box, x, binderIdent midB, binderIdent finB, o1, o2])) == 6
+  , refOperand o1, refOperand o2
+  , Set.notMember box (freeVarsExprStrict escape)
+  , Set.notMember (binderIdent midB) (freeVarsExprStrict escape)
+  = Just $ do
+      xOps <- lowerWArg ctx env (MVarArg x)
+      scalar <- freshSlot SLong
+      o1Ref <- freshSlot SRef
+      o1Con <- freshSlot SRef
+      o1Word <- freshSlot SLong
+      o2Ref <- freshSlot SRef
+      o2Con <- freshSlot SRef
+      o2Word <- freshSlot SLong
+      tmp <- freshSlot SLong
+      resL <- freshSlot SLong
+      cmp1 <- freshSlot SInt
+      cmp2 <- freshSlot SInt
+      boxed <- freshSlot SRef
+      out <- freshSlot SRef
+      slow <- freshLabel "intchainSlow"
+      fine1 <- freshLabel "intchainOk1"
+      fine2 <- freshLabel "intchainOk2"
+      o1Ops <- lowerRArg ctx env (MVarArg o1)
+      o2Ops <- lowerRArg ctx env (MVarArg o2)
+      fallback <- lowerTail ctx (extendEnv [(box, LRJava boxed)] env)
+                    body res
+      escapeOps <- lowerTail ctx
+                     (extendEnv [(binderIdent finB, LRJava out)] env)
+                     escape res
+      let isInfo = loadCons ctx isIx
+          unboxIS refS conS wordS =
+            [ CLoadRef refS
+            , CInvokeStatic "ghcjvm/rts/BigNatOps" "unwrapEvaluatedCon"
+                "(Ljava/lang/Object;)Lghcjvm/rts/Con;"
+            , CStoreRef conS, CLoadRef conS, CIfNull slow
+            , CLoadRef conS
+            , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;" ]
+            ++ isInfo
+            ++ [ CIfAcmpNe slow, CLoadRef conS
+               , CInstanceOf "ghcjvm/rts/Con$W1", CIfEq slow
+               , CLoadRef conS
+               , CCheckCast "ghcjvm/rts/Con$W1"
+               , CGetField "ghcjvm/rts/Con$W1" "w0" "J"
+               , CStoreLong wordS ]
+          ovfOk op l r dst cmpS fine
+            | op == 0 = ovfExpr l dst r dst cmpS fine
+            | op == 1 = ovfExpr l r l dst cmpS fine
+            | otherwise = []
+          ovfExpr va vb vc vd cmpS fine =
+            [ CLoadLong va, CLoadLong vb, CLXor
+            , CLoadLong vc, CLoadLong vd, CLXor, CLAnd
+            , CPushLong 0, CLCmp, CStoreInt cmpS
+            , CLoadInt cmpS, CIfEq fine
+            , CLoadInt cmpS, CIfGt fine
+            , CGoTo slow, CLabel fine ]
+          chargeIS =
+            [ CLoadRef 1 ] ++ isInfo
+            ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+               , CInvokeStatic "ghcjvm/rts/AllocationCharge"
+                   "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" ]
+          (l1, r1) = if sw1 then (o1Word, scalar) else (scalar, o1Word)
+          (l2, r2) = if sw2 then (o2Word, tmp) else (tmp, o2Word)
+      pure (xOps ++ [CStoreLong scalar] ++ chargeIS
+        ++ o1Ops ++ [CStoreRef o1Ref]
+        ++ integerTrialGate2 slow ++ unboxIS o1Ref o1Con o1Word
+        ++ [CLoadLong l1, CLoadLong r1, rop1, CStoreLong tmp]
+        ++ ovfOk op1 l1 r1 tmp cmp1 fine1
+        ++ o2Ops ++ [CStoreRef o2Ref]
+        ++ integerTrialGate2 slow ++ unboxIS o2Ref o2Con o2Word
+        ++ [CLoadLong l2, CLoadLong r2, rop2, CStoreLong resL]
+        ++ ovfOk op2 l2 r2 resL cmp2 fine2
+        ++ integerTrialHit ++ integerTrialHit ++ chargeIS
+        ++ [CLoadRef 1, CLoadLong resL] ++ isInfo
+        ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps" "boxIS"
+               "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Info;)Lghcjvm/rts/Con;"
+           , CStoreRef out ]
+        ++ escapeOps
+        ++ [CLabel slow, CNew "ghcjvm/rts/Con$W1", CDup] ++ isInfo
+        ++ [ CLoadLong scalar
+           , CInvokeSpecial "ghcjvm/rts/Con$W1" "<init>"
+               "(Lghcjvm/rts/Info;J)V"
+           , CStoreRef boxed ]
+        ++ fallback)
+  where
+    box = binderIdent b
+    wordOperand (LWParam _) = True
+    wordOperand (LWField _ _) = True
+    wordOperand (LWExpr _) = True
+    wordOperand _ = False
+    -- Speculative loads must be effect-free: only a lexical ref
+    -- slot (@LRParam@/@LRJava@, one plain load) may enter the
+    -- trial.  A function-valued or unbound other operand would
+    -- make 'lowerRArg' build a @Pap@ (an allocation the untouched
+    -- body also performs, but only on the path that reaches the
+    -- call) or refuse the module; neither may happen speculatively
+    -- before a decline that re-runs the body.
+    refOperand v = case lookup (locKey v) (leLocs env) of
+      Just (LRParam _) -> True
+      Just (LRJava _) -> True
+      _ -> False
+    -- Total register-op lookup: an unlisted opcode declines in
+    -- the guards instead of falling through to a default march.
+    regOpOf op = lookup op [(0, CLAdd), (1, CLSub), (3, CLXor), (4, CLAnd), (5, CLOr)]
+    -- Bounded lowering: the hit leg lowers the escape once and
+    -- the decline leg re-lowers the whole body (escape included),
+    -- so an escape containing another admitted chain would
+    -- duplicate its lowering at every nesting level.  Admit only
+    -- an application or a plain variable result, whose arguments
+    -- carry no sub-expression that could hide a second chain;
+    -- every other escape shape declines to the untouched body.
+    simpleEscape esc = case esc of
+      MApp _ _ -> True
+      MVar _ -> True
+      MLit _ -> False
+      MCon _ _ -> False
+      MOp _ _ _ _ -> False
+      MCase _ _ _ _ -> False
+      MLet _ _ _ -> False
+      MLetNoEscape _ _ _ -> False
+      MTick _ _ -> False
+      MDirectCall _ _ _ -> False
+      MPureRecCall _ _ _ _ -> False
+      MUnboxedReturn _ _ -> False
+      MAllocCon _ _ _ -> False
+      MAllocSelector _ _ _ -> False
+      MSpeculativeEval _ _ _ -> False
+      MRegionVirtualCon _ _ -> False
+      MTmcLoop _ _ _ _ _ _ -> False
+      MManagedSlice _ _ _ -> False
+      MSimdCountedLoop _ _ _ _ -> False
+      MMakeHaskellWeak _ _ _ -> False
+      MChargeBytes _ _ -> False
+scalarChainLet _ _ _ _ _ = Nothing
 
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTailGeneral :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
