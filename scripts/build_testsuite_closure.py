@@ -36,6 +36,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 # Note [B3 Python Tooling Perf]
 # Linearized hot paths (no CLI, schema, checksum, or refusal change):
@@ -1501,13 +1502,72 @@ SLICED_CLOSURE_SEEDS: dict[str, frozenset[str]] = {
 }
 
 
+# Note [Binder identity in closure slices]: a printed binder name is not an
+# identity. Producer documents define distinct top-level binds under
+# one printed name -- ``occNameFS`` as the ``ns=f``/``parent=OccName``
+# field and as the ``ns=v`` function (GHC.Types.Name.Occurrence), and
+# ``$lp``/``$l$wloop`` at ``ord`` 0/1/2 (GHC.Utils.Binary).
+# Slicing by name alone aliased those binds and refused both
+# documents. Identity is therefore the full
+# ``(unit, module, entity, name, ns, parent, ord)`` tuple; a field
+# absent on either side is a wildcard so legacy documents carrying
+# only ``(entity, module, name)`` keep resolving exactly as before.
+class _Ident(NamedTuple):
+    unit: str | None
+    module: str | None
+    entity: str
+    name: str
+    ns: str | None
+    parent: str | None
+    ord: int | None
+
+
+def _ident_key(ident: object) -> _Ident | None:
+    """Full identity tuple of an ident dict, or ``None`` if malformed.
+
+    ``entity``/``name`` must be non-empty strings; ``unit``/``module``/
+    ``ns``/``parent``, when present, must be strings and ``ord``, when
+    present, a non-bool ``int``. Absent fields stay ``None`` (legacy
+    wildcard, see Note [Binder identity in closure slices]).
+    """
+    if not isinstance(ident, dict):
+        return None
+    entity = ident.get("entity")
+    name = ident.get("name")
+    if not isinstance(entity, str) or not entity \
+            or not isinstance(name, str) or not name:
+        return None
+    for field in ("unit", "module", "ns", "parent"):
+        value = ident.get(field)
+        if value is not None and not isinstance(value, str):
+            return None
+    ord_value = ident.get("ord")
+    if ord_value is not None \
+            and (not isinstance(ord_value, int)
+                 or isinstance(ord_value, bool)):
+        return None
+    return _Ident(*(ident.get(field) for field in _Ident._fields))
+
+
+def _ident_compatible(ref_key: _Ident, node_key: _Ident) -> bool:
+    """True iff every field present on both sides agrees."""
+    return all(ref is None or node is None or ref == node
+               for ref, node in zip(ref_key, node_key))
+
+
 def _collect_ref_idents(obj: object, out: set) -> None:
-    """Collect ``(unit, module, entity, name)`` idents occurring in JSON."""
+    """Collect full identity keys occurring in JSON.
+
+    A dict carrying an ``entity`` key is an ident reference: it
+    contributes its ``_ident_key``, or ``None`` when malformed
+    (non-string/empty ``entity`` or ``name``, a mistyped optional
+    field), so callers that must fail closed can refuse on its
+    presence instead of silently ignoring the reference. Dicts
+    without ``entity`` are ordinary data, never references.
+    """
     if isinstance(obj, dict):
-        entity = obj.get("entity")
-        name = obj.get("name")
-        if isinstance(entity, str) and isinstance(name, str):
-            out.add((obj.get("unit"), obj.get("module"), entity, name))
+        if "entity" in obj:
+            out.add(_ident_key(obj))
         for value in obj.values():
             _collect_ref_idents(value, out)
     elif isinstance(obj, list):
@@ -1515,30 +1575,29 @@ def _collect_ref_idents(obj: object, out: set) -> None:
             _collect_ref_idents(value, out)
 
 
-def _binder_name(binder: object) -> str | None:
-    """Top-level binder name of a bind/string group entry, else None."""
+def _binder_key(binder: object) -> _Ident | None:
+    """Full identity key of a top-level binder, else ``None``."""
     if not isinstance(binder, dict):
         return None
-    ident = binder.get("id")
-    if not isinstance(ident, dict):
-        return None
-    name = ident.get("name")
-    return name if isinstance(name, str) and name else None
+    return _ident_key(binder.get("id"))
 
 
 def _slice_reachable_bindings(doc: object,
                               seeds: frozenset[str]) -> dict | None:
     """Prune a producer document to binds reachable from ``seeds``.
 
-    Bind and ``string`` groups are the nodes; a bind's outgoing
-    edges are the same-module ``binding`` idents in its RHS. Kept
-    bind objects are the producer's own, verbatim and in document
-    order; ``constructors``/``tycons``/``interface`` pass through
-    unchanged (kept case splits need the constructor rows), and
-    ``externals`` is pruned to foreign idents the kept binds
-    actually reference. Returns ``None`` (fail closed) on a
-    malformed document, a duplicate top-level binder name, or a
-    seed the document does not define.
+    Bind and ``string`` groups are the nodes, keyed by full identity
+    (Note [Binder identity in closure slices]); a bind's outgoing edges are
+    the same-module ``binding`` idents in its RHS that resolve to
+    exactly one node. Kept bind objects are the producer's own,
+    verbatim and in document order; ``constructors``/``tycons``/
+    ``interface`` pass through unchanged (kept case splits need the
+    constructor rows), and ``externals`` is pruned to foreign idents
+    the kept binds actually reference. Returns ``None`` (fail
+    closed) on a malformed document or ident, a duplicate full
+    top-level identity, a seed name the document does not define
+    exactly once, or a same-module reference compatible with more
+    than one node.
     """
     if not isinstance(doc, dict):
         return None
@@ -1546,12 +1605,16 @@ def _slice_reachable_bindings(doc: object,
     if not isinstance(mod, dict):
         return None
     mod_name = mod.get("name")
+    mod_unit = mod.get("unit")
+    if mod_unit is not None and not isinstance(mod_unit, str):
+        return None
     bindings = doc.get("bindings")
     if not isinstance(mod_name, str) or not mod_name \
             or not isinstance(bindings, list):
         return None
-    # name -> (kind, bind-or-None); string groups carry one binder.
-    nodes: dict[str, tuple[str, dict | None]] = {}
+    # String groups have a binder and no outgoing edges.
+    nodes: dict[_Ident, dict | None] = {}
+    by_name: dict[str, list[_Ident]] = {}
     for group in bindings:
         if not isinstance(group, dict):
             return None
@@ -1563,49 +1626,68 @@ def _slice_reachable_bindings(doc: object,
             for bind in binds:
                 if not isinstance(bind, dict):
                     return None
-                name = _binder_name(bind.get("binder"))
-                if name is None or name in nodes:
+                key = _binder_key(bind.get("binder"))
+                if key is None or key in nodes:
                     return None
-                nodes[name] = ("bind", bind)
+                nodes[key] = bind
+                by_name.setdefault(key.name, []).append(key)
         elif kind == "string":
-            name = _binder_name(group.get("binder"))
-            if name is None or name in nodes:
+            key = _binder_key(group.get("binder"))
+            if key is None or key in nodes:
                 return None
-            nodes[name] = ("string", None)
+            nodes[key] = None
+            by_name.setdefault(key.name, []).append(key)
         else:
             return None
-    if not seeds or not seeds.issubset(nodes):
+    if not seeds:
         return None
-    kept: set[str] = set(seeds)
-    work = list(seeds)
-    foreign: set[tuple[str, str]] = set()
+    kept: set[_Ident] = set()
+    for seed in seeds:
+        candidates = by_name.get(seed) if isinstance(seed, str) else None
+        if not candidates or len(candidates) != 1:
+            return None
+        kept.add(candidates[0])
+    work = list(kept)
+    foreign: dict[tuple[str, str], set[_Ident]] = {}
     while work:
-        name = work.pop()
-        _kind, bind = nodes[name]
+        bind = nodes[work.pop()]
         if bind is None:
             continue
         refs: set = set()
         _collect_ref_idents(bind.get("rhs"), refs)
-        for _unit, ref_mod, entity, ref_name in refs:
-            if not isinstance(ref_mod, str):
+        if None in refs:
+            return None
+        for ref_key in refs:
+            if ref_key.module is None:
                 continue
-            if ref_mod == mod_name:
-                if entity == "binding" and ref_name in nodes \
-                        and ref_name not in kept:
-                    kept.add(ref_name)
-                    work.append(ref_name)
-            else:
-                foreign.add((ref_mod, ref_name))
+            if ref_key.module != mod_name or (
+                    ref_key.unit is not None and mod_unit is not None
+                    and ref_key.unit != mod_unit):
+                foreign.setdefault((ref_key.entity, ref_key.name), set()).add(ref_key)
+                # A data constructor (namespace d) can import its worker
+                # as a value (namespace v). Retain this external too,
+                # without treating the two as the same local binder.
+                if ref_key.entity == "constructor" and ref_key.ns == "d":
+                    worker = ref_key._replace(entity="binding", ns="v")
+                    foreign.setdefault((worker.entity, worker.name), set()).add(worker)
+            elif ref_key.entity == "binding":
+                candidates = [k for k in by_name.get(ref_key.name, ())
+                              if _ident_compatible(ref_key, k)]
+                if len(candidates) > 1:
+                    return None
+                if candidates and candidates[0] not in kept:
+                    kept.add(candidates[0])
+                    work.append(candidates[0])
     new_bindings: list = []
     for group in bindings:
         if group.get("kind") == "bind":
             kept_binds = [b for b in group["binds"]
-                          if _binder_name(b.get("binder")) in kept]
+                          if _binder_key(b.get("binder")) in kept]
             if kept_binds:
                 new_group = dict(group)
                 new_group["binds"] = kept_binds
                 new_bindings.append(new_group)
-        elif _binder_name(group.get("binder")) in kept:
+        elif _binder_key(group.get("binder")) in kept:
             new_bindings.append(group)
     sliced = dict(doc)
     sliced["bindings"] = new_bindings
@@ -1613,12 +1695,13 @@ def _slice_reachable_bindings(doc: object,
     if isinstance(externals, list):
         kept_externals = []
         for row in externals:
-            if not isinstance(row, dict) \
-                    or not isinstance(row.get("id"), dict):
+            if not isinstance(row, dict):
                 return None
-            ident = row["id"]
-            key = (ident.get("module"), ident.get("name"))
-            if key in foreign:
+            key = _ident_key(row.get("id"))
+            if key is None:
+                return None
+            if any(_ident_compatible(ref_key, key)
+                   for ref_key in foreign.get((key.entity, key.name), ())):
                 kept_externals.append(row)
         sliced["externals"] = kept_externals
     elif externals is not None:
