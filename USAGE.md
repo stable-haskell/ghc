@@ -144,6 +144,48 @@ declaring module must agree on the unit. Use `-main-is Other.start` to select
 a different entry definition. Omitting `-this-unit-id` selects `main`.
 This path accepts one home unit and refuses duplicate or malformed unit IDs.
 
+### Reduce startup time for repeated launches
+
+The installed compiler produces a standalone JAR. For a trusted program
+that runs many times, you can prelink a copy and train a JDK 25 Leyden
+cache for that exact copy. Prelinking records the link plan and the
+digests of the reachable classes and manifests. The training run executes
+the program, so choose arguments whose side effects are safe to repeat.
+
+Run this Bash example in the directory containing `Hello.jar`. It keeps
+the original JAR intact and stores the new files under a fresh directory.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  work=$(mktemp -d "$PWD/prelink.XXXXXXXX")
+  mkdir -p "$work/META-INF/ghcjvm"
+  app="$work/Hello.jar"
+  cp Hello.jar "$app"
+  java="$JAVA_HOME/bin/java"
+  flags=(-Xrs -Dghcjvm.reexec.xrs=true --enable-native-access=ALL-UNNAMED
+         -XX:-DontCompileHugeMethods -XX:+UseCompactObjectHeaders)
+  image=META-INF/ghcjvm/wired-image.bin
+  timeout 180 "$java" "${flags[@]}" -cp "$app" ghcjvm.rts.WiredImage "$app" "$work/$image"
+  timeout 180 "$JAVA_HOME/bin/jar" --update --file "$app" --no-compress -C "$work" "$image"
+  timeout 180 "$java" "${flags[@]}" -Xverify:all -jar "$app"
+  timeout 180 "$java" "${flags[@]}" -XX:AOTMode=record \
+    "-XX:AOTConfiguration=$work/app.aotconf" -jar "$app"
+  timeout 180 "$java" "${flags[@]}" -XX:AOTMode=create \
+    "-XX:AOTConfiguration=$work/app.aotconf" "-XX:AOTCache=$work/app.aot" -jar "$app"
+  timeout 180 "$java" "${flags[@]}" -XX:AOTMode=on "-XX:AOTCache=$work/app.aot" -jar "$app"
+  printf '\nPrelinked program and cache in %s\n' "$work"
+)
+```
+
+Repeat the final launch with the same JDK, flags, absolute JAR path
+and cache. `-XX:AOTMode=on` makes cache loading mandatory. Add
+`-Xlog:aot*=info:stderr` to inspect the mapping. Rebuild from the
+original program after any JAR, runtime, JDK or VM layout change.
+The prelinked JAR also works without the two AOT flags. For a single
+launch the extra linking and training work can outweigh the savings.
+
 ### Resume a single-module JVM executable
 
 Use the same production boot JAR for capture and re-entry. This keeps
