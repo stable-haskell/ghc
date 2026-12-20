@@ -4673,6 +4673,13 @@ data GenSt = GenSt
   -- (see Note [Wide local self backedges]).  Cleared and restored
   -- by 'withBody' exactly like 'gsCurrentBlock'.
   , gsWideSelf :: Maybe WideSelfCfg
+  -- | The speculative lowering in flight is for an arm an outer
+  -- evaluated-Con hit already admitted at the composed 128 budget by
+  -- inlining its exit join (see Note [Carrying the join budget into
+  -- nested evaluated-Con hits]).  Set only on that loop path and
+  -- restored after the attempt; cleared by 'withBody' for every
+  -- nested body, so ordinary entry points keep the 48 budget.
+  , gsEvJoinCarry :: Bool
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4773,7 +4780,8 @@ withSizedBody :: (a -> [COp]) -> Int -> GenM a -> GenM (a, [(Int, SlotType)])
 withSizedBody bodyOps base (GenM run) = GenM (\st ->
   let stIn = st { gsSlots = base, gsSlotKinds = []
                 , gsCurrentBlock = Nothing, gsCarryFired = False, gsLoopCons = []
-                , gsContElig = False, gsContFired = False, gsWideSelf = Nothing }
+                , gsContElig = False, gsContFired = False, gsWideSelf = Nothing
+                , gsEvJoinCarry = False }
       finish stF = stF { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
                        , gsCurrentBlock = gsCurrentBlock st
                        , gsWideSelf = gsWideSelf st
@@ -4782,7 +4790,8 @@ withSizedBody bodyOps base (GenM run) = GenM (\st ->
                        , gsCarryFuse = gsCarryFuse st
                        , gsContElig = gsContElig st
                        , gsContFired = gsContFired st
-                       , gsContLink = gsContLink st }
+                       , gsContLink = gsContLink st
+                       , gsEvJoinCarry = gsEvJoinCarry st }
   in case run stIn of
     Left why -> Left why
     Right (a, st1) ->
@@ -5164,7 +5173,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
       st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 [] Nothing True False
-              False True False [] Nothing
+              False True False [] Nothing False
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
@@ -6935,7 +6944,11 @@ lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
 --
 -- Admission is all-or-nothing: a reference-slot variable, one
 -- data alternative with no default, a known row of matching
--- arity with word fields, and a body bounded by one global
+-- arity (word fields, plus reference-lane fields whose binder
+-- carries the row rep exactly -- projected after the gate into
+-- a fresh ref local as 'analyzeRefInline' binds them, retained
+-- only on the loop path and never loop-cached), and a body
+-- bounded by one global
 -- node budget (48) and one nested reference-case credit,
 -- containing only word-case chains over total primops, seen
 -- variables and literals, at most one nested word-field
@@ -6998,62 +7011,153 @@ lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
 -- a reference-slot variable, and 'boundedEvalConBody' with no field
 -- binders.  The original slot is never stored to, so every decline
 -- forces the exact original value through the untouched fallback.
+-- Note [Carrying the join budget into nested evaluated-Con hits]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An outer arm admitted at 128 through its inlined exit join has
+-- already paid the bounded walker over the whole composed body,
+-- including every nested arm in it.  A nested single-word case in
+-- that body (the seed case inside the measured @Ptr@ arm) is then
+-- rechecked by its own 'evaluatedConHit' during the outer
+-- speculative lowering; its body is already the inlined form, so
+-- the inline path cannot apply and the plain 48 budget declines
+-- midway, discarding the outer hit and its backedge.
+--
+-- So a loop-path hit admitted through the inline sets
+-- 'gsEvJoinCarry' for its speculative lowering only.  A nested hit
+-- in that same attempt, still on the loop path, consumes it as a
+-- plain 128 budget -- a recheck of an arm the outer walker already
+-- counted, never a newly admitted shape -- and does not inline an
+-- exit join again, so copies cannot multiply level by level; it
+-- propagates the same carry to deeper nesteds in the attempt (the
+-- same checked tree) and restores the caller's flag on every kept
+-- hit, while declines return @([], st0)@.  Continuation hits never
+-- consume or set it, 'withBody' clears it for nested bodies, and
+-- the size replay therefore reproduces the exact fallback.
+-- Ordinary entry points are unchanged at 48: a plain arm between
+-- the two budgets with no outer inline still declines.
 evaluatedConHit :: MCtx -> LEnv -> MstgIdent -> MstgBinder
               -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
               -> ResShape -> Int -> GenM [COp]
 evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
-  case evaluatedConShape ctx env v binder dataAlts defBody of
+  -- See Note [Carrying the join budget into nested evaluated-Con
+  -- hits]: the carried 128 plain budget is consumed only here, on
+  -- the loop path of the same active speculative attempt, and it
+  -- never admits a further join inline at this nested site.
+  let loopHere = case gsCurrentBlock st0 of
+        Just _ -> True
+        Nothing -> False
+      carriedHere = loopHere && gsEvJoinCarry st0
+  in case evaluatedConShape (if carriedHere then 128 else 48)
+               (not carriedHere) ctx env v binder dataAlts defBody of
     Nothing -> Right ([], st0)
-    Just (row, binders, body) -> case gsCurrentBlock st0 of
-      Just (cur, nw, nr, _) -> hit st0 (cur, nw, nr, False) row binders body
-      Nothing | gsContElig st0 -> contHit st0 row binders body
+    Just (row, lanes, binders, body, inlined) -> case gsCurrentBlock st0 of
+      Just (cur, nw, nr, _) ->
+        hit st0 (cur, nw, nr, False) inlined row lanes binders body
+      Nothing | gsContElig st0 -> contHit st0 row lanes binders body
       _ -> Right ([], st0)
   where
-    hit st0 mark@(cur, _, _, _) row binders body = case runGenM allocs st0 of
+    hit st0 mark@(cur, _, _, _) inlined row lanes binders body =
+      case runGenM (allocs lanes) st0 of
       Left _ -> Right ([], st0)
-      Right ((tagSlot, cSlot, lFb), st1) ->
+      Right ((tagSlot, cSlot, lFb, rlSlots), st1) ->
+        case envArmBinds cSlot binders lanes rlSlots of
+          Nothing -> Right ([], st0)
+          Just fieldBinds ->
         -- See Note [Compact exits from settled loops].
-        case runGenM (withCurrentBlock mark
-              (lowerTail ctx (envArm binders cSlot) body res)) st1 of
-          Right (armOps, st2)
-            | selfEntryLabel cur `elem` [t | CGoTo t <- armOps] ->
-                let check = evaluatedConGate lFb ++ evaluatedConProject
-                              sSlot tagSlot cSlot lFb (fromInteger (crTag row) :: Int)
-                    finish ops st = Right (ops ++ armOps ++ [CLabel lFb], st)
-                -- See Note [Invariant constructor projections on a backedge].
-                in case lookup (locKey v) (leLocs env) of
-                  Just (LRParam param)
-                    | locKey (binderIdent binder) `notElem` freeVars body ->
-                      let first = "cold" ++ lFb
-                          ready = "hit" ++ lFb
-                          probe = [CLoadRef cSlot, CIfNull first]
-                            ++ evaluatedConGate lFb
-                            ++ [CGoTo ready, CLabel first] ++ check ++ [CLabel ready]
-                      in finish probe
-                           st2 { gsLoopCons = (param, cSlot) : gsLoopCons st2 }
-                  _ -> finish check st2
-          Right _ -> Right ([], st0)
-          Left _ -> Right ([], st0)
+            case runGenM (withCurrentBlock mark
+                  (lowerTail ctx (extendEnvBinders ((binder, LRJava cSlot) : fieldBinds) env) body res))
+                  st1 { gsEvJoinCarry = gsEvJoinCarry st1 || inlined } of
+              Right (armOps, st2)
+                | selfEntryLabel cur `elem` [t | CGoTo t <- armOps] ->
+                    let check = evaluatedConGate lFb ++ evaluatedConProject
+                                  sSlot tagSlot cSlot lFb (fromInteger (crTag row) :: Int)
+                                  ++ refFieldOps cSlot rlSlots lanes
+                        -- The carry is restored on every kept hit, so
+                        -- it never leaks past this speculative attempt
+                        -- (declines return @([], st0)@ above).
+                        finish ops st = Right (ops ++ armOps ++ [CLabel lFb]
+                          , st { gsEvJoinCarry = gsEvJoinCarry st0 })
+                    -- See Note [Invariant constructor projections on a backedge].
+                    -- Reference-lane rows never take the cache: their
+                    -- field projection re-runs after the gate on every
+                    -- iteration, so no stale ref local can be observed.
+                    in case lookup (locKey v) (leLocs env) of
+                      Just (LRParam param)
+                        | locKey (binderIdent binder) `notElem` freeVars body
+                        , all (== WL) lanes ->
+                          let first = "cold" ++ lFb
+                              ready = "hit" ++ lFb
+                              probe = [CLoadRef cSlot, CIfNull first]
+                                ++ evaluatedConGate lFb
+                                ++ [CGoTo ready, CLabel first] ++ check ++ [CLabel ready]
+                          in finish probe
+                               st2 { gsLoopCons = (param, cSlot) : gsLoopCons st2 }
+                      _ -> finish check st2
+              Right _ -> Right ([], st0)
+              Left _ -> Right ([], st0)
     -- See the continuation paragraph of
     -- Note [Already-evaluated Con case shortcut]: same admission,
     -- same guard, no backedge and no projection cache.
-    contHit st0 row binders body = case runGenM allocs st0 of
+    -- A reference-lane field projection is retained only on the
+    -- loop path, where a real backedge proves the arm worthwhile:
+    -- a continuation remainder has no backedge, so it declines to
+    -- the exact forcing fallback instead of projecting speculatively.
+    contHit st0 row lanes binders body
+      | any (== RL) lanes = Right ([], st0)
+      | otherwise = contHitW st0 row lanes binders body
+    contHitW st0 row lanes binders body = case runGenM (allocs lanes) st0 of
       Left _ -> Right ([], st0)
-      Right ((tagSlot, cSlot, lFb), st1) ->
-        case runGenM (lowerTail ctx (envArm binders cSlot) body res) st1 of
-          Right (armOps, st2) -> Right
-            (evaluatedConGate lFb ++ evaluatedConProject
-               sSlot tagSlot cSlot lFb (fromInteger (crTag row) :: Int)
-             ++ armOps ++ [CLabel lFb], st2 { gsContFired = True })
-          Left _ -> Right ([], st0)
-    allocs = do
+      Right ((tagSlot, cSlot, lFb, rlSlots), st1) ->
+        case envArmBinds cSlot binders lanes rlSlots of
+          Nothing -> Right ([], st0)
+          Just fieldBinds ->
+            -- A continuation hit never sets or consumes the carry:
+            -- clear it for this attempt and restore the caller's.
+            case runGenM (lowerTail ctx
+                    (extendEnvBinders ((binder, LRJava cSlot) : fieldBinds) env) body res)
+                    st1 { gsEvJoinCarry = False } of
+              Right (armOps, st2) -> Right
+                (evaluatedConGate lFb ++ evaluatedConProject
+                   sSlot tagSlot cSlot lFb (fromInteger (crTag row) :: Int)
+                   ++ refFieldOps cSlot rlSlots lanes
+                 ++ armOps ++ [CLabel lFb]
+                , st2 { gsContFired = True
+                      , gsEvJoinCarry = gsEvJoinCarry st0 })
+              Left _ -> Right ([], st0)
+    allocs lanes = do
       tagSlot <- freshSlot SInt
       cSlot <- freshSlot SRef
       lFb <- freshLabel "evfb"
-      pure (tagSlot, cSlot, lFb)
-    envArm binders cSlot = extendEnvBinders
-      ((binder, LRJava cSlot)
-        : [(bnd, LWField cSlot i) | (bnd, i) <- zip binders [0 ..]]) env
+      rlSlots <- mapM (\lane ->
+        if lane == RL then Just <$> freshSlot SRef else pure Nothing) lanes
+      pure (tagSlot, cSlot, lFb, rlSlots)
+    -- Total checked field binding: word fields project from the
+    -- constructor local, reference fields bind only to their fresh
+    -- projected slot.  Any length or slot-shape mismatch declines
+    -- fail-closed ('Nothing' callers return @([], st0)@); no binder
+    -- ever aliases the whole constructor local.
+    envArmBinds cSlot binders lanes rlSlots
+      | length binders == length lanes
+      , length rlSlots == length lanes =
+          mapM one (zip3 binders (fieldIndices lanes) rlSlots)
+      | otherwise = Nothing
+      where
+        one (bnd, (WL, i), Nothing) = Just (bnd, LWField cSlot i)
+        one (bnd, (RL, _), Just slot) = Just (bnd, LRJava slot)
+        one _ = Nothing
+    -- Reference fields bind exactly as 'analyzeRefInline' binds
+    -- them: one @Con.ref@ read of the immutable, tag-checked
+    -- constructor into a fresh ref local, after the gate.
+    refFieldOps cSlot rlSlots lanes =
+      concatMap proj [(idx, slot)
+                      | ((RL, idx), Just slot)
+                          <- zip (fieldIndices lanes) rlSlots]
+      where
+        proj (i, slot) =
+          [ CLoadRef cSlot, CCheckCast "ghcjvm/rts/Con", CPushInt i
+          , CInvokeVirtual "ghcjvm/rts/Con" "ref"
+              "(I)Ljava/lang/Object;"
+          , CStoreRef slot ]
 -- | Scheduler gate for the evaluated hits: any raised exception,
 -- debug stepping, pending asynchronous poll or closed direct-force
 -- gate transfers to the fallback label @lFb@ before any stack
@@ -7123,11 +7227,15 @@ evaluatedDefaultHit ctx env v binder body res sSlot = GenM $ \st0 ->
       cSlot <- freshSlot SRef
       lFb <- freshLabel "evfb"
       pure (cSlot, lFb)
--- | Admission for 'evaluatedConHit' (see the Note above).
-evaluatedConShape :: MCtx -> LEnv -> MstgIdent -> MstgBinder
+-- | Admission for 'evaluatedConHit' (see the Note above).  The
+-- plain budget is 48 at ordinary entry points and 128 only for a
+-- carried nested hit (see Note [Carrying the join budget into
+-- nested evaluated-Con hits]); the last component reports admission
+-- through the exit-join inline.  A carried hit never inlines again.
+evaluatedConShape :: Int -> Bool -> MCtx -> LEnv -> MstgIdent -> MstgBinder
                   -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
-                  -> Maybe (CtorRow, [MstgBinder], MstgExpr)
-evaluatedConShape ctx env v binder dataAlts defBody =
+                  -> Maybe (CtorRow, [CLane], [MstgBinder], MstgExpr, Bool)
+evaluatedConShape plainBudget allowInline ctx env v binder dataAlts defBody =
   case (lookup (locKey v) (leLocs env), dataAlts, defBody) of
     (Just (LRParam _), [(con, binders, body)], Nothing) -> admit con binders body
     (Just (LRJava _), [(con, binders, body)], Nothing) -> admit con binders body
@@ -7136,14 +7244,24 @@ evaluatedConShape ctx env v binder dataAlts defBody =
     admit con binders body = do
       row <- either (const Nothing) Just (findCtor ctx con)
       lanes <- either (const Nothing) Just (mapM repLane (crReps row))
-      let ok b = length binders == length lanes && not (null lanes)
-            && all (== WL) lanes
-            && boundedEvalConBody ctx env binder binders b
-          okInlined b = length binders == length lanes && not (null lanes)
-            && all (== WL) lanes
-            && boundedEvalConBodyBudget 96 ctx env binder binders b
+      -- Word fields bind as 'LWField' projections; a reference-lane
+      -- field (the @addr@ payload of a @Ptr@) binds only when the
+      -- arm binder carries exactly the constructor row's rep, so
+      -- 'evaluatedConHit' can project it through the same fresh
+      -- ref local 'analyzeRefInline' uses.  Retention stays with
+      -- the speculative backedge proof there.
+      let laneOk = length binders == length lanes && not (null lanes)
+            && and (zipWith3 (\bnd lane rp ->
+                    lane /= RL
+                    || map repSpelling (binderReps bnd) == [rp])
+                  binders lanes (crReps row))
+          ok b = laneOk
+            && boundedEvalConBodyBudget plainBudget ctx env binder binders b
+          okInlined b = laneOk
+            && boundedEvalConBodyBudget 128 ctx env binder binders b
       if ok body
-        then Just (row, binders, body)
+        then Just (row, lanes, binders, body, False)
+        else if not allowInline then Nothing
         else case inlineExitJoinBody body of
                -- See Note [Inlining an exit join in an evaluated-Con
                -- arm]: the transformed body must pass the same
@@ -7154,7 +7272,8 @@ evaluatedConShape ctx env v binder dataAlts defBody =
                -- admission.  Any decline here or in the speculative
                -- lowering returns @([], st0)@, so the untouched
                -- continuation dispatch below runs verbatim.
-               Just body' | okInlined body' -> Just (row, binders, body')
+               Just body' | okInlined body'
+                 -> Just (row, lanes, binders, body', True)
                _ -> Nothing
 -- Note [Inlining an exit join in an evaluated-Con arm]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -7194,9 +7313,17 @@ evaluatedConShape ctx env v binder dataAlts defBody =
 -- carrying the formal or a variable actual's key (the actual's own
 -- definer, not capture, is the one allowed bearer outside the join
 -- body), on formal or actual keys in callee or @MOp@ join-ident
--- position inside the join body, on any other join occurrence, on
--- applications elsewhere in the case tree, and on case scrutinees
--- mentioning the join or the formal.  One bounded pass
+-- position inside the join body, on any other join occurrence, and
+-- on case scrutinees mentioning the join or the formal.  The one
+-- exception to declining other applications: a non-join tail
+-- application in a disjoint alternative (the pinned fill shape's
+-- further exit join in its @lit 1@ arm) stays verbatim -- copied
+-- bodies land only in sibling alternatives, so its binders,
+-- scrutinees and resolution are unchanged -- provided its callee
+-- is neither the join nor the formal and clears every copied free
+-- local, join-body binder and join-body callee; the bounded walker
+-- and ordinary lowering then validate it fail-closed and it still
+-- bounces.  One bounded pass
 -- ('exprKeySets') collects the body's mentioned, binder and
 -- callee keys and each scrutinee's mentioned keys, so admission
 -- never walks an untrusted tree per key.
@@ -7258,6 +7385,20 @@ inlineExitJoinBody body0 = case go (96 :: Int) body0 of
             then pure (MCase scrut cb ty [MstgAlt MDefaultAlt abs sub']
                       , jk, fk, copied)
             else Nothing
+    -- One bounded prefix exception, threaded with the same checks:
+    -- a single data alternative over word-lane field binders (the
+    -- boxed seed case in front of the primop prefix).  The scrutinee
+    -- and binders stay verbatim in the output, so the arm lowering
+    -- evaluates and binds them in the original order.
+    go fuel (MCase scrut cb (MAlgAlt aty) [MstgAlt (MDataAlt con) abs sub])
+      | all wordBinderRep abs = do
+          (sub', jk, fk, copied) <- go (fuel - 1) sub
+          if binderClear jk fk copied cb
+               && all (binderClear jk fk copied) abs
+               && scrutClear jk fk scrut
+            then pure (MCase scrut cb (MAlgAlt aty)
+                         [MstgAlt (MDataAlt con) abs sub'], jk, fk, copied)
+            else Nothing
     go _ _ = Nothing
     binderClear jk fk copied b =
       let k = locKey (binderIdent b)
@@ -7268,6 +7409,9 @@ inlineExitJoinBody body0 = case go (96 :: Int) body0 of
       Nothing -> False
     wordCaseTy (MPrimAlt rp) = Set.member (repSpelling rp) wordLaneReps
     wordCaseTy _ = False
+    wordBinderRep bnd = case map repSpelling (binderReps bnd) of
+      [rep] -> Set.member rep wordLaneReps
+      _ -> False
     inlineLet jbind caps formal jbody letBody = do
       sets <- exprKeySets 96 jbody
       inlineChecked jbind caps formal jbody letBody sets
@@ -7339,13 +7483,30 @@ inlineExitJoinBody body0 = case go (96 :: Int) body0 of
         -- syntactically (incl. @MOp@ join idents, which
         -- 'freeVars' misses) in one bounded pass each; every case
         -- and alternative binder on the path to a site must avoid
-        -- the join, the formal and every copied free local; any
-        -- other application in the tree declines, and 'nApps'
-        -- bounds the counted occurrences.
+        -- the join, the formal and every copied free local, and
+        -- 'nApps' bounds the counted join occurrences.
         tree (MApp callee [actual])
           | locKey callee == jkey = joinActual actual
+        -- A non-join tail application in a disjoint alternative
+        -- (the pinned fill shape's @lit 1@ exit join, applied with
+        -- the erased token) stays verbatim: the copied join bodies
+        -- land only in sibling alternatives, so this subtree's
+        -- binders, scrutinees and resolution are unchanged from
+        -- the original let body.  Admission is strict: the callee
+        -- must not be the join, the formal, a copied free local,
+        -- a join-body binder or a join-body callee; the bounded
+        -- walker and ordinary lowering then validate arity and
+        -- lanes fail-closed, and the application still bounces.
+        tree app@(MApp callee _)
+          | verbatimCalleeOk callee = Just app
           | otherwise = Nothing
-        tree (MApp _ _) = Nothing
+          where
+            verbatimCalleeOk c =
+              let k = locKey c
+              in k /= jkey && k /= fkey
+                 && Set.notMember k copiedSet
+                 && Set.notMember k bodyBinders
+                 && Set.notMember k bodyCalls
         tree (MTick tag sub) = MTick tag <$> tree sub
         tree (MCase scrut cb ty alts)
           | wordCaseTy ty
@@ -7454,8 +7615,10 @@ boundedEvalConBody ctx env binder binders body =
 -- budget is 48; an inlined exit join (see Note [Inlining an exit
 -- join in an evaluated-Con arm]) legitimately composes a primop
 -- prefix and case tree with up to two verbatim copies of the join
--- body and is admitted at 96 -- still one bounded compile-cost
--- budget, with retention in
+-- body and is admitted at 128 -- still one bounded compile-cost
+-- budget (the pinned fill shape's two join copies under its
+-- @remInt#@ normalisation chain count just over 100 walker nodes),
+-- with retention in
 -- 'evaluatedConHit' (a real backedge, or the size-replayed
 -- continuation mark) remaining the exact economic admission.
 boundedEvalConBodyBudget :: Int -> MCtx -> LEnv -> MstgBinder
@@ -7466,11 +7629,16 @@ boundedEvalConBodyBudget budget ctx env binder binders body =
     Nothing -> False
   where
     refKeys0 = locKey (binderIdent binder)
-      : [k | (k, LRParam _) <- leLocs env]
+      : map (locKey . binderIdent) (filter refRepBinder binders)
+      ++ [k | (k, LRParam _) <- leLocs env]
       ++ [k | (k, LRJava _) <- leLocs env]
-    wordKeys0 = map (locKey . binderIdent) binders
+    wordKeys0 = map (locKey . binderIdent)
+                  (filter (not . refRepBinder) binders)
       ++ [k | (k, LWParam _) <- leLocs env]
       ++ [k | (k, LWField _ _) <- leLocs env]
+    refRepBinder bnd = case map repSpelling (binderReps bnd) of
+      [rep] -> Set.member rep refLaneReps
+      _ -> False
     spend :: Int -> (Int, Int, [LocKey], [LocKey])
           -> Maybe (Int, Int, [LocKey], [LocKey])
     spend m (budget, credit, refKeys, wordKeys)
@@ -7527,11 +7695,12 @@ boundedEvalConBodyBudget budget ctx env binder binders body =
     wordKeysOf (_, _, _, wordKeys) = wordKeys
     refKeysOf (_, _, refKeys, _) = refKeys
     caseWalk st scrut bnd ty alts = case ty of
-      MPrimAlt _ -> case wordScrut st scrut of
+      MPrimAlt rp -> case wordScrut st scrut of
         Just st1 | wordBinderOk bnd ->
           wordArms (addWord bnd st1)
             (refKeysOf st1, locKey (binderIdent bnd) : wordKeysOf st1) alts
-        _ -> Nothing
+        _ | repSpelling rp == "addr" -> addrCase st scrut bnd alts
+          | otherwise -> Nothing
       MPolyAlt -> refCase st scrut bnd alts
       MAlgAlt _ -> refCase st scrut bnd alts
       MMultiAlt 0 -> writeCase st scrut bnd alts
@@ -7554,9 +7723,40 @@ boundedEvalConBodyBudget budget ctx env binder binders body =
       = case spend 5 st of
           Just st1 -> walkArm (addWord bnd st1) body
           Nothing -> Nothing
+    -- The address twin of the clause above: @writeWord8OffAddr#@
+    -- over a seen reference base, a word offset and value, and the
+    -- exact state token.  Same arm-order, exactly-once argument;
+    -- the fused or unfused lowering runs unchanged beneath it.
+    writeCase st (MOp (MPrimOp "writeWord8OffAddr#")
+                      [base, off, val, tok] [] Nothing) bnd
+                 [MstgAlt (MDataAlt _) [] body]
+      | wordBinderOk bnd
+      , refArgOk st base
+      , wordArgOk st off
+      , wordArgOk st val
+      , primStateToken env tok
+      = case spend 5 st of
+          Just st1 -> walkArm (addWord bnd st1) body
+          Nothing -> Nothing
     writeCase _ _ _ _ = Nothing
     addWord bnd (budget, credit, refKeys, wordKeys) =
       (budget, credit, refKeys, locKey (binderIdent bnd) : wordKeys)
+    -- Address arithmetic in arm order: a @plusAddr#@ prim case
+    -- over a seen reference base and word offset binds an @addr@
+    -- reference for its arms, admitted on the reference lane only.
+    addrCase st (MOp (MPrimOp "plusAddr#") [base, off] reps _) bnd alts
+      | map repSpelling (binderReps bnd) == ["addr"]
+      , map repSpelling reps == ["addr"]
+      , refArgOk st base
+      , wordArgOk st off
+      = case spend 3 st of
+          Just st1 -> wordArms (addRef bnd st1)
+                        (locKey (binderIdent bnd) : refKeysOf st1
+                         , wordKeysOf st1) alts
+          Nothing -> Nothing
+    addrCase _ _ _ _ = Nothing
+    addRef bnd (budget, credit, refKeys, wordKeys) =
+      (budget, credit, locKey (binderIdent bnd) : refKeys, wordKeys)
     wordArms st pre alts
       | null alts || length alts > 4 || not okHeads = Nothing
       | otherwise = go st alts
@@ -7597,8 +7797,11 @@ boundedEvalConBodyBudget budget ctx env binder binders body =
           _ -> Nothing
     nestedWalk budget1 credit refKeys1 wordKeys1 bnd binders2 body2 =
       walkArm ( budget1, credit - 1
-           , locKey (binderIdent bnd) : refKeys1
-           , map (locKey . binderIdent) binders2 ++ wordKeys1) body2
+           , locKey (binderIdent bnd)
+             : map (locKey . binderIdent) (filter refRepBinder binders2)
+             ++ refKeys1
+           , map (locKey . binderIdent)
+               (filter (not . refRepBinder) binders2) ++ wordKeys1) body2
     ctorWordsOk con2 binders2 = case findCtor ctx con2 of
       Left _ -> False
       Right row2 -> case mapM repLane (crReps row2) of

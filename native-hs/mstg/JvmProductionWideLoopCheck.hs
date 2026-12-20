@@ -30,6 +30,20 @@
 --   (case, alternative, or the state-token binder) rebinding a
 --   copied join local between the join definition and its sites:
 --   the copied body writes through the original captured index.
+-- * Regression\/positive: the production fill shape (a @Ptr@
+--   case with one @addr@ field in front of a boxed-seed case and
+--   primop prefixes, then the same two-site join whose body
+--   @plusAddr#@s the projected address and writes
+--   @writeWord8OffAddr#@ with the global @void#@) loops in place.
+--   Three join sites and a seed binder rebinding the copied
+--   captured index keep the exact fallback; a non-token write
+--   argument refuses fail-closed.
+-- * Regression\/negative: the @Ptr@ fill cases above fail before
+--   the carried join budget (the nested seed arm rechecked at 48
+--   declines midway) and loop after it.  A plain long seed arm
+--   with no exit-join let, between the 48 and 128 budgets, keeps
+--   the exact fallback: 128 reaches only nested hits of an arm an
+--   outer inline already checked, never ordinary entry points.
 --
 -- Standalone:
 -- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg
@@ -338,6 +352,170 @@ forgedMod = MstgModule
       (MClosure "reentrant" "dont-care" [wId, lenId, rId] [b "i" ["int"] 2]
         (loopBody wId (MVar iId) [arg s1Id])
         (Just [MstgRep "int"]) Nothing)
+-- (+) regression: the production fill shape (Note
+-- [Already-evaluated Con case shortcut]): a recursive worker over
+-- @(i, void)@ capturing its self lane, a boxed seed, a pointer and
+-- a bound; the counted loop cases on the @Ptr@ (one @addr@ field),
+-- then on the seed @Int@, then @*#@\/@+#@ primop prefixes bind the
+-- one-formal exit join, applied at the two @remInt#@ sites; the
+-- join body narrows the word, @plusAddr#@s the projected @addr@,
+-- writes @writeWord8OffAddr#@ with the global @void#@ and
+-- tail-applies the worker.  Pre-fix the @Ptr@ arm declined on the
+-- reference-lane field, the nested seed case and the address
+-- primops, paying both continuation bounces per element.
+ptrId, addrId, s16Id, s13Id :: MstgIdent
+ptrId = loc "ipv" 86; addrId = loc "addr" 87
+s16Id = loc "s16" 88; s13Id = loc "s13" 85
+j1Id :: MstgIdent
+j1Id = loc "$j1" 77
+sat18Id, sat19Id, sat20Id, sat21Id, sat22Id :: MstgIdent
+sat18Id = loc "sat18" 18; sat19Id = loc "sat19" 19
+sat20Id = loc "sat20" 20; sat21Id = loc "sat21" 21
+sat22Id = loc "sat22" 22
+ptrTyId, ptrConId :: MstgIdent
+ptrTyId = MstgIdent (Just unitName) (Just moduleName) "t" "Ptr" Nothing Nothing
+ptrConId = MstgIdent (Just unitName) (Just moduleName) "d" "Ptr" Nothing Nothing
+addrJoinBody :: MstgArg -> MstgExpr
+addrJoinBody tokArg = MCase
+  (MOp (MPrimOp "int2Word#") [arg dsId] [MstgRep "word"] Nothing)
+  (b "w46" ["word"] 46) (MPrimAlt (MstgRep "word"))
+  [defAlt (MCase
+    (MOp (MPrimOp "wordToWord8#") [arg w46Id] [MstgRep "word8"] Nothing)
+    (b "w47" ["word8"] 47) (MPrimAlt (MstgRep "word8"))
+    [defAlt plusCase])]
+  where
+    plusCase = MCase
+      (MOp (MPrimOp "plusAddr#") [MVarArg addrId, arg iId]
+        [MstgRep "addr"] Nothing)
+      (b "s16" ["addr"] 88) (MPrimAlt (MstgRep "addr"))
+      [defAlt writeCaseExpr]
+    writeCaseExpr = MCase
+      (MOp (MPrimOp "writeWord8OffAddr#")
+        [MVarArg s16Id, MLitArg (NumberLit "int" "0"), arg w47Id, tokArg]
+        [] Nothing)
+      (b "s2" [] 89) (MMultiAlt 0)
+      [MstgAlt (MDataAlt unitConId) [] tailExpr]
+    tailExpr = primCase (op2 "+#" (arg iId) oneLit) (b "s1" ["int"] 32)
+      [defAlt (MApp wId [arg s1Id, MVarArg voidId])]
+addrFillBody :: MstgBinder -> MstgArg -> MstgArg -> MstgExpr -> MstgExpr
+addrFillBody seedBinder seedArg tokArg letBody =
+  primCase (op2 "<=#" (arg nId) (arg iId)) (b "lv" ["int"] 31)
+    [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MVar iId)
+    , defAlt ptrCase ]
+  where
+    ptrCase = MCase (MVar ptrId) (b "wild3" ["lifted"] 91) (MAlgAlt ptrTyId)
+      [MstgAlt (MDataAlt ptrConId) [b "addr" ["addr"] 87] seedCase]
+    seedCase = MCase (MVar seedId) (b "wild4" ["lifted"] 92) (MAlgAlt intTyId)
+      [MstgAlt (MDataAlt intConId) [seedBinder]
+        (primCase (op2 "*#" (arg iId) (MLitArg (NumberLit "int" "31")))
+          (b "s13" ["int"] 85)
+          [defAlt (primCase (op2 "+#" (arg s13Id) seedArg) (b "x" ["int"] 44)
+             [defAlt (MLetNoEscape False [joinBind] letBody)])])]
+    joinBind = MstgBind (MstgBinder joinId [MstgRep "lifted"] Nothing)
+      (MClosure "jumped-to" "current" [wId, iId, addrId] [b "ds" ["int"] 42]
+        (addrJoinBody tokArg) (Just [MstgRep "int"]) Nothing)
+addrFillModJ :: MstgBinder -> MstgArg -> MstgArg -> MstgExpr -> MstgModule
+addrFillModJ seedBinder seedArg tokArg letBody = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [ MstgDataCon intConId intTyId 1 1 (FieldReps [MstgRep "int"])
+                   , MstgDataCon ptrConId ptrTyId 1 1 (FieldReps [MstgRep "addr"]) ]
+  , mstgTyCons = [MstgTyCon intTyId [(intConId, 1)], MstgTyCon ptrTyId [(ptrConId, 1)]]
+  , mstgExternals = []
+  , mstgItems = [MBindGroup False [entryBind]] }
+  where
+    entryBind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [] outerArgs
+        (MLetNoEscape True [workerBind, j1Bind] (MApp wId entryArgs))
+        (Just [MstgRep "int"]) Nothing)
+    j1Bind = MstgBind (MstgBinder j1Id [MstgRep "lifted"] Nothing)
+      (MClosure "jumped-to" "current" [loc "i0" 1] [b "void" [] 4]
+        (MVar (loc "i0" 1)) (Just [MstgRep "int"]) Nothing)
+    workerBind = MstgBind (MstgBinder wId [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "dont-care" [wId, seedId, ptrId, nId, j1Id]
+        [b "i" ["int"] 2, b "void" [] 4]
+        (addrFillBody seedBinder seedArg tokArg letBody)
+        (Just [MstgRep "int"]) Nothing)
+    outerArgs = [i0B, b "n" ["int"] 82, b "seed" ["lifted"] 80
+                , b "ipv" ["lifted"] 86]
+    entryArgs = [arg (loc "i0" 1), MVarArg voidId]
+addrFillMod :: MstgModule
+addrFillMod = addrFillModJ (b "y" ["int"] 41) (arg yId) (MVarArg voidId)
+  (prod2RemCase (arg s53Id))
+addrThreeLetBody :: MstgExpr
+addrThreeLetBody =
+  primCase (op2 "remInt#" (arg xId) (MLitArg (NumberLit "int" "251")))
+    (b "rr" ["int"] 51)
+    [ defAlt (primCase (op2 "+#" (arg rrId) oneLit) (b "s53" ["int"] 53)
+        [defAlt (MApp joinId [arg s53Id])])
+    , litAlt "0" (MApp joinId [zeroLit])
+    , litAlt "1" (MApp joinId [oneLit]) ]
+-- (+) regression: the exact pinned fill let body (dump460
+-- addr-scan-copy): the @remInt#@ default arm normalises through
+-- @<#@, @andI#@, @-#@, @andI#@, @+#@ prim cases before applying
+-- the write join, the @0@ arm applies it to the literal, and the
+-- @1@ arm applies the further exit join @$j1@ (one void formal)
+-- with the erased token.  Pre-fix the non-join exit application
+-- declined the whole inline (and the composed walker count
+-- exceeded the old budget), so no backedge guard was emitted.
+addrRealLetBodyJ :: MstgExpr -> MstgExpr
+addrRealLetBodyJ exitApp =
+  primCase (op2 "remInt#" (arg xId) (MLitArg (NumberLit "int" "251")))
+    (b "rr" ["int"] 51)
+    [ defAlt (primCase (op2 "<#" (arg xId) zeroLit) (b "sat18" ["int"] 18)
+        [defAlt (primCase (op2 "andI#" (arg sat18Id) oneLit) (b "sat19" ["int"] 19)
+          [defAlt (primCase (op2 "-#" zeroLit (arg sat19Id)) (b "sat20" ["int"] 20)
+            [defAlt (primCase (op2 "andI#" (arg sat20Id)
+                                  (MLitArg (NumberLit "int" "251")))
+                          (b "sat21" ["int"] 21)
+              [defAlt (primCase (op2 "+#" (arg rrId) (arg sat21Id))
+                              (b "sat22" ["int"] 22)
+                [defAlt (MApp joinId [arg sat22Id])])])])])])
+    , litAlt "0" (MApp joinId [zeroLit])
+    , litAlt "1" exitApp ]
+addrRealLetBody :: MstgExpr
+addrRealLetBody = addrRealLetBodyJ (MApp j1Id [MVarArg voidId])
+-- (-) regression: a plain long seed arm (fourteen @+#@ cases) with
+-- no exit-join let to inline, between the ordinary 48 budget and
+-- the composed 128 budget.  No outer inline checked this arm, so
+-- the carried budget must not reach it and it keeps the fallback;
+-- a globally raised plain budget would loop it in place.
+plainChain :: Int -> MstgArg -> MstgExpr
+plainChain 0 cur = MApp wId [cur, MVarArg voidId]
+plainChain k cur =
+  primCase (op2 "+#" cur oneLit)
+    (b ("c" ++ show k) ["int"] (300 + fromIntegral k))
+    [defAlt (plainChain (k - 1)
+                (arg (loc ("c" ++ show k) (300 + fromIntegral k))))]
+plainLongMod :: MstgModule
+plainLongMod = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [MstgDataCon intConId intTyId 1 1 (FieldReps [MstgRep "int"])]
+  , mstgTyCons = [MstgTyCon intTyId [(intConId, 1)]]
+  , mstgExternals = []
+  , mstgItems = [MBindGroup False [entryBind]] }
+  where
+    entryBind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [] outerArgs
+        (MLetNoEscape True [workerBind] (MApp wId entryArgs))
+        (Just [MstgRep "int"]) Nothing)
+    workerBind = MstgBind (MstgBinder wId [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "dont-care" [wId, seedId, nId]
+        [b "i" ["int"] 2, b "void" [] 4] plainLongBody
+        (Just [MstgRep "int"]) Nothing)
+    outerArgs = [i0B, b "n" ["int"] 82, b "seed" ["lifted"] 80]
+    entryArgs = [arg (loc "i0" 1), MVarArg voidId]
+    plainLongBody =
+      primCase (op2 "<=#" (arg nId) (arg iId)) (b "lv" ["int"] 31)
+        [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MVar iId)
+        , defAlt seedCase ]
+    seedCase = MCase (MVar seedId) (b "wild" ["lifted"] 40) (MAlgAlt intTyId)
+      [MstgAlt (MDataAlt intConId) [b "y" ["int"] 41]
+        (plainChain 14 (arg yId))]
+-- (-) the exit arm applies a join-body binder (@s1@) as callee:
+-- verbatim admission refuses, and the fallback app of the unbound
+-- word local refuses fail-closed (no silent miscompile).
 runMod :: MstgModule -> Either String ProductionProgram
 runMod m = case lowerProductionArchive [m] of
   Left why -> Left why
@@ -387,3 +565,20 @@ main = do
   expectNoLoop "other-slot" otherMod
   expectNoLoop "three-lanes" wideMod
   expectRefused "ghost-callee" ghostMod
+  expectLoop "addr-fill-ptr-join" addrFillMod
+  expectNoLoop "plain-long-seed" plainLongMod
+  expectNoLoop "addr-fill-three-sites"
+    (addrFillModJ (b "y" ["int"] 41) (arg yId) (MVarArg voidId)
+      addrThreeLetBody)
+  expectNoLoop "addr-fill-capture-shadow"
+    (addrFillModJ (b "i" ["int"] 2) (arg iId) (MVarArg voidId)
+      (prod2RemCase (arg s53Id)))
+  expectRefused "addr-fill-non-token-write"
+    (addrFillModJ (b "y" ["int"] 41) (arg yId) (arg iId)
+      (prod2RemCase (arg s53Id)))
+  expectLoop "addr-fill-real-shape"
+    (addrFillModJ (b "y" ["int"] 41) (arg yId) (MVarArg voidId)
+      addrRealLetBody)
+  expectRefused "addr-fill-exit-jbody-binder"
+    (addrFillModJ (b "y" ["int"] 41) (arg yId) (MVarArg voidId)
+      (addrRealLetBodyJ (MApp s1Id [MVarArg voidId])))
