@@ -638,8 +638,8 @@ passPeephole = guardedPass (MstgPass "peephole" run)
     -- a bare one; 'MstgEval' evaluates through both wrappers to the
     -- same 'VCon'. Worker-tier 'MUnboxedReturn' cells are manifest
     -- constructor values like 'MCon'. Keyed strictly on AST shape,
-    -- shared by every backend. The rebind in 'foldRhs' keeps the
-    -- original (wrapped) scrutinee, so no evaluation is reordered.
+    -- shared by every backend. See Note [Case binders in the peephole pass]
+    -- for the additional guard on a live case binder.
     knownConScrut scrut = case scrut of
       MTick _ inner -> knownConScrut inner
       MChargeBytes _ inner -> knownConScrut inner
@@ -682,9 +682,13 @@ passPeephole = guardedPass (MstgPass "peephole" run)
     -- dead the binding is omitted. If the binder already occurs free in
     -- the scrutinee itself (pathological shadowing no real producer
     -- emits), the fold is skipped to avoid self-capture.
+    --
+    -- See Note [Case binders in the peephole pass].
     foldRhs binder scrutinee body
       | binderIdent binder `Set.member` bodyFVs
       , binderIdent binder `Set.member` freeVarsExprSet scrutinee = Nothing
+      | binderIdent binder `Set.member` bodyFVs
+      , not (rebindThunkInferable scrutinee) = Nothing
       | binderIdent binder `Set.member` bodyFVs =
           Just (MLet False [MstgBind binder (MThunk scrutinee)] body)
       | otherwise = Just body
@@ -719,6 +723,38 @@ passPeephole = guardedPass (MstgPass "peephole" run)
 
 intTypes :: [String]
 intTypes = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64"]
+
+-- Note [Case binders in the peephole pass]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A live binder makes the scrutinee an MThunk with no declared result
+-- reps. The JVM planner infers those reps for ordinary constructors and
+-- integer literals. An Addr# string literal or a managed allocation can
+-- lower in a case but not as a thunk. Also keep the case for wrapped
+-- values. A deferred word load cannot reproduce the tick or charge.
+rebindThunkInferable :: MstgExpr -> Bool
+rebindThunkInferable expr = case expr of
+  MCon {} -> True
+  MLit (NumberLit typ _) -> typ `elem` intTypes
+  MLit {} -> False
+  MTick {} -> False
+  MChargeBytes {} -> False
+  MVar {} -> False
+  MApp {} -> False
+  MOp {} -> False
+  MCase {} -> False
+  MLet {} -> False
+  MLetNoEscape {} -> False
+  MDirectCall {} -> False
+  MPureRecCall {} -> False
+  MUnboxedReturn {} -> False
+  MAllocCon {} -> False
+  MAllocSelector {} -> False
+  MSpeculativeEval {} -> False
+  MRegionVirtualCon {} -> False
+  MTmcLoop {} -> False
+  MManagedSlice {} -> False
+  MSimdCountedLoop {} -> False
+  MMakeHaskellWeak {} -> False
 
 -- | Fold context gate: the peephole folds an unboxed primop only when the
 -- node's declared result context agrees with the folded literal. A
