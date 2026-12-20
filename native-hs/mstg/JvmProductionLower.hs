@@ -2222,6 +2222,12 @@ data CodeBind = CodeBind
   -- 'workerWithCaptures'.
   , cbCapturedKnownBinds :: [(LocKey, (Int, Bool))]
   , cbCapturedForwarders :: [(LocKey, Maybe Int)]
+  -- True only when 'localPap' compiled this bind through its
+  -- recursive arm (the exact group knot fill that installs the
+  -- self Pap).  'wideSelfCfg' requires it in addition to the
+  -- carried known-bind arity evidence, which an outer binder
+  -- with the same key and arity could otherwise supply.
+  , cbRecKnot :: Bool
   } deriving (Eq, Show)
 
 -- | One constructor row (local or pinned boot).
@@ -3381,6 +3387,7 @@ planBind known cafTailOk _unit _mod label ident rhs = case rhs of
         , cbJoinLocs = []
         , cbCapturedKnownBinds = []
         , cbCapturedForwarders = []
+        , cbRecKnot = False
         }
     conArgOk (MVarArg _) = Right ()
     conArgOk (MLitArg (NumberLit _ raw)) = case reads raw :: [(Integer, String)] of
@@ -4662,6 +4669,10 @@ data GenSt = GenSt
   -- | (reference parameter, projection local) candidates in this method.
   -- See Note [Invariant constructor projections on a backedge].
   , gsLoopCons :: [(Int, Int)]
+  -- | Wide local self-recursion recognizer for the body in flight
+  -- (see Note [Wide local self backedges]).  Cleared and restored
+  -- by 'withBody' exactly like 'gsCurrentBlock'.
+  , gsWideSelf :: Maybe WideSelfCfg
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4744,9 +4755,13 @@ freshSlot kind = GenM (\st ->
 -- is reproduced exactly.
 bodyTooLarge :: Int -> [(Int, SlotType)] -> [COp] -> Bool
 bodyTooLarge base kinds ops =
-  base + sum (map (slotSize . snd) kinds) > 65535
-  || endOffset (layoutOps (widenBranches
-       (concatMap initializeLocal kinds ++ ops))) > 65535
+  let widened = widenBranches (concatMap initializeLocal kinds ++ ops)
+  in base + sum (map (slotSize . snd) kinds) > 65535
+     -- Conservative: one stack-map frame per label (synthetic
+     -- widening labels included), bounded by the same u2 limit
+     -- the assembler enforces on frame count.
+     || length [() | CLabel _ <- widened] > 65535
+     || endOffset (layoutOps widened) > 65535
 
 -- | Run a body with a fresh slot supply. See Note [Fused word-carry size fallback].
 withBody :: Int -> GenM [COp] -> GenM ([COp], [(Int, SlotType)])
@@ -4758,9 +4773,10 @@ withSizedBody :: (a -> [COp]) -> Int -> GenM a -> GenM (a, [(Int, SlotType)])
 withSizedBody bodyOps base (GenM run) = GenM (\st ->
   let stIn = st { gsSlots = base, gsSlotKinds = []
                 , gsCurrentBlock = Nothing, gsCarryFired = False, gsLoopCons = []
-                , gsContElig = False, gsContFired = False }
+                , gsContElig = False, gsContFired = False, gsWideSelf = Nothing }
       finish stF = stF { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
                        , gsCurrentBlock = gsCurrentBlock st
+                       , gsWideSelf = gsWideSelf st
                        , gsLoopCons = gsLoopCons st
                        , gsCarryFired = gsCarryFired st
                        , gsCarryFuse = gsCarryFuse st
@@ -4796,6 +4812,146 @@ isSelfEntryLabel name = case stripPrefix "bent" name of
   _ -> False
   where
     isDigit ch = ch >= '0' && ch <= '9'
+
+-- Note [Wide local self backedges]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A local recursive worker ('localPap' over 'workerWithCaptures')
+-- calls itself through its captured self @Pap@ lane, so its
+-- counted tail loop never reaches the @CalLabel@ same-block
+-- backedge (Note [Same-block tail backedges]) and instead pays
+-- one @Apply.apply*@ plus dispatcher bounce per element -- the
+-- measured fill\/scan loops (byte-array stores, address pokes)
+-- whose $direct$ bodies showed @applyWordVoid@ per iteration in
+-- the paired JFR\/disassembly evidence while their lambda-lifted
+-- pure siblings already backedge.  'wideSelfCfg' recognises
+-- exactly that shape over the lifted worker bind: a positive
+-- capture prefix carrying precisely one reference lane whose
+-- binder key is the bind's own key at the bind's logical arity
+-- in the carried captured-known-bind evidence (the self knot,
+-- proved through the actual recursive group as at the
+-- 'wideSelfCfg' guard), and a formal
+-- suffix of at most two logical lanes (one trailing void
+-- included).  The two-lane bound is the no-ApplyFrame fragment
+-- of 'applyLanes': single, paired, word\/ref-void and two-lane
+-- shapes evaluate actuals in logical order and push no surplus
+-- frames, so snapshotting actuals in logical order into fresh
+-- temporaries, committing them to the formal parameter slots
+-- (captures, the self lane included, never stored), asking the
+-- shared bounded-tail guards ('tailGuardOps'), and looping to
+-- 'selfEntryLabel' evaluates every actual exactly once and in
+-- the original order -- no effect is replayed on either arm.
+-- On any guard decline the bail arm re-applies the self @Pap@
+-- from the committed formal slots through the unchanged
+-- 'applyLanes' shapes (synthetic formal-variable actuals are
+-- pure parameter loads), which is the pre-existing transfer
+-- with its own fuel\/dispatcher accounting; the granted arm
+-- spends one fuel and one tail-budget unit inside
+-- @Fiber.tryEnterBoundedTail@ exactly like the @CalLabel@
+-- backedge.  Every other shape -- no self lane, several self
+-- lanes, an unknown rep, more than two formal lanes, a call
+-- through any other slot, or lanes disagreeing with the formal
+-- suffix -- keeps the exact higher-order apply fallback.
+-- Installed only under the 'emitBody' backedge mark, so the
+-- size-fallback replay (mark cleared) reproduces the exact
+-- pre-loop bytecode, and cleared by 'withBody' for every
+-- nested body.
+
+-- | Wide local self-backedge configuration derived from one
+-- lifted worker bind (see the note above): the block label, the
+-- Java slot of the self capture lane, the formal-suffix lanes
+-- in logical order, synthetic formal-variable actuals for the
+-- bail apply, and the formal word\/ref parameter slots in lane
+-- order.
+data WideSelfCfg = WideSelfCfg
+  { wsLabelC :: Int
+  , wsSelfSlotC :: Int
+  , wsFormalLanesC :: [HoLane]
+  , wsFormalArgsC :: [MstgArg]
+  , wsBailFormals :: [(LocKey, Loc)]
+  , wsFormalWordSlotsC :: [Int]
+  , wsFormalRefSlotsC :: [Int]
+  } deriving (Eq, Show)
+
+-- | Derive 'WideSelfCfg' from a lifted worker bind, or 'Nothing'
+-- outside the recognised shape (see the note above).  Lane
+-- indices follow 'paramEnv' exactly: word and reference slots
+-- are handed out in logical order over the whole binder list,
+-- void reps take no slot, and any other rep declines.
+wideSelfCfg :: CodeBind -> Maybe WideSelfCfg
+wideSelfCfg cb = case cbRhs cb of
+  MClosure _ _ _ args _ _ _ ->
+    let reps = cbArgReps cb
+        prefixLen = length args - cbArity cb
+    in if prefixLen <= 0 || length reps /= length args
+         then Nothing
+         else case go 0 0 (zip args reps) of
+           Nothing -> Nothing
+           Just pieces ->
+             let (prefixP, formalP) = splitAt prefixLen pieces
+                 selfSlots = [slot | (binder, HoR, Just slot) <- prefixP
+                                   , locKey (binderIdent binder)
+                                       == locKey (cbIdent cb)]
+                 formalPieceOk (_, HoW, Just _) = True
+                 formalPieceOk (_, HoR, Just _) = True
+                 formalPieceOk (_, HoV, Nothing) = True
+                 formalPieceOk _ = False
+             in case selfSlots of
+                  [selfSlot]
+                    -- Self proof: 'cbRecKnot' (set only by the
+                    -- recursive 'localPap' arm that installs the
+                    -- self @Pap@ in this lane) plus the carried
+                    -- known-bind entry at this bind's logical
+                    -- arity.  Coinciding-key arity evidence from
+                    -- an outer binder is not enough.  The tail
+                    -- site additionally requires the callee slot
+                    -- to be exactly this lane.
+                    | cbRecKnot cb
+                    , maybe False ((== cbArity cb) . fst)
+                        (lookup (locKey (cbIdent cb))
+                                 (cbCapturedKnownBinds cb))
+                    , length formalP >= 1 && length formalP <= 2
+                    , all formalPieceOk formalP
+                    , all (\(_, lane, _) -> lane /= HoV)
+                        (take (length formalP - 1) formalP)
+                    , any (\(_, lane, _) -> lane /= HoV) formalP
+                    -> Just WideSelfCfg
+                         { wsLabelC = cbLabel cb
+                         , wsSelfSlotC = selfSlot
+                         , wsFormalLanesC = [lane | (_, lane, _) <- formalP]
+                         , wsFormalArgsC =
+                             [MVarArg (binderIdent binder)
+                             | (binder, _, _) <- formalP]
+                         , wsBailFormals =
+                             [(locKey (binderIdent bd), LWParam slot)
+                             | (bd, HoW, Just slot) <- formalP]
+                             ++ [(locKey (binderIdent bd), LRParam slot)
+                                | (bd, HoR, Just slot) <- formalP]
+                         , wsFormalWordSlotsC =
+                             [slot | (_, HoW, Just slot) <- formalP]
+                         , wsFormalRefSlotsC =
+                             [slot | (_, HoR, Just slot) <- formalP]
+                         }
+                  _ -> Nothing
+  _ -> Nothing
+  where
+    -- One piece per binder: (binder, lane, parameter slot).
+    go _ _ [] = Just []
+    go wi ri ((binder, rep) : rest)
+      | isVoidRep rep = ((binder, HoV, Nothing) :) <$> go wi ri rest
+      | Set.member rep wordLaneReps =
+          ((binder, HoW, Just (wParamSlot wi)) :) <$> go (wi + 1) ri rest
+      | Set.member rep refLaneReps =
+          ((binder, HoR, Just (rParamSlot (cbWords cb) ri)) :)
+            <$> go wi (ri + 1) rest
+      | otherwise = Nothing
+
+-- | Install 'wideSelfCfg' for the body in flight, restoring the
+-- enclosing mark (see Note [Wide local self backedges]).
+withWideSelf :: Maybe WideSelfCfg -> GenM a -> GenM a
+withWideSelf cfg (GenM run) = GenM (\st ->
+  case run (st { gsWideSelf = cfg }) of
+    Left why -> Left why
+    Right (a, st1) -> Right (a, st1 { gsWideSelf = gsWideSelf st }))
 
 -- | Mark the body being lowered as block @(label, words, refs)@
 -- for same-block tail transfers, restoring the enclosing mark.
@@ -5008,7 +5164,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
       st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 [] Nothing True False
-              False True False []
+              False True False [] Nothing
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
@@ -5627,7 +5783,9 @@ emitBody ctx origin cb = do
                    Nothing -> pure []
             else pure []
           eager <- if elig
-            then withCurrentBlock (label, nw, nr, True) (lowerBodyTail ctx env cb body)
+            then withCurrentBlock (label, nw, nr, True)
+                   (withWideSelf (wideSelfCfg cb)
+                     (lowerBodyTail ctx env cb body))
             else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
           pure (((trial ++ showTrial) ++ sfTrial) ++ eager, (mpr0, loopCons0)))
@@ -6783,7 +6941,12 @@ lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
 -- variables and literals, at most one nested word-field
 -- unboxing, and saturated tail applications to a lexical
 -- callee or a function in this module (see
--- 'boundedEvalConBody').  No let groups, no other leaves.
+-- 'boundedEvalConBody').  No let groups, no other leaves.  One
+-- composed exception: an exit join inlined at its sole tail
+-- application (Note [Inlining an exit join in an evaluated-Con
+-- arm]) may additionally carry that note's one bounded
+-- @writeWord8Array#@ multi case, word narrowing, and
+-- literal-divisor @remInt#@, at the composed budget there.
 --
 -- The shortcut fires only for an actual loop: it requires a
 -- current eligible block ('gsCurrentBlock', installed only by
@@ -6973,17 +7136,332 @@ evaluatedConShape ctx env v binder dataAlts defBody =
     admit con binders body = do
       row <- either (const Nothing) Just (findCtor ctx con)
       lanes <- either (const Nothing) Just (mapM repLane (crReps row))
-      if length binders == length lanes && not (null lanes)
-           && all (== WL) lanes
-           && boundedEvalConBody ctx env binder binders body
-        then Just (row, binders, body) else Nothing
+      let ok b = length binders == length lanes && not (null lanes)
+            && all (== WL) lanes
+            && boundedEvalConBody ctx env binder binders b
+          okInlined b = length binders == length lanes && not (null lanes)
+            && all (== WL) lanes
+            && boundedEvalConBodyBudget 96 ctx env binder binders b
+      if ok body
+        then Just (row, binders, body)
+        else case inlineExitJoinBody body of
+               -- See Note [Inlining an exit join in an evaluated-Con
+               -- arm]: the transformed body must pass the same
+               -- bounded walker, and the speculative retention in
+               -- 'evaluatedConHit' (loop path: a real backedge in
+               -- the arm ops; continuation path: the size-replayed
+               -- 'gsContFired' mark) is the exact economic
+               -- admission.  Any decline here or in the speculative
+               -- lowering returns @([], st0)@, so the untouched
+               -- continuation dispatch below runs verbatim.
+               Just body' | okInlined body' -> Just (row, binders, body')
+               _ -> Nothing
+-- Note [Inlining an exit join in an evaluated-Con arm]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The measured fill\/scan loop's seed arm is not a straight-line
+-- primop chain: after a @+#@ case on the seed field, it binds a
+-- one-formal @jumped-to@ exit join whose body performs the element
+-- write and tail-applies the enclosing recursive worker through
+-- its captured self lane, then splits on @remInt#@ by a nonzero
+-- literal and applies the join once at each of the two disjoint
+-- alternative tails (a computed word variable in the default arm,
+-- the literal @0@ in the zero arm).  Lowered verbatim, that is two
+-- dispatcher bounces per element (the join application, then the
+-- self application from inside the join's block, where the wide
+-- backedge mark of the enclosing worker does not reach).
+--
+-- 'inlineExitJoinBody' admits exactly that shape, purely: a
+-- prefix of straight-line single-alternative prim cases in front
+-- of a non-recursive singleton @let-no-escape@ whose closure is
+-- @jumped-to@ with one word-lane formal, applied one or two times
+-- (by exact key, 'freeVars'-counted) as saturated tail applications
+-- in disjoint alternatives of bounded word cases.  At each site
+-- the join formal binder is reused in a case on that site's actual
+-- (a variable or a number literal), with the join body copied
+-- verbatim beneath it, instead of substituting the actual into
+-- the body.  Admission requires checked captures: the join,
+-- formal, capture and state-token keys are pairwise distinct as
+-- a set (and the join\/formal spellings and rep lists differ),
+-- no actual aliases any of them, and every free variable of the
+-- join body a capture, the formal, or a state token.  Every
+-- binder on the path from the arm root to a site -- the
+-- straight-line prefix cases and every case or alternative
+-- binder in the tree -- must avoid the join, the formal, and
+-- every copied free local (a capture or token the body
+-- mentions): a copied occurrence of the captured worker index
+-- must never resolve to an intervening rebinding of it.  It
+-- declines on any join-body binder
+-- carrying the formal or a variable actual's key (the actual's own
+-- definer, not capture, is the one allowed bearer outside the join
+-- body), on formal or actual keys in callee or @MOp@ join-ident
+-- position inside the join body, on any other join occurrence, on
+-- applications elsewhere in the case tree, and on case scrutinees
+-- mentioning the join or the formal.  One bounded pass
+-- ('exprKeySets') collects the body's mentioned, binder and
+-- callee keys and each scrutinee's mentioned keys, so admission
+-- never walks an untrusted tree per key.
+-- The result must still pass the bounded walker at the composed
+-- budget, and retention stays with
+-- 'evaluatedConHit': speculative lowering keeps the arm only on a
+-- real self backedge (loop path) or under the size-replayed
+-- continuation mark, and every decline -- shape, walker, lowering
+-- refusal, or no backedge -- returns @([], st0)@ so the regular
+-- continuation dispatch (force, pop, entered arm) cannot be
+-- skipped on a miss: the gate and projection precede every arm op
+-- and transfer to the fallback label before any of them execute.
+-- Synthetic bail formals are safe for the same reason the wide
+-- bail is: the inlined tail application snapshots its actuals
+-- once, commits them to the enclosing worker's formal slots
+-- behind the invariant capture prefix, and the bail re-applies
+-- from the committed slots -- the join's write has already
+-- executed exactly once on either arm and is never replayed.  The
+-- selective-loop projection cache hazards are unchanged: the
+-- cache is keyed on the scrutinee parameter slot, restored by
+-- 'emitBody' only when no op in the method stores to it, and the
+-- wide commit never stores to a capture-prefix slot, so a cached
+-- projection of an invariant capture stays valid across the
+-- backedge the inlined form enables.
+
+-- | Inline a singleton exit join at its one or two saturated tail
+-- applications (see the note above), or 'Nothing' outside the shape.
+-- Straight-line prim-case prefixes in front of the let are threaded
+-- through with the join and formal keys and the copied free
+-- locals the let arm returns, so their scrutinees are checked
+-- against the join\/formal keys and their binders against all
+-- three once the let is reached.
+inlineExitJoinBody :: MstgExpr -> Maybe MstgExpr
+inlineExitJoinBody body0 = case go (96 :: Int) body0 of
+  Just (body', _, _, _) -> Just body'
+  Nothing -> Nothing
+  where
+    -- The result carries the join and formal keys (for scrutinee
+    -- checks) and the copied free locals (captures and tokens the
+    -- join body mentions): no prefix or tree binder on the path
+    -- to a site may carry any of them, or a copied occurrence
+    -- would resolve to that intervening binder instead of the
+    -- captured local or token it named at the join definition.
+    go fuel _ | fuel <= 0 = Nothing
+    go _ (MLetNoEscape False
+          [MstgBind jbind
+             (MClosure "jumped-to" _ caps [formal] jbody _ _)]
+          letBody)
+      = inlineLet jbind caps formal jbody letBody
+    go fuel (MTick tag sub) = do
+      (sub', jk, fk, copied) <- go (fuel - 1) sub
+      pure (MTick tag sub', jk, fk, copied)
+    go fuel (MCase scrut cb ty [MstgAlt MDefaultAlt abs sub])
+      | wordCaseTy ty = do
+          (sub', jk, fk, copied) <- go (fuel - 1) sub
+          if binderClear jk fk copied cb
+               && all (binderClear jk fk copied) abs
+               && scrutClear jk fk scrut
+            then pure (MCase scrut cb ty [MstgAlt MDefaultAlt abs sub']
+                      , jk, fk, copied)
+            else Nothing
+    go _ _ = Nothing
+    binderClear jk fk copied b =
+      let k = locKey (binderIdent b)
+       in k /= jk && k /= fk && Set.notMember k copied
+    scrutClear jk fk scrut = case exprKeySets 96 scrut of
+      Just (mentioned, _, _) ->
+        Set.notMember jk mentioned && Set.notMember fk mentioned
+      Nothing -> False
+    wordCaseTy (MPrimAlt rp) = Set.member (repSpelling rp) wordLaneReps
+    wordCaseTy _ = False
+    inlineLet jbind caps formal jbody letBody = do
+      sets <- exprKeySets 96 jbody
+      inlineChecked jbind caps formal jbody letBody sets
+    inlineChecked jbind caps formal jbody letBody (bodyMentioned, bodyBinders, bodyCalls)
+      | Just _ <- exprKeySets 96 letBody
+      , wordFormal
+      , nApps >= 1 && nApps <= 2
+      , fkey `elem` freeVars jbody
+      , distinctKeys
+      , joinFormalDistinct
+      , all captureChecked (freeVars jbody)
+      , Set.notMember jkey bodyMentioned
+      , Set.notMember fkey bodyBinders
+      , Set.notMember fkey bodyCalls
+      = (\b -> (b, jkey, fkey, copiedSet)) <$> tree letBody
+      | otherwise = Nothing
+      where
+        jkey = locKey (binderIdent jbind)
+        fkey = locKey (binderIdent formal)
+        capKeys = map locKey caps
+        capSet = Set.fromList capKeys
+        tokenKeys = [locKey forkVoidToken, locKey realWorldToken]
+        tokenSet = Set.fromList tokenKeys
+        -- One set cardinality check replaces the pairwise scan:
+        -- join, formal, every capture and both tokens distinct.
+        distinctKeys =
+          Set.size (Set.fromList (jkey : fkey : capKeys ++ tokenKeys))
+            == length capKeys + 4
+        joinFormalDistinct =
+          miName (binderIdent jbind) /= miName (binderIdent formal)
+            && binderReps jbind /= binderReps formal
+        -- Copied free locals: captures and tokens the body
+        -- mentions freely.  Tree and prefix binders carrying any
+        -- of these decline (see the note above); the formal is
+        -- checked separately as the reused binder's key.
+        copiedSet = Set.intersection bodyMentioned capTokenSet
+        capTokenSet = Set.union capSet tokenSet
+        nApps = length (filter (== jkey) (freeVars letBody))
+        wordFormal = case map repSpelling (binderReps formal) of
+          [rep] -> Set.member rep wordLaneReps
+          _ -> False
+        formalRep = case binderReps formal of
+          (rp : _) -> rp
+          [] -> MstgRep "int"
+        captureChecked k =
+          Set.member k capSet || k == fkey || Set.member k tokenSet
+        -- Reuse the formal binder in a case on this site's actual,
+        -- with the join body verbatim beneath it.  A variable
+        -- actual must not alias a capture, and no join-body binder
+        -- may carry its key: at the application site its own
+        -- definer (a case binder in the tree below) is the one
+        -- allowed bearer, which a binder inside the copied body
+        -- would shadow.
+        wrap actual = MCase (argExpr actual) formal (MPrimAlt formalRep)
+          [MstgAlt MDefaultAlt [] jbody]
+        argExpr (MVarArg v) = MVar v
+        argExpr (MLitArg lit) = MLit lit
+        joinActual actual@(MVarArg v)
+          | k /= jkey && k /= fkey
+          , Set.notMember k capTokenSet
+          , Set.notMember k bodyBinders
+          , Set.notMember k bodyCalls
+          = Just (wrap actual)
+          where k = locKey v
+        joinActual actual@(MLitArg (NumberLit _ _)) = Just (wrap actual)
+        joinActual _ = Nothing
+        -- Tail applications of the join in disjoint alternatives
+        -- of bounded word cases.  Scrutinees are scanned
+        -- syntactically (incl. @MOp@ join idents, which
+        -- 'freeVars' misses) in one bounded pass each; every case
+        -- and alternative binder on the path to a site must avoid
+        -- the join, the formal and every copied free local; any
+        -- other application in the tree declines, and 'nApps'
+        -- bounds the counted occurrences.
+        tree (MApp callee [actual])
+          | locKey callee == jkey = joinActual actual
+          | otherwise = Nothing
+        tree (MApp _ _) = Nothing
+        tree (MTick tag sub) = MTick tag <$> tree sub
+        tree (MCase scrut cb ty alts)
+          | wordCaseTy ty
+          , binderClear jkey fkey copiedSet cb
+          , all altKeysOk alts
+          , scrutClear jkey fkey scrut
+          = (\alts' -> MCase scrut cb ty alts') <$> mapM altGo alts
+          where
+            altKeysOk (MstgAlt _ bs _) = all (binderClear jkey fkey copiedSet) bs
+        tree _ = Nothing
+        altGo (MstgAlt acon bs body)
+          | headOk acon = (\b -> MstgAlt acon bs b) <$> tree body
+          | otherwise = Nothing
+        headOk MDefaultAlt = True
+        headOk (MLitAlt (NumberLit _ _)) = True
+        headOk (MLitAlt (CharLit _)) = True
+        headOk _ = False
+
+-- | One bounded pass over an expression collecting its ident
+-- keys: every mentioned key (occurrences and binders), binder
+-- keys, and callee\/constructor\/@MOp@ join-ident keys.
+-- 'Nothing' past the node budget, so the exit-join admission
+-- fails closed on oversized untrusted trees instead of walking
+-- them once per key.  Conservative for decline checks: no
+-- binder-shadowing removal, so a key bound or called anywhere
+-- in the tree is reported in its set.
+exprKeySets :: Int -> MstgExpr
+            -> Maybe (Set.Set LocKey, Set.Set LocKey, Set.Set LocKey)
+exprKeySets budget expr = case go budget expr of
+  Just (_, sets) -> Just sets
+  Nothing -> Nothing
+  where
+    emptySets = (Set.empty, Set.empty, Set.empty)
+    oneSet k = (Set.singleton k, Set.empty, Set.empty)
+    callSet k = (Set.singleton k, Set.empty, Set.singleton k)
+    binderSet k = (Set.singleton k, Set.singleton k, Set.empty)
+    unionSets (a, b, c) (d, e, f) =
+      (Set.union a d, Set.union b e, Set.union c f)
+    go :: Int -> MstgExpr
+       -> Maybe (Int, (Set.Set LocKey, Set.Set LocKey, Set.Set LocKey))
+    go fuel node
+      | fuel <= 0 = Nothing
+      | otherwise = case node of
+          MVar i -> Just (fuel - 1, oneSet (locKey i))
+          MLit _ -> Just (fuel - 1, emptySets)
+          MApp c as -> callArgs fuel (locKey c) as
+          MCon c as -> callArgs fuel (locKey c) as
+          MOp _ as _ mj -> case mj of
+            Just j -> callArgs fuel (locKey j) as
+            Nothing -> goArgs (fuel - 1) as
+          MCase s cb _ alts -> do
+            (f1, s1) <- go (fuel - 1) s
+            (f2, s2) <- goAlts f1 alts
+            pure (f2, unionSets (binderSet (locKey (binderIdent cb)))
+                                 (unionSets s1 s2))
+          MTick _ e -> go (fuel - 1) e
+          MChargeBytes _ e -> go (fuel - 1) e
+          -- These forms cannot pass walkArm. Decline before copying.
+          MLet {} -> Nothing
+          MLetNoEscape {} -> Nothing
+          MDirectCall {} -> Nothing
+          MPureRecCall {} -> Nothing
+          MUnboxedReturn {} -> Nothing
+          MAllocCon {} -> Nothing
+          MAllocSelector {} -> Nothing
+          MSpeculativeEval {} -> Nothing
+          MRegionVirtualCon {} -> Nothing
+          MTmcLoop {} -> Nothing
+          MManagedSlice {} -> Nothing
+          MSimdCountedLoop {} -> Nothing
+          MMakeHaskellWeak {} -> Nothing
+    callArgs fuel k as = do
+      (f, s) <- goArgs (fuel - 1) as
+      pure (f, unionSets (callSet k) s)
+    goArgs fuel [] = Just (fuel, emptySets)
+    goArgs fuel (MLitArg _ : as)
+      | fuel <= 0 = Nothing
+      | otherwise = goArgs (fuel - 1) as
+    goArgs fuel (MVarArg v : as)
+      | fuel <= 0 = Nothing
+      | otherwise = do
+          (f, s) <- goArgs (fuel - 1) as
+          pure (f, unionSets (oneSet (locKey v)) s)
+    goBinders fuel [] = Just (fuel, emptySets)
+    goBinders fuel (bd : rest)
+      | fuel <= 0 = Nothing
+      | otherwise = do
+          (f, s) <- goBinders (fuel - 1) rest
+          pure (f, unionSets (binderSet (locKey (binderIdent bd))) s)
+    goAlts fuel [] = Just (fuel, emptySets)
+    goAlts fuel (MstgAlt _ bs b : rest) = do
+      (f1, s1) <- goBinders fuel bs
+      (f2, s2) <- go f1 b
+      (f3, s3) <- goAlts f2 rest
+      pure (f3, unionSets s1 (unionSets s2 s3))
+
 -- | Bounded arm bodies for 'evaluatedConHit' (see the Note):
 -- one global node budget and one nested credit thread through
 -- the walk; seen sets seed from env slots and outer binders.
 boundedEvalConBody :: MCtx -> LEnv -> MstgBinder -> [MstgBinder]
                    -> MstgExpr -> Bool
 boundedEvalConBody ctx env binder binders body =
-  case walkArm (48, 1, refKeys0, wordKeys0) body of
+  boundedEvalConBodyBudget 48 ctx env binder binders body
+
+-- | 'boundedEvalConBody' at an explicit node budget.  The shared
+-- budget is 48; an inlined exit join (see Note [Inlining an exit
+-- join in an evaluated-Con arm]) legitimately composes a primop
+-- prefix and case tree with up to two verbatim copies of the join
+-- body and is admitted at 96 -- still one bounded compile-cost
+-- budget, with retention in
+-- 'evaluatedConHit' (a real backedge, or the size-replayed
+-- continuation mark) remaining the exact economic admission.
+boundedEvalConBodyBudget :: Int -> MCtx -> LEnv -> MstgBinder
+                         -> [MstgBinder] -> MstgExpr -> Bool
+boundedEvalConBodyBudget budget ctx env binder binders body =
+  case walkArm (budget, 1, refKeys0, wordKeys0) body of
     Just _ -> True
     Nothing -> False
   where
@@ -7016,7 +7494,22 @@ boundedEvalConBody ctx env binder binders body =
           && length args <= 4
           && all wordRepOk reps
           && all (wordArgOk st) args = spend (length args) st
+      -- Literal-divisor remainder (see Note [Inlining an exit join
+      -- in an evaluated-Con arm]): @remInt#@ by a nonzero literal
+      -- cannot trap, so it joins the total fragment in place; a
+      -- variable or zero divisor keeps the exact decline.
+      | nm == "remInt#" && primArity nm == Just (length args)
+          && length args == 2
+          && all wordRepOk reps
+          && all (wordArgOk st) args
+          && remDivisorOk args = spend (length args) st
       | otherwise = Nothing
+    remDivisorOk [_, MLitArg (NumberLit typ raw)]
+      | typ `elem` ["int", "int64"] =
+          either (const False) (/= 0) (wordLitValue typ raw)
+    remDivisorOk _ = False
+    refArgOk (_, _, refKeys, _) (MVarArg v) = locKey v `elem` refKeys
+    refArgOk _ _ = False
     wordRepOk rp = Set.member (repSpelling rp) wordLaneReps
     wordArgOk (_, _, _, wordKeys) (MVarArg v) = locKey v `elem` wordKeys
     wordArgOk _ (MLitArg (NumberLit _ _)) = True
@@ -7041,7 +7534,27 @@ boundedEvalConBody ctx env binder binders body =
         _ -> Nothing
       MPolyAlt -> refCase st scrut bnd alts
       MAlgAlt _ -> refCase st scrut bnd alts
+      MMultiAlt 0 -> writeCase st scrut bnd alts
       MMultiAlt _ -> Nothing
+    -- The element write of the measured loop (see Note [Inlining
+    -- an exit join in an evaluated-Con arm]): a zero-result multi
+    -- case over @writeWord8Array#@ with a seen reference base, seen
+    -- word index and value, and the state token.  One bounded
+    -- effect, in arm order after the gate: a gate miss transfers
+    -- before it, a hit executes it exactly once before the
+    -- retained backedge or bail.
+    writeCase st (MOp (MPrimOp "writeWord8Array#")
+                      [base, ix, val, tok] [] Nothing) bnd
+                 [MstgAlt (MDataAlt _) [] body]
+      | wordBinderOk bnd
+      , refArgOk st base
+      , wordArgOk st ix
+      , wordArgOk st val
+      , primStateToken env tok
+      = case spend 5 st of
+          Just st1 -> walkArm (addWord bnd st1) body
+          Nothing -> Nothing
+    writeCase _ _ _ _ = Nothing
     addWord bnd (budget, credit, refKeys, wordKeys) =
       (budget, credit, refKeys, locKey (binderIdent bnd) : wordKeys)
     wordArms st pre alts
@@ -7102,6 +7615,20 @@ boundedEvalConBody ctx env binder binders body =
           Just (LFun (CalLabel _ _ _ reps _)) -> length args == length reps
           Just (LFun (CalImport _ _ _ arity _ _)) -> length args == arity
           Just (LJoin _ _ _ formals) -> length args == length formals
+          -- Typed capture (see Note [Inlining an exit join in an
+          -- evaluated-Con arm]): a reference parameter whose
+          -- declared formal rep is @lifted@ and whose carried
+          -- known-bind arity saturates the application.  Logical
+          -- arity comes from the typed-capture evidence, never
+          -- from the slot: retention in 'evaluatedConHit' still
+          -- requires the speculative lowering to produce the
+          -- enclosing block's backedge, so a non-self capture
+          -- declines there and keeps the exact fallback.
+          Just (LRParam _)
+            | lookup (locKey callee) (leFormalReps env) == Just "lifted"
+            , Just (arity, _) <- lookup (locKey callee) (leKnownBinds env)
+            , arity >= 1 && arity <= 8
+            -> length args == arity
           Just _ -> False
           Nothing -> ownTopOk
         -- Lambda lifting can turn an exit join into a sibling function.
@@ -7141,7 +7668,7 @@ boundedEvalConBody ctx env binder binders body =
       , "uncheckedShiftRA64#" ]
     unaryTotal =
       [ "negateInt#", "not#", "notI#", "notWord#", "not64#"
-      , "int2Word#", "word2Int#", "ord#", "chr#" ]
+      , "int2Word#", "word2Int#", "wordToWord8#", "ord#", "chr#" ]
     int64Binary =
       [ "plusInt64#", "subInt64#", "timesInt64#"
       , "uncheckedIShiftL64#", "uncheckedIShiftRA64#"
@@ -11422,7 +11949,8 @@ localPap :: MCtx -> LEnv -> Bool -> Int -> CodeBind -> [ThunkCap]
 localPap ctx env recursive dest cb caps0 = do
   (caps, joinLocs) <- expandJoinCaps ctx env caps0
   worker0 <- workerWithCaptures env cb caps
-  let worker = worker0 { cbJoinLocs = joinLocs ++ cbJoinLocs worker0 }
+  let worker = worker0 { cbJoinLocs = joinLocs ++ cbJoinLocs worker0
+                       , cbRecKnot = recursive }
   let nw = cbWords worker
       nr = cbRefs worker
       physical = filter ((/= LVoid) . snd) caps
@@ -27721,25 +28249,7 @@ lowerCallTail ctx env callee args res = do
     -- leg and precedes every decrement on refusal).  Every decline
     -- branches to the caller's bail label with the operand stack
     -- empty, exactly as the bounce it falls through to expects.
-    tailGuards lBail =
-      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
-      , CPushLong 1, CLCmp, CIfLe lBail ]
-      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "checking" "Z"
-         , CIfNe lBail ]
-      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
-         , CPushInt 0, CIfCmpNe lBail ]
-      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "raised"
-             "Lghcjvm/rts/HsException;"
-         , CIfNonNull lBail ]
-      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "deliveringAsync" "Z"
-         , CIfNe lBail ]
-      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "allocLimitEnabled" "Z"
-         , CIfNe lBail ]
-      ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z"
-         , CIfNe lBail ]
-      ++ [ CLoadRef 1
-         , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterBoundedTail" "()Z"
-         , CIfEq lBail ]
+    tailGuards = tailGuardOps
     -- Note [Same-block tail backedges]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     -- A saturated tail transfer to the block currently being lowered
@@ -28383,7 +28893,64 @@ lowerHigherOrderTail picEligible ctx env loc args res = case loc of
           else refuseGen "zero-argument lifted closure in word position"
       | otherwise = do
           lanes <- mapM (hoLaneOfArg ctx env) args
-          applyLanes picEligible ctx env slot (zip args lanes)
+          wide <- GenM (\st -> Right (gsWideSelf st, st))
+          case wide of
+            -- Note [Wide local self backedges]: a saturated call
+            -- through this worker's own captured self lane, with
+            -- actuals matching the formal suffix lanes exactly,
+            -- loops in place under the bounded-tail guards; the
+            -- bail arm keeps the unchanged apply transfer.
+            Just cfg
+              | slot == wsSelfSlotC cfg
+              , lanes == wsFormalLanesC cfg
+              -- The bail apply names the original formals. An intervening
+              -- binder may shadow a key even if the actual is a literal.
+              -- Require each load to read precisely the committed slot.
+              , all (\(key, expected) -> lookup key (leLocs env) == Just expected)
+                    (wsBailFormals cfg)
+              -> wideSelfLoop ctx env cfg picEligible args lanes
+            _ -> applyLanes picEligible ctx env slot (zip args lanes)
+
+-- | Wide local self backedge transfer (see Note [Wide local self
+-- backedges]): snapshot every non-void actual, in logical order,
+-- into a fresh temporary (exactly one evaluation, as the apply
+-- arm would), commit the temporaries to the formal parameter
+-- slots behind the invariant capture prefix, run the shared
+-- bounded-tail guards, and loop to the entry label; or, on any
+-- decline, re-apply the self @Pap@ from the committed slots
+-- through the unchanged 'applyLanes' arm.  The formal suffix is
+-- at most two lanes ('wideSelfCfg'), so no 'ApplyFrame' pushes
+-- interleave with actual evaluation on either arm.
+wideSelfLoop :: MCtx -> LEnv -> WideSelfCfg -> Bool
+             -> [MstgArg] -> [HoLane] -> GenM [COp]
+wideSelfLoop ctx env cfg picEligible args lanes = do
+  temps <- mapM allocTemp lanes
+  snapParts <- mapM snapOne (zip3 args lanes temps)
+  lBail <- freshLabel "wbail"
+  bail <- applyLanes picEligible ctx env (wsSelfSlotC cfg)
+            (zip (wsFormalArgsC cfg) (wsFormalLanesC cfg))
+  let wordTemps = [t | (HoW, Just t) <- zip lanes temps]
+      refTemps = [t | (HoR, Just t) <- zip lanes temps]
+      commitW = concatMap (\(t, s) -> [CLoadLong t, CStoreLong s])
+        (zip wordTemps (wsFormalWordSlotsC cfg))
+      commitR = concatMap (\(t, s) -> [CLoadRef t, CStoreRef s])
+        (zip refTemps (wsFormalRefSlotsC cfg))
+  pure (concat snapParts ++ commitW ++ commitR
+    ++ tailGuardOps lBail
+    ++ [CGoTo (selfEntryLabel (wsLabelC cfg)), CLabel lBail]
+    ++ bail)
+  where
+    allocTemp HoW = Just <$> freshSlot SLong
+    allocTemp HoR = Just <$> freshSlot SRef
+    allocTemp HoV = pure Nothing
+    snapOne (arg, HoW, Just t) = do
+      ops <- lowerWArg ctx env arg
+      pure (ops ++ [CStoreLong t])
+    snapOne (arg, HoR, Just t) = do
+      ops <- lowerRArg ctx env arg
+      pure (ops ++ [CStoreRef t])
+    snapOne (_, HoV, Nothing) = pure []
+    snapOne _ = refuseGen "wideSelfLoop temporary shape"
 
 -- | The @picEligible@ flag admits exactly one shape to the
 -- @invokedynamic@ PIC: the paired arguments are exactly
@@ -28466,6 +29033,36 @@ applyLanes picEligible ctx env target pairedArgs = applyTo target pairedArgs
         frames <- mapM (hoFrameOps ctx env) (reverse rest)
         hoHead slot h (concat frames)
       [] -> refuseGen "higher-order call shape"
+
+-- | The shared bounded-tail guard legs of the same-block backedge,
+-- both direct-link transfers and the wide local self backedge
+-- (Note [Wide local self backedges]): @fuel > 1@, @checking@ off,
+-- @pollFlags@ zero, @raised@ null, @deliveringAsync@ clear,
+-- @allocLimitEnabled@ clear, @debugStepping@ clear, then
+-- @Fiber.tryEnterBoundedTail()@ (which re-reads the owner inbox
+-- leg and precedes every decrement on refusal).  Every decline
+-- branches to the caller's bail label with the operand stack
+-- empty.
+tailGuardOps :: String -> [COp]
+tailGuardOps lBail =
+  [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+  , CPushLong 1, CLCmp, CIfLe lBail ]
+  ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "checking" "Z"
+     , CIfNe lBail ]
+  ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "pollFlags" "I"
+     , CPushInt 0, CIfCmpNe lBail ]
+  ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "raised"
+         "Lghcjvm/rts/HsException;"
+     , CIfNonNull lBail ]
+  ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "deliveringAsync" "Z"
+     , CIfNe lBail ]
+  ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "allocLimitEnabled" "Z"
+     , CIfNe lBail ]
+  ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "debugStepping" "Z"
+     , CIfNe lBail ]
+  ++ [ CLoadRef 1
+     , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterBoundedTail" "()Z"
+     , CIfEq lBail ]
 
 -- | Instance @$direct@ worker name and descriptor for a label.
 workerName :: Int -> String
