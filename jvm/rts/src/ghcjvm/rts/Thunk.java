@@ -5916,6 +5916,61 @@ public sealed class Thunk implements Blocker
         || f.fuel <= 2;
   }
 
+  /**
+   * Note [Strict Fold Ready Gate]: per-iteration gate for the generated
+   * strict-list-fold loop (see the peer emission site in the compiler).
+   * The caller re-checks this predicate before every iteration and
+   * deopts to the original worker closure at the current list and
+   * accumulator the moment it returns false, so every observation or
+   * unsafe transition is a fast exit, never a fault.
+   *
+   * <p>Pure predicate: reserves nothing, debits no fuel, and mutates no
+   * fiber state (in particular it never calls a {@code tryEnter*}
+   * grant, whose fuel-zeroing arm would be a debit). The generated loop
+   * keeps normal nursery/allocation charges for each committed step and
+   * debits fuel itself per committed iteration; strictFoldReady only
+   * decides whether the next iteration may start. Legs, cheapest first:
+   * {@code fuel > 8} headroom so one committed iteration plus the exit
+   * reconstruction always fit before the dispatcher safe point; the
+   * summary poll word plus the debugger-owned {@code debugStepping}
+   * mark and any in-flight {@code raised} exception; the shared
+   * {@link #directForceGateClosed} prefix (telemetry, direct-force
+   * enablement, {@code FAST_RUNTIME}, and {@link Apply#drainGateOpen}:
+   * checking, delivering, allocation-limit, skip-poll, deferred async,
+   * and the pending-async speculation probe); the shallow direct depth
+   * of {@link #drainBoundedContinue}, keeping the fold inside the one
+   * core direct call with zero Java recursion (INV-STACK-001..005); the
+   * authoritative mounted-capability inbox flag, failing closed for a
+   * scheduled-but-unmounted fiber whose poll word is only a hint
+   * (INV-RTS-002/004); and finally current-segment headroom via
+   * {@link Fiber#canReserveFast}{@code (0, 4)}, so an insufficient
+   * segment deopts before any spill or growth is forced.
+   */
+  public static boolean strictFoldReady(Fiber f) {
+    if (f == null
+        || f.fuel <= 8
+        || f.pollFlags != 0
+        || f.debugStepping
+        || f.raised != null) {
+      return false;
+    }
+    if (directForceGateClosed(f)) {
+      return false;
+    }
+    if (f.directDepth > 2) {
+      return false;
+    }
+    Capability cap = f.mountedCap;
+    if (cap != null) {
+      if (cap.inboxPending) {
+        return false;
+      }
+    } else if (f.scheduled) {
+      return false;
+    }
+    return f.canReserveFast(0, 4);
+  }
+
   /** Verbatim settled-stack conjunction; see Note [W280 Direct-Force Inline Budget]. */
   private static boolean settledStackIntact(Fiber f, Info expectedTop, int expectedDepth) {
     return f.stackDepthRefs() == expectedDepth

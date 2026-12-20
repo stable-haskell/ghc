@@ -77,6 +77,7 @@ import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
 import Control.Monad (when)
+import qualified Control.Monad as Monad (guard)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
@@ -5012,7 +5013,7 @@ lowerModuleClass binding allPlans plan evidence = do
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
   Closure.checkU2Limit "production-rts: method count" (2 * length tops + 3)
-  (_, st1) <- runGenM (mapM_ (genTopBody ctx False) tops) st0
+  (_, st1) <- runGenM (mapM_ (genTopBody ctx ModuleWorker) tops) st0
   let allBlocks = reverse (gsBlocks st1)
       allSpecs = reverse (gsSpecs st1)
   methods <- mapM (emitBlockMethods ctx (length tops) (length allBlocks > runShardBlocks)) allBlocks
@@ -5508,15 +5509,18 @@ checkBlockSpec s cb
       MClosure upd _ _ [] _ _ _ -> upd == "updatable" || upd == "single-entry"
       _ -> False
 
--- | Generate one block body.  The 'Bool', true only for local bind
--- site workers (LNE and locally bound join workers), gates only
--- same-block backedge eligibility in 'emitBody'.
-genTopBody :: MCtx -> Bool -> CodeBind -> GenM ()
-genTopBody ctx localWorker cb = GenM (Bifunctor.first (atBinding (mcUnit ctx) (mcMod ctx) (cbIdent cb))
-                            . runGenM (emitBody ctx localWorker cb))
+-- | Both kinds of local worker can take a same-block backedge.
+-- Only a proved recursive let-no-escape join can keep the strict
+-- accumulator unboxed over the evaluated list prefix.
+data WorkerOrigin = ModuleWorker | LocalWorker | RecursiveLne
+  deriving (Eq)
 
-emitBody :: MCtx -> Bool -> CodeBind -> GenM ()
-emitBody ctx localWorker cb = do
+genTopBody :: MCtx -> WorkerOrigin -> CodeBind -> GenM ()
+genTopBody ctx origin cb = GenM (Bifunctor.first (atBinding (mcUnit ctx) (mcMod ctx) (cbIdent cb))
+                            . runGenM (emitBody ctx origin cb))
+
+emitBody :: MCtx -> WorkerOrigin -> CodeBind -> GenM ()
+emitBody ctx origin cb = do
   let label = cbLabel cb
       nw = cbWords cb
       nr = cbRefs cb
@@ -5544,7 +5548,7 @@ emitBody ctx localWorker cb = do
   -- FUNCTION blocks only, and module tops only with a reference
   -- lane; local workers keep every lane shape.  (THUNK/single-entry
   -- blocks keep the dispatcher entry protocol.)
-  let eligible = blockKind == 1 && (localWorker || nr > 0)
+  let eligible = blockKind == 1 && (origin /= ModuleWorker || nr > 0)
       -- @$pureRec@ eligibility is independent of the backedge
       -- mark: a top-level word-only worker (@nr == 0@) is exactly
       -- the measured tak shape, and word-only blocks never earn
@@ -5611,11 +5615,22 @@ emitBody ctx localWorker cb = do
                    Just gate -> showFastTrialOps gate
                    Nothing -> pure []
             else pure []
+          -- See Note [Strict list-fold fast loop at join workers]:
+          -- the @strictFoldPlan@ gate prepends the
+          -- bounded fold prefix of 'strictFoldLoop' to the same
+          -- untouched eager ops.  The size-fallback replay clears
+          -- @prOk@, which disables this prefix exactly like the
+          -- other trials, reproducing the exact guest body.
+          sfTrial <- if prOk && origin == RecursiveLne
+            then case strictFoldPlan ctx env cb body of
+                   Just trialOps -> trialOps
+                   Nothing -> pure []
+            else pure []
           eager <- if elig
             then withCurrentBlock (label, nw, nr, True) (lowerBodyTail ctx env cb body)
             else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
-          pure ((trial ++ showTrial) ++ eager, (mpr0, loopCons0)))
+          pure (((trial ++ showTrial) ++ sfTrial) ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
         -- re-zeroes the same slots except for proven invariant
@@ -5661,11 +5676,16 @@ emitBody ctx localWorker cb = do
                 isPureRecInvoke (CInvokeVirtual o n _)
                   = o == mcOwner ctx && n == pureRecName label
                 isPureRecInvoke _ = False
+            hasStrictFold = any isStrictFoldInvoke ops0
+              where
+                isStrictFoldInvoke (CInvokeStatic o n _)
+                  = o == "ghcjvm/rts/Thunk" && n == "strictFoldReady"
+                isStrictFoldInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
                     else ops0
         pure (ops, kinds
-          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec, mpr)
+          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold, mpr)
   (ops, kinds, mpr) <- GenM (\st0 ->
     case runGenM (lowerOnce eligible prEligible) st0 of
     Left why -> Left why
@@ -6327,6 +6347,156 @@ showFastTrialOps operands = do
            "(Lghcjvm/rts/Fiber;JLjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Z"
        , CIfEq lEager ]
     ++ integerTrialHit ++ [CPushInt 2, CIReturn, CLabel lEager])
+
+-- Note [Strict list-fold fast loop at join workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This join scrutinizes a list, the accumulator and an element, then
+-- forces the tail before jumping back with a fresh I#. On a prefix of
+-- evaluated constructors keep the accumulator in a long local. Every
+-- thunk, the [] arm and every closed gate resume the original worker.
+-- An immediate miss leaves both parameters untouched. After a step,
+-- only those two parameters change. No continuation needs replay.
+--
+-- The ordinary case chain saves the two live inputs and may also
+-- save the exit join's one reference capture underneath a continuation.
+-- Do not touch this invariant parameter on loop entry or exit.
+-- The evaluated case returns cost no fuel and
+-- the tail transfer costs one. Charge each logical box at commitment.
+-- On exit use the ordinary Int cache without charging twice. Never
+-- look through ticks or explicit charges while matching this tree.
+strictFoldPlan :: MCtx -> LEnv -> CodeBind -> MstgExpr -> Maybe (GenM [COp])
+strictFoldPlan ctx env cb body = do
+  MClosure "jumped-to" _ _ args _ _ _ <- Just (cbRhs cb)
+  let self = cbIdent cb
+      ty name = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
+                  "t" name Nothing Nothing
+      lifted b = binderRepString b == Just "lifted"
+      param b = lookup (locKey (binderIdent b)) (leLocs env)
+  LJoin _ lab savedCaps ["lifted", "lifted"] <- lookup (locKey self) (cbJoinLocs cb)
+  let (prefix, formals) = splitAt (length savedCaps) args
+  [xs, acc] <- pure formals
+  Monad.guard (lab == cbLabel cb && cbArity cb == 2 && cbWords cb == 0
+      && length prefix <= 1 && cbRefs cb == 2 + length prefix
+      && all lifted prefix
+      && savedCaps == [(locKey (binderIdent b), "lifted") | b <- prefix])
+  LRParam listSlot <- param xs
+  LRParam accSlot <- param acc
+  MCase (MVar listId) listB (MAlgAlt listTy)
+    [ MstgAlt (MDataAlt nil) [] (MApp exit [MVarArg saved])
+    , MstgAlt (MDataAlt cell) [hd, tl]
+        (MCase (MVar accId) accB (MAlgAlt intTy)
+          [MstgAlt (MDataAlt box) [a]
+            (MCase (MVar headId) headB (MAlgAlt elemTy)
+              [MstgAlt (MDataAlt elemCon) [x] step])])
+    ] <- pure body
+  Monad.guard (all lifted [xs, acc, listB, hd, tl, accB, headB]
+      && listId == binderIdent xs && accId == binderIdent acc
+      && saved == accId && exit /= self && headId == binderIdent hd
+      && listTy == ty "List" && intTy == ty "Int"
+      && nil == showConsIdent { miName = "[]" } && cell == showConsIdent
+      && box == intBoxIdent && binderRepString a == Just "int")
+  LJoin _ exitLabel exitCaps ["lifted"] <- lookup (locKey exit) (cbJoinLocs cb)
+  Monad.guard (exitLabel /= lab && exitCaps == savedCaps)
+  consIx <- exactCtorIndex ctx cell 2 ["lifted", "lifted"]
+  intIx <- exactCtorIndex ctx box 1 ["int"]
+  elemRep <- binderRepString x
+  Monad.guard ((elemCon == charBoxIdent && elemRep == "word" && elemTy == ty "Char")
+      || (elemCon == intBoxIdent && elemRep == "int" && elemTy == intTy))
+  elemIx <- exactCtorIndex ctx elemCon 1 [elemRep]
+  let scope = map fst savedCaps ++ map locKey (self : exit : map binderIdent [xs, acc, listB, hd, tl, accB, a, headB, x])
+  Monad.guard (length scope == Set.size (Set.fromList scope))
+  makeStep <- foldArithmetic self (binderIdent tl) listTy scope
+    [(binderIdent a, "int", \s _ -> [CLoadLong s]),
+     (binderIdent x, elemRep, \_ s -> [CLoadLong s])] step
+  pure (strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep)
+
+-- | Consume each scalar and intermediate once. No boxed references or
+-- captures enter the step, and expression size stays linear. Ordinary
+-- lowering independently checks the complete worker, including its exit.
+foldArithmetic :: MstgIdent -> MstgIdent -> MstgIdent -> [LocKey]
+               -> [(MstgIdent, String, Int -> Int -> [COp])]
+               -> MstgExpr -> Maybe (Int -> Int -> [COp])
+foldArithmetic self tl listTy = walkArithmetic
+  where
+    walkArithmetic scope terms expr = case expr of
+      MCase (MOp (MPrimOp op) args [MstgRep "int"] Nothing) b
+          (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] rest]
+        | binderRepString b == Just "int"
+        , length scope < 32
+        , notElem (locKey (binderIdent b)) scope -> do
+          (exprOps, remaining) <- case (op, args) of
+            ("ord#", [arg]) -> takeOperand "word" arg terms
+            (_, [left, right]) -> do
+              instr <- lookup op [("+#", CLAdd), ("-#", CLSub), ("*#", CLMul),
+                                  ("andI#", CLAnd), ("orI#", CLOr), ("xorI#", CLXor)]
+              (lhs, ts) <- takeOperand "int" left terms
+              (rhs, ts') <- takeOperand "int" right ts
+              pure (\s t -> lhs s t ++ rhs s t ++ [instr], ts')
+            _ -> Nothing
+          walkArithmetic (locKey (binderIdent b) : scope)
+            ((binderIdent b, "int", exprOps) : remaining) rest
+      MLet False [MstgBind tmp (MConRhs "current" con [arg] Nothing)]
+          (MCase (MVar tailId) next (MAlgAlt nextTy)
+            [MstgAlt MDefaultAlt [] (MApp callee [MVarArg ys, MVarArg val])])
+        | con == intBoxIdent && nextTy == listTy && tailId == tl
+        , binderRepString tmp == Just "lifted" && binderRepString next == Just "lifted"
+        , callee == self && ys == binderIdent next && val == binderIdent tmp
+        , notElem (locKey ys) scope && notElem (locKey val) scope
+        , locKey ys /= locKey val -> do
+          (result, []) <- takeOperand "int" arg terms
+          pure result
+      _ -> Nothing
+    takeOperand rep (MVarArg v) terms = case break (\(k, _, _) -> k == v) terms of
+      (before, (_, actual, ops) : after) | rep == actual ->
+        Just (ops, before ++ after)
+      _ -> Nothing
+    takeOperand "int" (MLitArg lit@(NumberLit "int" _)) terms = do
+      n <- prLitValue lit
+      pure (\_ _ -> [CPushLong n], terms)
+    takeOperand _ (MLitArg _) _ = Nothing
+
+strictFoldLoop :: MCtx -> Int -> Int -> Int -> Int -> Int -> Int
+               -> (Int -> Int -> [COp]) -> GenM [COp]
+strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep = do
+  eager <- freshLabel "sfEager"
+  resume <- freshLabel "sfResume"
+  entry <- freshLabel "bent"
+  loop <- if entry == selfEntryLabel lab then freshLabel "bent" else pure entry
+  acc <- freshSlot SLong
+  hd <- freshSlot SRef
+  tl <- freshSlot SRef
+  val <- freshSlot SLong
+  changed <- freshSlot SInt
+  let inspect obj cls ix miss =
+        [ CLoadRef obj, CInstanceOf ("ghcjvm/rts/Con$" ++ cls), CIfEq miss
+        , CLoadRef obj, CCheckCast "ghcjvm/rts/Con"
+        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;" ]
+        ++ loadCons ctx ix ++ [CIfAcmpNe miss]
+      field obj i method desc =
+        [ CLoadRef obj, CCheckCast "ghcjvm/rts/Con", CPushInt i
+        , CInvokeVirtual "ghcjvm/rts/Con" method desc ]
+      listRef i = field listSlot i "ref" "(I)Ljava/lang/Object;"
+      unbox obj = field obj 0 "word" "(I)J"
+  pure (inspect accSlot "W1" intIx eager ++ unbox accSlot
+    ++ [ CStoreLong acc, CPushInt 0, CStoreInt changed
+       , CLabel loop, CLoadRef 1
+       , CInvokeStatic "ghcjvm/rts/Thunk" "strictFoldReady" "(Lghcjvm/rts/Fiber;)Z"
+       , CIfEq resume ]
+    ++ inspect listSlot "R2" consIx resume
+    ++ listRef 0 ++ [CStoreRef hd] ++ inspect hd "W1" elemIx resume
+    ++ listRef 1 ++ [CStoreRef tl, CLoadRef tl, CInstanceOf "ghcjvm/rts/Con", CIfEq resume]
+    ++ unbox hd ++ [CStoreLong val] ++ makeStep acc val
+    ++ [ CStoreLong acc, CLoadRef 1 ] ++ loadCons ctx intIx
+    ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+       , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
+       , CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+       , CPushLong 1, CLSub, CPutField "ghcjvm/rts/Fiber" "fuel" "J"
+       , CLoadRef tl, CStoreRef listSlot, CPushInt 1, CStoreInt changed, CGoTo loop
+       , CLabel resume, CLoadInt changed, CIfEq eager ]
+    ++ loadCons ctx intIx
+    ++ [ CLoadLong acc, CInvokeStatic "ghcjvm/rts/Con" "boxIntW1"
+           "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Con$W1;"
+       , CStoreRef accSlot, CLabel eager ])
 
 -- | Syntactic free variables (by key), with bound keys removed.
 --
@@ -11231,7 +11401,7 @@ localPap ctx env recursive dest cb caps0 = do
       (ws, rs, _) = partitionCaps env physical
       wordKeys = Set.fromList (map fst ws)
   lab <- allocLabel 1 nw nr (cbArity cb) (localName ctx (cbIdent cb))
-  genTopBody ctx True (worker { cbLabel = lab })
+  genTopBody ctx LocalWorker (worker { cbLabel = lab })
   wLoads <- mapM (thunkWordLoad ctx env . snd) ws
   rLoads <- mapM (thunkRefLoad ctx . snd) rs
   let pap = "ghcjvm/rts/Pap"
@@ -11725,10 +11895,10 @@ recursiveJoinBinders capKeys binder rhs cb res body = case rhs of
 -- state: on any refusal (or pure ineligibility) return 'Nothing'
 -- with the state untouched, so the caller emits the exact
 -- recursive @localPap@ fallback.
-tryRecursiveJoin :: MCtx -> LEnv -> LEnv -> MstgBinder -> MstgRhs
+tryRecursiveJoin :: MCtx -> Bool -> LEnv -> LEnv -> MstgBinder -> MstgRhs
                  -> CodeBind -> MstgExpr -> ResShape
                  -> GenM (Maybe [COp])
-tryRecursiveJoin ctx env envR binder rhs cb body res =
+tryRecursiveJoin ctx noEsc env envR binder rhs cb body res =
   GenM (\st0 -> case runGenM promoted st0 of
     Right (mops, st1) -> Right (mops, st1)
     Left _why -> Right (Nothing, st0))
@@ -11771,7 +11941,7 @@ tryRecursiveJoin ctx env envR binder rhs cb body res =
                         { cbLabel = lab
                         , cbJoinLocs = (selfKey, selfLoc) : joinLocs
                             ++ cbJoinLocs worker0 }
-                  genTopBody ctx True worker
+                  genTopBody ctx (if noEsc then RecursiveLne else LocalWorker) worker
                   ops <- lowerTail ctx
                     (extendEnv [(binderIdent binder, selfLoc)] env) body res
                   pure (Just ops)
@@ -11783,10 +11953,10 @@ lowerLetTail ctx env False noEsc binds body res = do
   (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
   bodyOps <- lowerTail ctx env' body res
   GenM (\st -> Right (prefix ++ bodyOps, st))
--- The recursive branch ignores @_noEsc@ deliberately: see
--- Note [Recursive saturated join workers] (the scan proves every
--- self use is a saturated tail transfer in ordinary lets too).
-lowerLetTail ctx env True _noEsc binds body res = do
+-- The recursive promotion itself is valid for both sorts of let.
+-- See Note [Recursive saturated join workers]. Keep the origin for
+-- the more restrictive strict list-fold trial.
+lowerLetTail ctx env True noEsc binds body res = do
   plans <- liftEither (mapM classify binds)
   slots <- mapM (const (freshSlot SRef)) plans
   let envR0 = extendEnv [(binderIdent binder, LRJava slot)
@@ -11816,7 +11986,7 @@ lowerLetTail ctx env True _noEsc binds body res = do
   -- verbatim.
   case (binds, plans) of
     ([MstgBind binder rhs], [(_planBinder, RecursiveWorker cb)]) -> do
-      mops <- tryRecursiveJoin ctx env envR binder rhs cb body res
+      mops <- tryRecursiveJoin ctx noEsc env envR binder rhs cb body res
       case mops of
         Just ops -> pure ops
         Nothing -> fallback
@@ -12069,14 +12239,14 @@ lowerNonRecBind ctx env noEsc binder rhs = case rhs of
             { leFormalReps =
                 [(key, "lifted") | provedLifted]
                   ++ filter ((/= key) . fst) (leFormalReps env) }
-      genTopBody ctx True worker
+      genTopBody ctx LocalWorker worker
       pure (env1, [])
     else if joinOk then do
       (caps, joinLocs) <- expandJoinCaps ctx env captures
       worker0 <- workerWithCaptures env cb caps
       lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0) (cbArity cb)
         (localName ctx (binderIdent binder))
-      genTopBody ctx True (worker0 { cbLabel = lab
+      genTopBody ctx LocalWorker (worker0 { cbLabel = lab
                               , cbJoinLocs = joinLocs ++ cbJoinLocs worker0 })
       let stored = zip (map fst caps) (cbArgReps worker0)
       pure (extendEnv [(binderIdent binder,
@@ -12137,7 +12307,7 @@ lowerThunk ctx env binder rhs found = do
       worker0 <- workerWithCaptures env cb0 caps
       lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0) (cbArity cb0)
         (localName ctx (binderIdent binder))
-      genTopBody ctx True (worker0 { cbLabel = lab
+      genTopBody ctx LocalWorker (worker0 { cbLabel = lab
                               , cbJoinLocs = joinLocs ++ cbJoinLocs worker0 })
       let stored = zip (map fst caps) (cbArgReps worker0)
       pure (extendEnv [(binderIdent binder, LJoin shape lab stored [])] env, [])
