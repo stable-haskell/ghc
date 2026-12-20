@@ -1,7 +1,7 @@
-From 5af6c01dce91301e90906e04ba08b323a6f34b55 Mon Sep 17 00:00:00 2001
+From 37166e88c0d8b8d8041168d5c351e68ea749dc45 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 1 Dec 2026 12:58:20 +0900
-Subject: [PATCH 01/42] flags: support -XNoImplicitPrelude and LANGUAGE
+Subject: [PATCH] flags: support -XNoImplicitPrelude and LANGUAGE
  [No]ImplicitPrelude
 
 Refs: https://github.com/augustss/MicroHs/issues/365
@@ -230,10 +230,10 @@ index b529bd6d..2966d5bf 100644
      let idmap = translateMap $ concatMap tBindingsOf $ cachedModules ch
  --    putStrLnI $ "*** update isFast " ++ show nImps
 diff --git a/src/MicroHs/Main.hs b/src/MicroHs/Main.hs
-index 8c04bb17..c5e09487 100644
+index 5eef4808..4c1b5fff 100644
 --- a/src/MicroHs/Main.hs
 +++ b/src/MicroHs/Main.hs
-@@ -85,7 +85,7 @@ mHSPKG :: String
+@@ -86,7 +86,7 @@ mHSPKG :: String
  mHSPKG = "MHSPKG"
  
  usage :: String
@@ -242,7 +242,7 @@ index 8c04bb17..c5e09487 100644
  
  longUsage :: String
  longUsage = usage ++ "\nOptions:\n" ++ details
-@@ -138,6 +138,9 @@ longUsage = usage ++ "\nOptions:\n" ++ details
+@@ -139,6 +139,9 @@ longUsage = usage ++ "\nOptions:\n" ++ details
        \-v                 Increase verbosity (flag can be repeated)\n\
        \--version          Print the version\n\
        \-XCPP              Run cpphs on source files\n\
@@ -252,7 +252,7 @@ index 8c04bb17..c5e09487 100644
        \-z                 Compress the combinator code\n\
        \-- ARG...          End of the mhs arguments, pass ARG... to the program being run (with -r)\n\
        \"
-@@ -160,7 +163,7 @@ decodeArgs f mdls (arg:args) =
+@@ -161,7 +164,7 @@ decodeArgs f mdls (arg:args) =
      '-':'C':'W':s@(_:_) -> decodeArgs f{writeCache = True, cacheName = s} mdls args
      '-':'C':s@(_:_)     -> decodeArgs f{readCache = True, writeCache = True, cacheName = s} mdls args
      "-T"        -> decodeArgs f{useTicks = True} mdls args
@@ -261,6 +261,3 @@ index 8c04bb17..c5e09487 100644
      "-z"        -> decodeArgs f{compress = True} mdls args
      "-b64"      -> decodeArgs f{base64 = True} mdls args
      "-Q"        -> decodeArgs f{installPkg = True} mdls args
--- 
-2.56.1
-

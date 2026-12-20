@@ -16,8 +16,8 @@ mhs_bin="$(absolute "$MHS_BIN")"
 mcabal_bin="$(absolute "$MCABAL_BIN")"
 mhs_src="$(cd "$MHS_SRC" && pwd -P)"
 version="$("$mhs_bin" --numeric-version)"
-if [ "$version" != 0.17.10.0 ]; then
-  echo "Package overlay requires MicroHs 0.17.10.0 (found $version)" >&2
+if [ "$version" != 0.18.3.0 ]; then
+  echo "Package overlay requires MicroHs 0.18.3.0 (found $version)" >&2
   exit 1
 fi
 if [ "$(basename "$PKG_OUT_DIR")" != packages ] || [ -L "$PKG_OUT_DIR" ]; then
@@ -77,7 +77,7 @@ export CABALDIR="$scratch/registry"
 export PATH="$scratch/bin:$(dirname "$mhs_bin"):$(dirname "$mcabal_bin"):$PATH"
 cat > "$scratch/bin/mhs" <<'WRAPPER'
 #!/usr/bin/env sh
-exec "$MHS_OVERLAY_COMPILER" +RTS -H"$MHS_OVERLAY_HEAP" -K64M -RTS ${MHS_OVERLAY_PKG_FLAGS:-} "$@"
+exec "$MHS_OVERLAY_COMPILER" +RTS -j -H"$MHS_OVERLAY_HEAP" -K64M -RTS ${MHS_OVERLAY_PKG_FLAGS:-} "$@"
 WRAPPER
 chmod +x "$scratch/bin/mhs"
 unset MHSDIR

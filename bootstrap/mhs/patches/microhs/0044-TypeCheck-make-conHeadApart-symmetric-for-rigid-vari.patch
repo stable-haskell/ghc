@@ -1,0 +1,102 @@
+From 39a4e5a9873c2e4ab0140722c888009c97002b64 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Fri, 18 Dec 2026 14:41:51 +0900
+Subject: [PATCH] TypeCheck: make conHeadApart symmetric for rigid variables
+
+conHeadApart judged any non-family EVar apart from a constructor,
+including rigid non-constructor variables, contradicting its own
+comment ('a variable ... blocks') and the EVar/EVar clause of
+apartTypes: apartness of Int vs a rigid variable depended on which
+side the constructor was on, risking wrong closed-family equation
+selection.  Require isConIdent (and not a family) for the EVar case,
+matching the application-head case below it.
+
+Add ApartFam exercising both argument orders in a closed family with
+a nonlinear first equation, plus the pending-GADT-given (a ~ Int)
+cases in both orders, which must not commit to a later equation
+before the given is applied.
+---
+ src/MicroHs/TypeCheck.hs |  4 ++--
+ tests/ApartFam.hs        | 36 ++++++++++++++++++++++++++++++++++++
+ tests/ApartFam.ref       |  1 +
+ tests/all.tests          |  1 +
+ 4 files changed, 40 insertions(+), 2 deletions(-)
+ create mode 100644 tests/ApartFam.hs
+ create mode 100644 tests/ApartFam.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 6bba852b..9a3c4df2 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1305,8 +1305,8 @@ apartTypes isFam t1 t2 = go (strip t1) (strip t2)
+     conHeadApart t =
+       case strip t of
+         EUVar _ -> False
+-        EVar w | isFam w -> False
+-               | otherwise -> True
++        EVar w | isConIdent w && not (isFam w) -> True
++               | otherwise -> False
+         ELit _ _ -> True
+         ETuple _ -> True
+         EListish _ -> True
+diff --git a/tests/ApartFam.hs b/tests/ApartFam.hs
+new file mode 100644
+index 00000000..e2b021a7
+--- /dev/null
++++ b/tests/ApartFam.hs
+@@ -0,0 +1,36 @@
++module ApartFam(main) where
++
++-- Regression: apartness in closed-family matching must be symmetric.
++-- A nullary constructor is apart from a different constructor in both
++-- argument orders (conHeadApart must not call a rigid variable apart
++-- from a constructor), so the nonlinear first equation is skipped the
++-- same way for F Int Bool and F Bool Int.  Under a pending GADT given
++-- (a ~ Int) neither order may commit to a later equation before the
++-- given is applied: both must still take the first equation.
++type family F a b :: Type where
++  F x x = Int
++  F Int y = Bool
++  F y Int = Char
++
++c1 :: F Int Bool
++c1 = True
++
++c2 :: F Bool Int
++c2 = 'z'
++
++data Tag a where
++  TInt :: Tag Int
++  TBool :: Tag Bool
++
++-- In the TInt branch a ~ Int, so both applications are F Int Int and
++-- reduce by the first equation, in either argument order.
++useG1 :: Tag a -> F a Int -> Int
++useG1 TInt n = n
++useG1 TBool c = 0
++
++useG2 :: Tag a -> F Int a -> Int
++useG2 TInt n = n
++useG2 TBool b = 0
++
++main :: IO ()
++main = print (c1, c2, useG1 TInt 5, useG2 TInt 6)
+diff --git a/tests/ApartFam.ref b/tests/ApartFam.ref
+new file mode 100644
+index 00000000..07025d75
+--- /dev/null
++++ b/tests/ApartFam.ref
+@@ -0,0 +1 @@
++(True,'z',5,6)
+diff --git a/tests/all.tests b/tests/all.tests
+index b66a32fc..2ace5a9d 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -170,6 +170,7 @@ EUVarDefer
+ NoImpPrelude
+ DataKinds
+ TypeFam
++ApartFam
+ FamilyExports
+ BootFam
+ GenericRep

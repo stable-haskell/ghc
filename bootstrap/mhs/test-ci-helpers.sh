@@ -28,6 +28,8 @@ MHS_VERSION="0.17.3.0"
 git show b8f17c8b:lib/GHC/Generics.hs
     make -C "$MHS_SRC_DIR" MCABAL="$MHS_PREFIX" install
 MHSDIR=. ./bin/mhs -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
+        src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \
+        -lm -o "$MHS_BIN"
 "$MHS_BIN" +RTS -H350M -K32M -RTS "${flags[@]}" -c -o "$MHS_WORK_DIR/${name}.c" "$mod"
 git -C "$MHS_SRC_DIR" apply --directory=lib --check "$REPO_ROOT/bootstrap/mhs/base-compat.patch"
 git -C "$MHS_SRC_DIR" apply --directory=lib "$REPO_ROOT/bootstrap/mhs/base-compat.patch"
@@ -60,5 +62,7 @@ grep -Fq -- '+RTS -H400M -K8M -g240M -RTS' "$TMP/fixture.sh" || fail "darwin fla
 if grep -Eq '\+RTS -H[0-9]+M -K[0-9]+M -RTS' "$TMP/fixture.sh"; then
   fail "old heap flag survived the rewrite"
 fi
+grep -Fq 'src/runtime/eval.c src/runtime/eval_asm.S generated/mhs-patched.c' "$TMP/fixture.sh" || fail "eval_asm.S missing from cc link after rewrite"
+grep -Fq -- '-lm -pthread -o "$MHS_BIN"' "$TMP/fixture.sh" || fail "-pthread missing from cc link after rewrite"
 echo "ok: darwin-cabal-oneshot accepts -H350M -K32M"
 echo "PASS: test-ci-helpers"

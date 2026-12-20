@@ -1,0 +1,27 @@
+From a3f6b9a76684609c3c05f255613f169e62835133 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 02:52:25 +0900
+Subject: [PATCH] typecheck+cache: defer EUVar-headed constraints in solveMany
+ and stream uncompressed saveCache
+
+---
+ src/MicroHs/CompileCache.hs | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/src/MicroHs/CompileCache.hs b/src/MicroHs/CompileCache.hs
+index 4b6f19c0..6ab42ad3 100644
+--- a/src/MicroHs/CompileCache.hs
++++ b/src/MicroHs/CompileCache.hs
+@@ -169,11 +169,10 @@ cacheHeader version = BS.pack $ "MicroHs cache, compiler " ++ version ++ ", form
+ -- leave a truncated cache behind.
+ saveCache :: String -> FilePath -> Cache -> IO ()
+ saveCache version fn cash = do
+-  bs <- writeSerializedCompressedBS (forceCache cash)
+   let tmp = fn ++ ".tmp"
+   h <- openBinaryFile tmp WriteMode
+   BS.hPut h (cacheHeader version)
+-  BS.hPut h bs
++  hSerialize h (forceCache cash)
+   hClose h
+   renameFile tmp fn
+ 

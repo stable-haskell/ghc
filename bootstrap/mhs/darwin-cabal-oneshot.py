@@ -4,23 +4,26 @@
 A cell is 16 bytes. +RTS -H600M -K64M reserves 9.6GB and mhs does not
 collect until that heap is nearly full, so Phase 5 swap-stalls
 macos-latest (run 48402465539). -H400M (6.4GB) does fit, and adding
--g240M (patch 0038, gc_free_floor hysteresis) keeps live RSS well below
+-g240M (upstream eval.c gc_free_floor hysteresis, soft-GC patch series
+absorbed upstream in 0.18.3) keeps live RSS well below
 the 7GB runner cap.
 
 Even more importantly, stock build-cabal-mhs.sh runs every checkpoint
 stage with `-c -o "$MHS_WORK_DIR/${name}.c"` and then deletes the .c
 file, which forces mhs to load ~190MB of combinators into RAM on every
-stage reload. Switching the MicroHs checkout to our patched d9029a6a
-(v0.17.10.0) series (0001..0044, including the append-only combinator sidecar)
+stage reload. Switching the MicroHs checkout to our patched 87e6187127c80ea9e18f5e5812187d9a54f2a2ba
+(v0.18.3.0) series (0001..0050, including the append-only combinator sidecar)
 and running intermediate checkpoints with `-fno-code` keeps combinators
 on disk until the final link, eliminating both swap-stalls and
 `ERR: heap exhausted` on Darwin. Linux does not run this script.
 
 cabal's base-compat.patch was written against MicroHs 0.17.3.0 and no
-longer applies to v0.17.10.0 (upstream absorbed the System.Directory /
+longer applies to v0.18.3.0 (upstream absorbed the System.Directory /
 System.Environment.Blank changes). The rewrite below points the apply
-at bootstrap/mhs/base-compat-v01710.patch, regenerated against the
-patched v0.17.10.0 tree.
+at bootstrap/mhs/base-compat-v01830.patch, regenerated against the
+patched v0.18.3.0 tree. The manual self-compile link also gains
+src/runtime/eval_asm.S and -pthread: upstream unix/config.h defaults
+WANT_ASM=1, so eval.c no longer links without the assembly evaluator.
 """
 
 import re
@@ -34,13 +37,13 @@ from pathlib import Path
 OLD_RE = re.compile(r"\+RTS -H\d+M -K\d+M -RTS")
 DARWIN = "+RTS -H400M -K8M -g240M -RTS"
 OLD_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-4be0a3cd}"\n'
-NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-d9029a6a}"\n'
+NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-87e6187127c80ea9e18f5e5812187d9a54f2a2ba}"\n'
 OLD_VERSION = 'MHS_VERSION="0.17.3.0"\n'
-NEW_VERSION = 'MHS_VERSION="0.17.10.0"\n'
+NEW_VERSION = 'MHS_VERSION="0.18.3.0"\n'
 OLD_CLONE = '    git clone https://github.com/stable-haskell/MicroHs.git "$MHS_SRC_DIR"\n'
 NEW_CLONE = '    git clone https://github.com/augustss/MicroHs.git "$MHS_SRC_DIR"\n'
 OLD_STAGE0_GEN = 'git show b8f17c8b:lib/GHC/Generics.hs'
-NEW_STAGE0_GEN = 'git show d9029a6a:lib/GHC/Generics.hs'
+NEW_STAGE0_GEN = 'git show 87e6187127c80ea9e18f5e5812187d9a54f2a2ba:lib/GHC/Generics.hs'
 OLD_INSTALL = '    make -C "$MHS_SRC_DIR" MCABAL="$MHS_PREFIX" install\n'
 NEW_INSTALL = (
     '    make -C "$MHS_SRC_DIR" MCABAL="$MHS_PREFIX" install\n'
@@ -55,11 +58,19 @@ APPLY_PATCHES = (
     "    done\n"
 )
 OLD_SELF_CMD = 'MHSDIR=. ./bin/mhs -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
-NEW_SELF_CMD = 'MHSDIR=. ./bin/mhs +RTS -H150M -RTS -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
+NEW_SELF_CMD = 'MHSDIR=. ./bin/mhs +RTS -j -H150M -RTS -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
+OLD_CC_LINK = (
+    '        src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \\\n'
+    '        -lm -o "$MHS_BIN"\n'
+)
+NEW_CC_LINK = (
+    '        src/runtime/main.c src/runtime/eval.c src/runtime/eval_asm.S generated/mhs-patched.c \\\n'
+    '        -lm -pthread -o "$MHS_BIN"\n'
+)
 STEP_CMD_RE = re.compile(r'"\$MHS_BIN" \+RTS -H\d+M -K\d+M -RTS "\$\{flags\[@\]\}" -c -o "\$MHS_WORK_DIR/\$\{name\}\.c" "\$mod"')
 NEW_STEP_CMD = '"$MHS_BIN" +RTS -H400M -K8M -g240M -RTS "${flags[@]}" -fno-code "$mod"'
 OLD_BASE_COMPAT = '"$REPO_ROOT/bootstrap/mhs/base-compat.patch"'
-NEW_BASE_COMPAT = '"$GITHUB_WORKSPACE/bootstrap/mhs/base-compat-v01710.patch"'
+NEW_BASE_COMPAT = '"$GITHUB_WORKSPACE/bootstrap/mhs/base-compat-v01830.patch"'
 FP_BASE_PATCH = '"$GITHUB_WORKSPACE/bootstrap/mhs/pkg-overlay/base/0004-filepath-type-and-getsearchpath.patch"'
 OLD_PKG_LOOP_END = (
     '      for pkg in containers parsec filepath time async random; do\n'
@@ -115,7 +126,7 @@ def die(msg: str) -> None:
 
 def add_sidecar_copies(text: str) -> str:
     """Every cp/mv/rm of a .mhscache in build-cabal-mhs.sh must also
-    handle its append-only <cache>.code sidecar (cacheFormat 5):
+    handle its append-only <cache>.code sidecar (cacheFormat 6):
     linking a cache whose sidecar was not copied fails loudly, and a
     stale sidecar left behind by an rm would resurrect old records.
     Line-based, so it does not depend on surrounding context."""
@@ -164,6 +175,8 @@ def rewrite(text: str) -> str:
         die(f"expected one step_mhs compile command, found {len(STEP_CMD_RE.findall(text))}")
     if text.count(OLD_SELF_CMD) != 1:
         die(f"expected one self-compile command, found {text.count(OLD_SELF_CMD)}")
+    if text.count(OLD_CC_LINK) != 1:
+        die(f"expected one self-compile cc link, found {text.count(OLD_CC_LINK)}")
     old_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {OLD_BASE_COMPAT}'
     new_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {NEW_BASE_COMPAT}'
     old_apply = f'git -C "$MHS_SRC_DIR" apply --directory=lib {OLD_BASE_COMPAT}'
@@ -184,6 +197,7 @@ def rewrite(text: str) -> str:
     text = text.replace(OLD_STAGE0_GEN, NEW_STAGE0_GEN, 1)
     text = text.replace(CHECKOUT, APPLY_PATCHES, 1)
     text = text.replace(OLD_SELF_CMD, NEW_SELF_CMD, 1)
+    text = text.replace(OLD_CC_LINK, NEW_CC_LINK, 1)
     text = STEP_CMD_RE.sub(NEW_STEP_CMD, text, count=1)
     text = text.replace(old_apply_check, new_apply_check, 1)
     text = text.replace(old_apply, new_apply, 1)

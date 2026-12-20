@@ -5,7 +5,7 @@
 # independent DAG, so neither platform waits on the other's jobs:
 #
 #   phases-1-3 -> (phases-4-5 || phase-6a -> phase-6a-prelude ->
-#                  phase-6b) -> phases-7-8 -> demo-app
+#                  phase-6b1 -> phase-6b2) -> phases-7-8 -> demo-app
 #
 # Darwin keeps the standard 7 GB macos-latest runner; only the
 # parallelism across platforms changes, never the per-job resource caps.
@@ -34,7 +34,7 @@ on:
         description: 'augustss/MicroHs upstream base commit'
         type: string
         required: false
-        default: 'd9029a6a'
+        default: '87e6187127c80ea9e18f5e5812187d9a54f2a2ba'
       cabal_base_ref:
         description: 'stable-haskell/cabal dual-compiler base commit'
         type: string
@@ -47,7 +47,7 @@ on:
         default: 'c2c3718cc'
 
 env:
-  MHS_VERSION: '0.17.10.0'
+  MHS_VERSION: '0.18.3.0'
   HAPPY_REPO_URL: 'https://github.com/stable-haskell/happy.git'
   HAPPY_COMMIT: '6d2b06467694aeebc7b36e8f4960b6b688748dd2'
   ALEX_REPO_URL: 'https://github.com/stable-haskell/alex.git'
@@ -145,7 +145,7 @@ jobs:
           set -euo pipefail
           mkdir -p _build
           : > _build/timing-phase1-3.tsv
-          MHS_REF="${{ inputs.microhs_ref || 'd9029a6a' }}"
+          MHS_REF="${{ inputs.microhs_ref || '87e6187127c80ea9e18f5e5812187d9a54f2a2ba' }}"
           bootstrap/mhs/ci-time.sh run _build/timing-phase1-3.tsv \
             phase1 "Phase 1 — Checkout upstream augustss/MicroHs ($MHS_REF)" -- \
             bash -c "set -euo pipefail
@@ -205,12 +205,12 @@ jobs:
               STAGE0_SHIM='$ROOT/_build/mhs-stage0-shim'
               rm -rf \"\$STAGE0_SHIM\"
               mkdir -p \"\$STAGE0_SHIM/GHC\"
-              git show d9029a6a:lib/GHC/Generics.hs > \"\$STAGE0_SHIM/GHC/Generics.hs\"
-              MHSDIR=. ./bin/mhs +RTS -H150M -RTS -z -i -imhs -isrc -i\"\$STAGE0_SHIM\" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
+              git show 87e6187127c80ea9e18f5e5812187d9a54f2a2ba:lib/GHC/Generics.hs > \"\$STAGE0_SHIM/GHC/Generics.hs\"
+              MHSDIR=. ./bin/mhs +RTS -j -H150M -RTS -z -i -imhs -isrc -i\"\$STAGE0_SHIM\" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
               cc -O3 $STACK_FLAGS -DHEAP_CELLS=350000000 -DSTACK_SIZE=32000000 \
                 -Isrc/runtime -Isrc/runtime/unix \
-                src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \
-                -lm -o '$OUT/bin/mhs'"
+                src/runtime/main.c src/runtime/eval.c src/runtime/eval_asm.S generated/mhs-patched.c \
+                -lm -pthread -o '$OUT/bin/mhs'"
 
           # 2d. Rebuild base package + install standard pure-Haskell mcabal deps.
           # Reuse the stage1 base, deepseq and ghc-compat overlays. Rebuild
@@ -504,10 +504,15 @@ jobs:
             grep -n -E 'RTS -H|darwin-oneshot' \
               _build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh
           else
-            # MicroHs 0.17.3.0 maps ReadWriteMode to fopen("w+"), truncating
-            # existing archives in Cabal's Ar.wipeMetadata. Apply patch 0045
-            # so ReadWriteMode preserves existing files (try "r+" before "w+").
-            python3 -c 'from pathlib import Path; p = Path("_build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh"); s = p.read_text(); old = "    git -C \"$MHS_SRC_DIR\" checkout \"$MHS_COMMIT\"\n"; new = old + "    git -C \"$MHS_SRC_DIR\" apply \"$GITHUB_WORKSPACE/bootstrap/mhs/patches/microhs/0045-lib-preserve-existing-file-contents-in-ReadWriteMode.patch\"\n"; assert s.count(old) == 1; p.write_text(s.replace(old, new, 1))'
+            # Cabal's pinned MicroHs maps ReadWriteMode to fopen("w+"),
+            # truncating existing archives in Cabal's Ar.wipeMetadata. Apply
+            # the preserved cabal-readwrite-mode.patch so ReadWriteMode
+            # preserves existing files (try "r+" before "w+"). Upstream
+            # 0.18.3.0 (87e61871) already contains this fix, so the patch
+            # lives outside the MicroHs series and only targets cabal's
+            # older pin here on Linux (Darwin switches cabal's checkout to
+            # the patched 0.18.3.0 tree via darwin-cabal-oneshot.py).
+            python3 -c 'from pathlib import Path; p = Path("_build/cabal-src/bootstrap/mhs/build-cabal-mhs.sh"); s = p.read_text(); old = "    git -C \"$MHS_SRC_DIR\" checkout \"$MHS_COMMIT\"\n"; new = old + "    git -C \"$MHS_SRC_DIR\" apply \"$GITHUB_WORKSPACE/bootstrap/mhs/cabal-readwrite-mode.patch\"\n"; assert s.count(old) == 1; p.write_text(s.replace(old, new, 1))'
           fi
           bootstrap/mhs/ci-time.sh run _build/timing-phase4-5.tsv \
             phase5-shims "Phase 5a — Build mhs-compat-shims pkg" -- \
@@ -741,11 +746,13 @@ jobs:
           retention-days: 5
 
   # ------------------------------------------------------------------
-  # Job 2c (Phase 6b): remaining Stage 1 checkpoints, link, smoke test.
+  # Job 2c1 (Phase 6b1): Stage 1 stages 02-04. Split from the old Phase 6b
+  # so Darwin stays inside the 6h job timeout; uploads the mid checkpoint
+  # that phase-6b2 restores.
   # ------------------------------------------------------------------
-  phase-6b:
-    name: 'Phase 6b Stage 1 GHC / ${{ inputs.platform }}'
-    needs: [phase-6a-prelude]
+  phase-6b1:
+    name: 'Phase 6b1 Stage 1 GHC (02-04) / ${{ inputs.platform }}'
+    needs: [phases-1-3, phase-6a-prelude]
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
     steps:
@@ -806,11 +813,103 @@ jobs:
           test -s _build/mhs-stage1/cache/last-good.mhscache.code
           _build/mhs-stage1/toolchain/bin/mhs --version
 
-      - name: Phase 6b — remaining stages, link, and smoke test
+      - name: Phase 6b1 — stages 02-04
         run: |
           set -euo pipefail
           T() { bootstrap/mhs/ci-time.sh run _build/timing-phase6.tsv "$@"; }
-          for st in 02 03 04 05 06 07 08; do
+          for st in 02 03 04; do
+            T "phase6-$st" "Phase 6 — stage-$st" -- \
+              env MHS_HEAP=700M bootstrap/mhs/build-stage1-mhs.sh "stage-$st"
+          done
+          bootstrap/mhs/ci-time.sh summary "Phase 6b1 timings (${{ inputs.platform }})" \
+            _build/timing-phase6.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -czf "ghc-stage1-mid-${{ inputs.platform }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE" \
+            _build/mhs-stage1/cache \
+            _build/mhs-stage1/binary-shim \
+            _build/mhs-stage1/autogen \
+            _build/timing-phase6.tsv
+          ls -lh "ghc-stage1-mid-${{ inputs.platform }}.tar.gz"
+
+      - name: Upload Stage 1 mid checkpoint
+        uses: actions/upload-artifact@v5
+        with:
+          name: ghc-stage1-mid-${{ inputs.platform }}
+          path: ghc-stage1-mid-${{ inputs.platform }}.tar.gz
+          retention-days: 5
+
+  # ------------------------------------------------------------------
+  # Job 2c2 (Phase 6b2): Stage 1 stages 05-08, link, smoke test, wrapper.
+  # Restores the phase-6b1 mid checkpoint.
+  # ------------------------------------------------------------------
+  phase-6b2:
+    name: 'Phase 6b2 Stage 1 GHC (05-08 + link) / ${{ inputs.platform }}'
+    needs: [phases-1-3, phase-6b1]
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    steps:
+      - name: Checkout GHC tree
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: System dependencies & zero-GHC assertion
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = "Darwin" ]; then
+            brew install gmp || true
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              build-essential git curl xz-utils libgmp-dev zlib1g-dev \
+              libffi-dev libncurses-dev pkg-config
+          fi
+          new_path=
+          IFS=:
+          for d in $PATH; do
+            if [ -n "$d" ] && { [ -x "$d/ghc" ] || [ -x "$d/happy" ] || [ -x "$d/alex" ]; }; then
+              continue
+            fi
+            new_path="${new_path:+$new_path:}$d"
+          done
+          unset IFS
+          PATH="$new_path"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+          rm -rf "$HOME/.ghcup" 2>/dev/null || true
+          if command -v ghc >/dev/null || command -v happy >/dev/null || command -v alex >/dev/null; then
+            echo "preinstalled bootstrap tool still on PATH: ghc=$(command -v ghc || true) happy=$(command -v happy || true) alex=$(command -v alex || true)" >&2
+            exit 1
+          fi
+
+      # download-artifact treats pattern as a glob, so a bare "|"
+      # matches neither artifact. The tarball names do not collide.
+      - name: Download toolchain and tools
+        uses: actions/download-artifact@v5
+        with:
+          name: mhs-toolchain-and-tools-${{ inputs.platform }}
+          path: _build/inputs
+
+      - name: Download Stage 1 checkpoint
+        uses: actions/download-artifact@v5
+        with:
+          name: ghc-stage1-mid-${{ inputs.platform }}
+          path: _build/inputs
+
+      - name: Unpack toolchain, tools, and checkpoint
+        run: |
+          set -euo pipefail
+          tar -xzf "_build/inputs/mhs-mcabal-${{ inputs.platform }}.tar.gz" -C "$HOME"
+          tar -xzf "_build/inputs/mhs-stage1-tools-${{ inputs.platform }}.tar.gz" -C "$GITHUB_WORKSPACE"
+          tar -xzf "_build/inputs/ghc-stage1-mid-${{ inputs.platform }}.tar.gz" -C "$GITHUB_WORKSPACE"
+          test -s _build/mhs-stage1/cache/last-good.mhscache
+          test -s _build/mhs-stage1/cache/last-good.mhscache.code
+          _build/mhs-stage1/toolchain/bin/mhs --version
+
+      - name: Phase 6b2 — stages 05-08, link, and smoke test
+        run: |
+          set -euo pipefail
+          T() { bootstrap/mhs/ci-time.sh run _build/timing-phase6.tsv "$@"; }
+          for st in 05 06 07 08; do
             T "phase6-$st" "Phase 6 — stage-$st" -- \
               env MHS_HEAP=700M bootstrap/mhs/build-stage1-mhs.sh "stage-$st"
           done
@@ -825,9 +924,9 @@ jobs:
           S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
           mv "$S1/bin/ghc" "$S1/bin/ghc.bin"
           if [ "$(uname -s)" = Darwin ]; then
-            STAGE1_RTS="+RTS -H250M -K16M -g140M -RTS"
+            STAGE1_RTS="+RTS -j -H250M -K16M -g140M -RTS"
           else
-            STAGE1_RTS="+RTS -H250M -K48M -g140M -RTS"
+            STAGE1_RTS="+RTS -j -H250M -K48M -g140M -RTS"
           fi
           cat > "$S1/bin/ghc" <<EOF
           #!/usr/bin/env sh
@@ -861,7 +960,7 @@ jobs:
   # ------------------------------------------------------------------
   phase-7a:
     name: 'Phase 7a Stage 2 RTS + boot libs / ${{ inputs.platform }}'
-    needs: [phases-4-5, phase-6b]
+    needs: [phases-4-5, phase-6b2]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
@@ -1064,7 +1163,7 @@ jobs:
   # ------------------------------------------------------------------
   phase-7b1:
     name: 'Phase 7b1 Stage 2 tools + lib:ghc (part 1) / ${{ inputs.platform }}'
-    needs: [phases-4-5, phase-6b, phase-7a]
+    needs: [phases-4-5, phase-6b2, phase-7a]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
@@ -1270,7 +1369,7 @@ jobs:
   # ------------------------------------------------------------------
   phase-7b2-8:
     name: 'Phase 7b2-8 Stage 2 GHC + bindist / ${{ inputs.platform }}'
-    needs: [phases-4-5, phase-6b, phase-7b1]
+    needs: [phases-4-5, phase-6b2, phase-7b1]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 360

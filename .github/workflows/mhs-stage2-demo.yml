@@ -23,7 +23,7 @@ on:
       microhs_ref:
         description: 'augustss/MicroHs upstream base commit'
         type: string
-        default: 'd9029a6a'
+        default: '87e6187127c80ea9e18f5e5812187d9a54f2a2ba'
       cabal_base_ref:
         description: 'stable-haskell/cabal dual-compiler base commit'
         type: string
@@ -50,7 +50,7 @@ jobs:
       # Stage 2 build exactly as the old if: gate did. The reusable
       # workflow's own defaults cover the refs the same way.
       run_stage2: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
-      microhs_ref: ${{ inputs.microhs_ref || 'd9029a6a' }}
+      microhs_ref: ${{ inputs.microhs_ref || '87e6187127c80ea9e18f5e5812187d9a54f2a2ba' }}
       cabal_base_ref: ${{ inputs.cabal_base_ref || '73d3ffda3e' }}
       cabal_mhs_ref: ${{ inputs.cabal_mhs_ref || 'c2c3718cc' }}
 
@@ -61,6 +61,6 @@ jobs:
       platform: aarch64-darwin
       runner: macos-latest
       run_stage2: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
-      microhs_ref: ${{ inputs.microhs_ref || 'd9029a6a' }}
+      microhs_ref: ${{ inputs.microhs_ref || '87e6187127c80ea9e18f5e5812187d9a54f2a2ba' }}
       cabal_base_ref: ${{ inputs.cabal_base_ref || '73d3ffda3e' }}
       cabal_mhs_ref: ${{ inputs.cabal_mhs_ref || 'c2c3718cc' }}

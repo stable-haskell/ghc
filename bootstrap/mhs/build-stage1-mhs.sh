@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Build GHC stage1 artefacts with MicroHs (mhs 0.17.10.0).
+# Build GHC stage1 artefacts with MicroHs (mhs 0.18.3.0).
 #
 #   bootstrap/mhs/build-stage1-mhs.sh [toolchain|tools|ghc-boot|compiler|ghc|test|all]
 #
 # Toolchain layout mirrors bootstrap/mhs/build-cabal-mhs.sh (stable-haskell/cabal
 # PR 533): a patched MicroHs self-compiles, package discovery is automatic via
 # MHSDIR `<Module>.txt` lookup files (so NO `-p` package flags are ever passed
-# to mhs), every mhs invocation carries `+RTS -H700M -K32M -RTS`, and staged
-# `.mhscache` checkpoints keep progress across the 700+ module GHC closure.
+# to mhs), every mhs invocation carries `+RTS -j -H700M -K32M -RTS` (`-j` enables
+# the JIT in the assembly-evaluator runtime), and staged `.mhscache` checkpoints
+# keep progress across the 700+ module GHC closure.
 #
 # All eight stage1 tools land in $OUT/bin, built natively without any
 # bootstrap ghc, happy, or alex:
@@ -60,9 +61,9 @@ LOG_DIR="$OUT/log"
 SHARE_DIR="$OUT/share"
 mkdir -p "$TOOLCHAIN_DIR/bin" "$CACHE_DIR" "$AUTOGEN" "$WORK_DIR" "$BIN_DIR" "$LOG_DIR" "$SHARE_DIR"
 
-MHS_VERSION="0.17.10.0"
+MHS_VERSION="0.18.3.0"
 MHS_REPO_URL="${MHS_REPO_URL:-https://github.com/augustss/MicroHs.git}"
-MHS_COMMIT="${MHS_COMMIT:-d9029a6aeb4487a2e354d119e2f89c4ee7fc77f9}"
+MHS_COMMIT="${MHS_COMMIT:-87e6187127c80ea9e18f5e5812187d9a54f2a2ba}"
 
 # --- compiler selection -------------------------------------------------------
 # Respect an explicit caller override; otherwise prefer the toolchain we built,
@@ -128,7 +129,7 @@ if [ "$MHS_OS" = OSDarwin ]; then
   MHS_SOFT_GC="${MHS_SOFT_GC:-240M}"
 fi
 echo "mhs heap: MHS_HEAP=${MHS_HEAP:-700M} MHS_STACK=${MHS_STACK:-64M} MHS_SOFT_GC=${MHS_SOFT_GC:-none} ($MHS_OS)"
-MHS_RTS=(+RTS -H"${MHS_HEAP:-700M}" -K"${MHS_STACK:-64M}" ${MHS_SOFT_GC:+-g"$MHS_SOFT_GC"} -RTS)
+MHS_RTS=(+RTS -j -H"${MHS_HEAP:-700M}" -K"${MHS_STACK:-64M}" ${MHS_SOFT_GC:+-g"$MHS_SOFT_GC"} -RTS)
 
 MHS_INCLUDES=(
   -i"$ROOT/bootstrap/mhs/stage1-stubs"
@@ -299,8 +300,8 @@ build_toolchain() {
       Linux)  stack_ldflags=(-Wl,-z,stack-size=536870912) ;;
     esac
     cc -O3 "${stack_ldflags[@]}" -Isrc/runtime -Isrc/runtime/unix \
-      src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \
-      -lm -o "$mhs_bin"
+      src/runtime/main.c src/runtime/eval.c src/runtime/eval_asm.S generated/mhs-patched.c \
+      -lm -pthread -o "$mhs_bin"
   )
   [ -x "$mhs_bin" ] || { echo "ERROR: toolchain link produced no $mhs_bin" >&2; exit 1; }
   "$mhs_bin" --version
@@ -371,7 +372,7 @@ build_toolchain() {
       done
     )
   fi
-  # MicroHs 0.17.10.0's base provides System.FilePath, and base's
+  # MicroHs 0.18.3.0's base provides System.FilePath, and base's
   # System.Directory imports System.FilePath.isPathSeparator by that
   # exact qualified name. Stock filepath-*.pkg also exposes
   # System.FilePath (re-exporting from System.FilePath.Internal),
@@ -411,7 +412,7 @@ build_toolchain() {
     )
     touch "$registry/.filepath-no-dup-v1"
   fi
-  # MicroHs 0.17.10.0's base provides System.FilePath, and base's
+  # MicroHs 0.18.3.0's base provides System.FilePath, and base's
   # System.Directory imports System.FilePath.isPathSeparator by that
   # exact qualified name. The filepath package also provides
   # System.FilePath, but only re-exports
@@ -472,7 +473,7 @@ install_mhs_tool_wrapper() {
 #!/usr/bin/env sh
 case " \$* " in
   *" +RTS "*) exec "\$(dirname "\$0")/$name.bin" "\$@" ;;
-  *) exec "\$(dirname "\$0")/$name.bin" +RTS -H"\${MHS_TOOL_HEAP:-$heap}" -K$stack -RTS "\$@" ;;
+  *) exec "\$(dirname "\$0")/$name.bin" +RTS -j -H"\${MHS_TOOL_HEAP:-$heap}" -K$stack -RTS "\$@" ;;
 esac
 EOF
   chmod +x "$BIN_DIR/$name"
@@ -932,7 +933,7 @@ EOF
   # swap-free on the 7GB runner). Linux keeps the global MHS_RTS.
   local pkg_rts=("${MHS_RTS[@]}")
   if [ "$MHS_OS" = OSDarwin ]; then
-    pkg_rts=(+RTS -H300M -K8M -RTS)
+    pkg_rts=(+RTS -j -H300M -K8M -RTS)
   fi
   rm -f "$WORK_DIR/ghc-pkg.mhscache" "$WORK_DIR/ghc-pkg.mhscache.code"
   cat > "$WORK_DIR/GhcPkgSeed1.hs" <<'EOF'

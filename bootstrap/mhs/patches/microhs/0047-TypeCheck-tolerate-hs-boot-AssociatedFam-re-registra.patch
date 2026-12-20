@@ -1,0 +1,149 @@
+From 17159ad5b67f821047819c8884ce55a8de2a8deb Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Fri, 18 Dec 2026 14:50:16 +0900
+Subject: [PATCH] TypeCheck: tolerate hs-boot AssociatedFam re-registration
+
+The duplicate-family check in tcFamDecl unwrapped only the old
+side (baseFamFlavor old) and compared it against the raw new flavor,
+so re-registering a class-associated family from the real module
+after its .hs-boot elaboration always missed every case and raised
+'duplicate family declaration'.  Unwrap AssociatedFam on both sides
+and additionally require the owning classes to agree when both sides
+carry association information; a bare flavor on either side remains
+tolerated as spelling drift (first registration kept).
+
+Add BootAssocMain (modeled on BootFam) with a class-associated type
+declared in both BootAssocA.hs-boot and BootAssocA.hs.
+---
+ src/MicroHs/TypeCheck.hs | 23 +++++++++++++++++------
+ tests/BootAssocA.hs      | 13 +++++++++++++
+ tests/BootAssocA.hs-boot |  5 +++++
+ tests/BootAssocB.hs      |  4 ++++
+ tests/BootAssocC.hs      |  4 ++++
+ tests/BootAssocMain.hs   |  6 ++++++
+ tests/BootAssocMain.ref  |  1 +
+ tests/all.tests          |  1 +
+ 8 files changed, 51 insertions(+), 6 deletions(-)
+ create mode 100644 tests/BootAssocA.hs
+ create mode 100644 tests/BootAssocA.hs-boot
+ create mode 100644 tests/BootAssocB.hs
+ create mode 100644 tests/BootAssocC.hs
+ create mode 100644 tests/BootAssocMain.hs
+ create mode 100644 tests/BootAssocMain.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 9a3c4df2..f765279b 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -2471,13 +2471,24 @@ addFamHead kdefs def =
+           -- (FamFlavor has no Eq instance, so match the base flavors
+           -- explicitly.)
+           let keepFirst = sequence_ (zipWith (unify (getSLoc i)) (famParamKs old ++ [famResK old]) (paramKs ++ [resK]))
+-          in if famArity old /= arity
++              -- Unwrap AssociatedFam on both sides: boot and real
++              -- elaborations of a class-associated family both carry
++              -- AssociatedFam, and they agree only when the owning
++              -- classes match.  A bare flavor on one side is spelling
++              -- drift (the first registration is kept either way).
++              sameFlavor = case (famFlavor old, flav) of
++                             (AssociatedFam f1 a1, AssociatedFam f2 a2) ->
++                               famOwner a1 == famOwner a2 && sameBase f1 f2
++                             (AssociatedFam f1 _, f2) -> sameBase f1 f2
++                             (f1, AssociatedFam f2 _) -> sameBase f1 f2
++                             (f1, f2) -> sameBase f1 f2
++              sameBase OpenTypeFam OpenTypeFam = True
++              sameBase ClosedTypeFam ClosedTypeFam = True
++              sameBase DataFamily DataFamily = True
++              sameBase _ _ = False
++          in if famArity old /= arity || not sameFlavor
+              then tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
+-             else case (baseFamFlavor old, flav) of
+-                    (OpenTypeFam, OpenTypeFam) -> keepFirst
+-                    (ClosedTypeFam, ClosedTypeFam) -> keepFirst
+-                    (DataFamily, DataFamily) -> keepFirst
+-                    _ -> tcError (getSLoc q) $ "duplicate family declaration " ++ showIdent q
++             else keepFirst
+ 
+ -- Kind-check a family head: parameter kinds and the result kind.
+ tcFamHeadKinds :: [IdKind] -> Maybe EKind -> T ([EKind], EKind)
+diff --git a/tests/BootAssocA.hs b/tests/BootAssocA.hs
+new file mode 100644
+index 00000000..c723ca14
+--- /dev/null
++++ b/tests/BootAssocA.hs
+@@ -0,0 +1,13 @@
++module BootAssocA where
++import BootAssocB
++class C a where
++  type F a
++  mkC :: C a => a
++data D = D1 | D2
++instance C D where
++  type F D = Int
++  mkC = D1
++h2 :: D -> D
++h2 = h
++useF :: F D -> Int
++useF x = x
+diff --git a/tests/BootAssocA.hs-boot b/tests/BootAssocA.hs-boot
+new file mode 100644
+index 00000000..a36b18f0
+--- /dev/null
++++ b/tests/BootAssocA.hs-boot
+@@ -0,0 +1,5 @@
++module BootAssocA where
++class C a where
++  type F a
++  mkC :: C a => a
++data D
+diff --git a/tests/BootAssocB.hs b/tests/BootAssocB.hs
+new file mode 100644
+index 00000000..4bebabe6
+--- /dev/null
++++ b/tests/BootAssocB.hs
+@@ -0,0 +1,4 @@
++module BootAssocB where
++import {-# SOURCE #-} BootAssocA
++h :: D -> D
++h x = x
+diff --git a/tests/BootAssocC.hs b/tests/BootAssocC.hs
+new file mode 100644
+index 00000000..4db98ba1
+--- /dev/null
++++ b/tests/BootAssocC.hs
+@@ -0,0 +1,4 @@
++module BootAssocC where
++import {-# SOURCE #-} BootAssocA
++k :: D -> D
++k x = x
+diff --git a/tests/BootAssocMain.hs b/tests/BootAssocMain.hs
+new file mode 100644
+index 00000000..0e7ff26c
+--- /dev/null
++++ b/tests/BootAssocMain.hs
+@@ -0,0 +1,6 @@
++module BootAssocMain(main) where
++import BootAssocC
++import BootAssocA
++import BootAssocB
++main :: IO ()
++main = print (case h (k D1) of D1 -> 1; D2 -> 2, useF 7)
+diff --git a/tests/BootAssocMain.ref b/tests/BootAssocMain.ref
+new file mode 100644
+index 00000000..54d70c16
+--- /dev/null
++++ b/tests/BootAssocMain.ref
+@@ -0,0 +1 @@
++(1,7)
+diff --git a/tests/all.tests b/tests/all.tests
+index 72b5248c..f4b1e55e 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -173,6 +173,7 @@ TypeFam
+ ApartFam
+ FamilyExports
+ BootFam
++BootAssocMain
+ GenericRep
+ DeriveViaGen
+ PrimGeneric
