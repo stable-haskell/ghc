@@ -56,7 +56,10 @@ import java.util.Set;
  * p1,...,pn->void} with no spaces. Nothing else is ever accepted there:
  * in particular {@code ->void}, a {@code void} token mixed with any other
  * parameter, and any non-{@code void} result always refuse on the void
- * lane.
+ * lane. The safe-scheduling doors narrow this further, exactly:
+ * {@link #invokeNullaryVoid} admits only {@code void->void}, and {@link
+ * #invokeSignedVoid} admits only the nonempty 1..8 signed-parameter
+ * shapes; neither admits the other's shape.
  *
  * <p>The separate, distinct value grammar (only {@link #invokeValue})
  * accepts 1..10 parameters each drawn from {@code int8}, {@code int16},
@@ -201,6 +204,56 @@ final class CheckedCompanion {
    */
   static void invokeNullaryVoid(String sha256, String symbol, String signature, long[] args) {
     checkNullaryVoidRequest(sha256, symbol, signature, args);
+    invokeVoidValidated(sha256, symbol, signature, args);
+  }
+
+  /**
+   * The nonempty signed-void request, validated exactly: well-formed
+   * sha256/symbol/signature/args (including per-lane ranges, via {@link
+   * #requireWellFormedRequest}), then the parsed shape must be a {@code
+   * void} result with 1..8 parameters, every one a signed {@code int8},
+   * {@code int16}, {@code int32} or {@code int64} lane. The canonical
+   * nullary {@code void->void} shape (zero parameters) refuses here --
+   * it has its own door ({@link #checkNullaryVoidRequest}) -- as do
+   * every value result, every unsigned or pointer lane, and any arity
+   * outside 1..8, all before any manifest or image is touched. Shared
+   * by the fiber submission boundary and the safe worker before lookup.
+   */
+  static void checkSignedVoidRequest(String sha256, String symbol, String signature, long[] args) {
+    ParsedSignature parsed = requireWellFormedRequest(sha256, symbol, signature, args);
+    if (!parsed.result().equals("void")
+        || parsed.params().isEmpty()
+        || parsed.params().size() > 8) {
+      throw refuse(
+          "signed void checked companion invocation requires 1..8 signed parameters and a"
+              + " void result: "
+              + signature);
+    }
+    for (String param : parsed.params()) {
+      switch (param) {
+        case "int8", "int16", "int32", "int64" -> {}
+        default ->
+            throw refuse(
+                "signed void checked companion invocation requires signed scalar parameters"
+                    + " only, got '"
+                    + param
+                    + "': "
+                    + signature);
+      }
+    }
+  }
+
+  /**
+   * Validate exactly the nonempty signed-void request (see {@link
+   * #checkSignedVoidRequest}), then invoke the void export on the
+   * calling (worker) thread. This is the worker leg of the safe door
+   * only; the synchronous {@link #invoke} door is unchanged and still
+   * admits the nullary shape as well, and the safe-nullary door still
+   * admits only {@code void->void}. The errno session is the shared
+   * downcall session (see {@link #invokeNullaryVoid}).
+   */
+  static void invokeSignedVoid(String sha256, String symbol, String signature, long[] args) {
+    checkSignedVoidRequest(sha256, symbol, signature, args);
     invokeVoidValidated(sha256, symbol, signature, args);
   }
 

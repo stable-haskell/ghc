@@ -11816,4 +11816,89 @@ public final class MallocOps {
     return SafeIoOps.submitNative(
         f, new CheckedNullaryVoidJob(sha256, symbol, signature, snapshot));
   }
+
+  // Note [Checked C signed void safe scheduling]
+  // The safe door for the nonempty half of the signed void grammar:
+  // 1..8 signed scalar parameters (`int8`/`int16`/`int32`/`int64`) and
+  // a `void` result under `ccall safe`. It rides the identical safe
+  // machinery as the nullary door above (boundary validation in memory
+  // only, argument snapshot, one `SafeIoOps` native job, park, owner
+  // apply through `MessageSafeIoComplete`) and never runs C inline. It
+  // is NOT the synchronous `invokeCheckedC` door (that door stays
+  // `ccall unsafe` only, unchanged, admitting this grammar plus the
+  // nullary shape) and NOT the nullary safe door (that door stays
+  // exactly `void->void` only): this door refuses the nullary shape,
+  // every value result, every unsigned or pointer lane, and any arity
+  // outside 1..8.
+  //
+  // Return/errno protocol (fixed, tested): identical to the nullary
+  // door. `run()` returns `0` on success and never returns `-1`; a
+  // companion refusal throws and the lane completes with failure text,
+  // faulting the owner (result and errno ignored). Because the job
+  // never returns `-1`, the completion errno is the lane's untouched
+  // `0` and owner apply never writes the fiber's device-errno cell:
+  // the caller's cell is preserved exactly on success. `w[0]` receives
+  // `0` at owner apply and the resumed continuation ignores it: no
+  // value lane exists for a void call. Cancellation, pool death,
+  // capacity, and park failure inherit the lane rules unchanged. Every
+  // refusal is a deterministic `FAULT` before any park, lease, or
+  // worker leg, and no input is mutated: the argument count is bounded
+  // (1..8) before the caller's array is cloned, the clone is validated
+  // in full (sha256/symbol shape, exact signature grammar, argument
+  // count and per-lane ranges) before submit, and the snapshot is the
+  // only array the job can ever see or wipe (`release()` zeroes it,
+  // exactly once, on every settle/refusal path the lane owns).
+
+  /** One queued signed-void checked call: coordinates and scalar snapshot only. */
+  private record CheckedSignedVoidJob(String sha256, String symbol, String signature, long[] args)
+      implements SafeIoOps.NativeJob {
+    @Override
+    public long run() {
+      // Worker leg (never the capability): re-validate the exact
+      // nonempty signed-void shape, ranges and provenance against the
+      // pinned manifest. The lane-owned snapshot is cloned so the
+      // companion can never retain or mutate the array `release()`
+      // later wipes.
+      CheckedCompanion.invokeSignedVoid(sha256, symbol, signature, args.clone());
+      return 0L;
+    }
+
+    @Override
+    public void release() {
+      java.util.Arrays.fill(args, 0L);
+    }
+  }
+
+  /**
+   * Checked C companion signed-void entry (safe scheduling only): queue
+   * one allowlisted nonempty signed-void companion call on the safe-io
+   * lane and park {@code f}. Returns {@link Abi#BLOCK} (parked; {@code
+   * w[0]} receives {@code 0} at owner apply and the caller's
+   * device-errno cell is preserved exactly), or {@link Abi#FAULT}
+   * (loud deterministic refusal before any park: a null argument
+   * array, an argument count outside 1..8, or any signature other
+   * than 1..8 signed scalar parameters ({@code int8}, {@code int16},
+   * {@code int32}, {@code int64}) with a {@code void} result --
+   * including the nullary {@code void->void} shape, every value
+   * shape, and every unsigned or pointer lane). See Note [Checked C
+   * signed void safe scheduling] for the full return/errno protocol.
+   */
+  public static int invokeCheckedCVoidSafe(
+      Fiber f, String sha256, String symbol, String signature, long[] args) {
+    if (f == null) {
+      throw new NullPointerException("MallocOps fiber");
+    }
+    if (args == null || args.length < 1 || args.length > 8) {
+      return f.fault(
+          "REFUSED: checked companion: signed void safe call requires 1..8 arguments");
+    }
+    long[] snapshot = args.clone();
+    try {
+      CheckedCompanion.checkSignedVoidRequest(sha256, symbol, signature, snapshot);
+    } catch (IllegalStateException e) {
+      return f.fault(e.getMessage());
+    }
+    return SafeIoOps.submitNative(
+        f, new CheckedSignedVoidJob(sha256, symbol, signature, snapshot));
+  }
 }

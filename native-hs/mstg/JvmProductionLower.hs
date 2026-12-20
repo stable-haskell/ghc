@@ -1644,9 +1644,37 @@ lowerProductionArchiveWith archive modules =
 -- @ccall safe@ (the Haskell default safety) is admitted only as a
 -- safe terminal transfer (see Note [Checked C nullary void calls
 -- are safe terminal transfers]); under @ccall unsafe@ it keeps the
--- synchronous path above unchanged, and every non-nullary void
--- shape under @safe@ keeps the generic refusal. Safety is never
--- rewritten across the two doors.
+-- synchronous path above unchanged. Inside the same grammar, a
+-- non-nullary signed void binding (1..8 @int8@\\/@int16@\\/@int32@\\/
+-- @int64@ parameters, canonical signature reconstruction; see
+-- 'checkedCSafeVoidBinding') under @ccall safe@ is admitted only
+-- as its own safe terminal transfer
+-- @MallocOps.invokeCheckedCVoidSafe@ (see Note [Checked C safe void
+-- calls are safe terminal transfers]); under @ccall unsafe@ it
+-- keeps the synchronous path above unchanged, and every other
+-- convention\\/safety\\/function shape keeps the generic refusal.
+-- Safety is never rewritten across the doors, and no unsigned,
+-- pointer or value lane folds into either void door.
+--
+-- Note [Checked C operand width]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned CInt width carve-out, inside both doors above and without
+-- altering either grammar: a word-sized signed @int@ operand (the
+-- Haskell @Int@\\/@Int#@ lane, positively recorded as @int@) is
+-- admitted into an @int32@ parameter -- the pinned CInt ABI lane
+-- (@CInt@ is @int32@ on this profile) -- and only there. Emission
+-- truncates the operand to signed 32 bits ('signExtendOps' 32)
+-- before it rides the @long[]@ lane, exactly the conversion a C
+-- @int@ parameter performs and exactly what the RTS lane range
+-- check admits; an out-of-range word-sized value wraps, never
+-- faults. Every other rep or width (a @word@\\/@int64@ operand, an
+-- @int@ operand into @int16@ or a @uint32@ lane, an unrecorded
+-- variable) keeps the exact-lane refusal: no other conversion is
+-- guessed, and no type validation is weakened. An exact @int32@
+-- operand rides unchanged. Safety is untouched: the synchronous
+-- void door stays @ccall unsafe@, the value door stays @ccall safe@,
+-- and a non-nullary signed void @ccall safe@ call (as in T19237)
+-- rides the safe void door under this same width rule.
 data CheckedCBinding = CheckedCBinding
   { ccbSha256 :: String
   , ccbSymbol :: String
@@ -1669,6 +1697,32 @@ checkedCLaneRep token = case token of
   "uint16" -> "word16"
   "uint32" -> "word32"
   other -> other
+
+-- | Whether a positively recorded operand rep (a variable formal
+-- rep or a numeric literal type) satisfies a checked-C parameter
+-- lane: the exact lane, or the one pinned CInt case -- a
+-- word-sized signed @int@ operand (the Haskell @Int@\\/@Int#@ lane)
+-- into an @int32@ parameter (see Note [Checked C operand width]).
+checkedCLaneAdmitsRep :: String -> String -> Bool
+checkedCLaneAdmitsRep want actual =
+  actual == want || (want == "int32" && actual == "int")
+
+-- | The positively recorded rep spelling of a checked-C operand,
+-- if any: a variable's formal rep, or a numeric literal's type.
+checkedCOperandRep :: LEnv -> MstgArg -> Maybe String
+checkedCOperandRep env (MVarArg v) = lookup (locKey v) (leFormalReps env)
+checkedCOperandRep _ (MLitArg (NumberLit typ _)) = Just typ
+checkedCOperandRep _ _ = Nothing
+
+-- | Emission-time conversion for an admitted checked-C operand:
+-- the signed 32-bit truncation of a word-sized @int@ operand into
+-- an @int32@ parameter, and nothing else (an exact-lane operand
+-- rides unchanged).
+checkedCArgTruncateOps :: LEnv -> String -> MstgArg -> [COp]
+checkedCArgTruncateOps env want arg
+  | want == "int32" && checkedCOperandRep env arg == Just "int" =
+      signExtendOps 32
+  | otherwise = []
 
 checkedCSplitOn :: Char -> String -> [String]
 checkedCSplitOn sep s = case break (== sep) s of
@@ -1751,6 +1805,21 @@ checkedCValueResultToken binding = case checkedCSignatureResult (ccbSignature bi
 checkedCNullaryVoidBinding :: CheckedCBinding -> Bool
 checkedCNullaryVoidBinding binding =
   ccbSignature binding == "void->void" && null (ccbParams binding)
+
+-- | True exactly for a non-nullary signed void binding: 1..8
+-- recorded parameters, every one a signed lane
+-- (@int8@\\/@int16@\\/@int32@\\/@int64@), and the signature text
+-- exactly their canonical reconstruction ending in @->void@. A
+-- forged binding pairing any other signature text, an unsigned or
+-- pointer parameter, zero or more than eight parameters, with
+-- this shape is not this family (see Note [Checked C safe void
+-- calls are safe terminal transfers]).
+checkedCSafeVoidBinding :: CheckedCBinding -> Bool
+checkedCSafeVoidBinding binding =
+  not (null (ccbParams binding))
+    && length (ccbParams binding) <= 8
+    && all (`elem` checkedCIntLanes) (ccbParams binding)
+    && checkedCJoin (ccbParams binding) ++ "->void" == ccbSignature binding
 
 -- | True exactly for the pinned byte-array-head binding: signature
 -- text exactly @uint8*->uint8@ with recorded parameters
@@ -16082,6 +16151,11 @@ primTransfer ctx env rawOp args reps =
     -- calls are safe terminal transfers]) dispatch latch-last among
     -- the checked families, after the value transfer.
     <|> lowerCheckedCNullaryVoidTransfer ctx env op args reps
+    -- Non-nullary signed void safe transfers (see Note [Checked C
+    -- safe void calls are safe terminal transfers]) dispatch after
+    -- the nullary transfer; the families are disjoint by parameter
+    -- count, so neither preempts the other.
+    <|> lowerCheckedCSafeVoidTransfer ctx env op args reps
     <|> fmap (fmap (++ [CPushInt 2, CIReturn]))
           (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps
             <|> lowerDecodeDouble2 ctx env op args reps
@@ -18994,10 +19068,12 @@ markCheckedCUsed = GenM (\st -> Right ((), st { gsCheckedCUsed = True }))
 -- arity must equal the signature parameter count, and every operand
 -- must positively carry its signed lane: a number literal typed
 -- exactly by that lane, or a variable whose recorded formal rep is
--- exactly that lane. Emits @MallocOps.invokeCheckedC@ with the
--- digest, symbol and signature strings and the operands widened onto
--- the long lane of a fresh @long[]@ (the RTS truncates each lane to
--- its signed width); no other conversion is guessed here.
+-- exactly that lane -- plus the pinned CInt carve-out of
+-- Note [Checked C operand width] (a word-sized @int@ operand into
+-- an @int32@ parameter, truncated at emission). Emits
+-- @MallocOps.invokeCheckedC@ with the digest, symbol and signature
+-- strings and the operands widened onto the long lane of a fresh
+-- @long[]@; no other conversion is guessed here.
 lowerCheckedCCall :: MCtx -> LEnv -> CheckedCBinding -> [MstgArg] -> [MstgRep] -> GenM [COp]
 lowerCheckedCCall ctx env binding actual reps = do
   _ <- liftEither (if null physical then Right ()
@@ -19010,7 +19086,10 @@ lowerCheckedCCall ctx env binding actual reps = do
       ++ " arity " ++ show (length actual) ++ ": want "
       ++ show (length (ccbParams binding))))
   mapM_ checkOperand (zip3 [1 :: Int ..] (ccbParams binding) actual)
-  argOps <- mapM (lowerWArg ctx env) actual
+  argOps <- mapM (\(want, arg) -> do
+    ops <- lowerWArg ctx env arg
+    pure (ops ++ checkedCArgTruncateOps env want arg))
+    (zip (ccbParams binding) actual)
   markCheckedCUsed
   pure ([ CPushString (ccbSha256 binding)
         , CPushString (ccbSymbol binding)
@@ -19024,14 +19103,14 @@ lowerCheckedCCall ctx env binding actual reps = do
     physical = filter (not . isVoidRep) (map repSpelling reps)
     checkOperand (idx, want, arg) = case arg of
       MVarArg v -> case lookup (locKey v) (leFormalReps env) of
-        Just actualRep | actualRep == want -> pure ()
+        Just actualRep | checkedCLaneAdmitsRep want actualRep -> pure ()
         Just actualRep -> refuseGen ("checked C call " ++ ccbSymbol binding
           ++ " operand " ++ show idx ++ " variable rep " ++ actualRep
           ++ ": want " ++ want)
         Nothing -> refuseGen ("checked C call " ++ ccbSymbol binding
           ++ " operand " ++ show idx ++ " variable has no positively recorded rep"
           ++ ": want " ++ want)
-      MLitArg (NumberLit typ _raw) | typ == want -> pure ()
+      MLitArg (NumberLit typ _raw) | checkedCLaneAdmitsRep want typ -> pure ()
       MLitArg (NumberLit typ _raw) -> refuseGen ("checked C call "
         ++ ccbSymbol binding ++ " operand " ++ show idx
         ++ " literal type " ++ typ ++ ": want " ++ want)
@@ -19271,7 +19350,8 @@ foreignTableSymbols = putcharLabels
 -- carries its parameter lane (number literal typed exactly by the
 -- mapped lane, or a variable whose recorded formal rep is exactly
 -- that lane -- entry formal, case binder, or let binder; never a
--- guessed narrowing).
+-- guessed narrowing, beyond the pinned CInt carve-out of
+-- Note [Checked C operand width]).
 --
 -- This is a suspended transfer, never a synchronous call and never
 -- a direct JVM worker invocation: the sequence mirrors
@@ -19302,8 +19382,9 @@ foreignTableSymbols = putcharLabels
 -- continuation instead of consuming a stack value. A matched symbol
 -- in any other convention\/safety\/function shape refuses here with
 -- no fall-through, exactly as the old void path guards @unsafe@.
--- Old void-grammar bindings never enter: they keep the synchronous
--- 'lowerCheckedCCall' path unchanged.
+-- Old void-grammar bindings never enter this transfer: @unsafe@
+-- ones keep the synchronous 'lowerCheckedCCall' path unchanged,
+-- and @safe@ ones are owned by the nullary / safe void transfers.
 
 -- | Lower one checked-C value call as a safe terminal transfer
 -- (see Note [Checked C value calls are safe terminal transfers]).
@@ -19358,7 +19439,11 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
                  ++ show (length (ccbParams binding))))
              mapM_ (checkOperand label)
                (zip3 [1 :: Int ..] (ccbParams binding) actual)
-             argOps <- mapM (lowerWArg ctx env) actual
+             argOps <- mapM (\(param, arg) -> do
+               ops <- lowerWArg ctx env arg
+               pure (ops ++ checkedCArgTruncateOps env
+                       (checkedCLaneRep param) arg))
+               (zip (ccbParams binding) actual)
              markCheckedCUsed
              slot <- freshSlot SInt
              lCont <- freshLabel "checkedCValue"
@@ -19400,7 +19485,7 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
       let want = checkedCLaneRep token
       in case arg of
         MVarArg v -> case lookup (locKey v) (leFormalReps env) of
-          Just actualRep | actualRep == want -> pure ()
+          Just actualRep | checkedCLaneAdmitsRep want actualRep -> pure ()
           Just actualRep -> refuseGen ("checked C call " ++ label
             ++ " operand " ++ show idx ++ " variable rep " ++ actualRep
             ++ ": want " ++ want)
@@ -19408,7 +19493,7 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
             ++ " operand " ++ show idx
             ++ " variable has no positively recorded rep"
             ++ ": want " ++ want)
-        MLitArg (NumberLit typ _raw) | typ == want -> pure ()
+        MLitArg (NumberLit typ _raw) | checkedCLaneAdmitsRep want typ -> pure ()
         MLitArg (NumberLit typ _raw) -> refuseGen ("checked C call "
           ++ label ++ " operand " ++ show idx
           ++ " literal type " ++ typ ++ ": want " ++ want)
@@ -19451,11 +19536,12 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
 -- this function returns 'Nothing' for it so that path owns it. Every
 -- other convention\/safety\/function shape naming the bound symbol
 -- (@capi@, a non-function import, any non-@safe@ safety) refuses
--- here with no fall-through. Non-nullary void bindings never enter:
--- a @safe@ call naming one keeps the generic checked refusal, and
--- value bindings are owned by 'lowerCheckedCValueTransfer' ahead of
--- this function. All checks run before 'markCheckedCUsed' or any
--- emission, so a malformed call mutates no lowering state.
+-- here with no fall-through. Non-nullary signed void bindings do
+-- not enter here: a @safe@ call naming one is owned by
+-- 'lowerCheckedCSafeVoidTransfer' dispatched after this function,
+-- and value bindings are owned by 'lowerCheckedCValueTransfer'
+-- ahead of this function. All checks run before 'markCheckedCUsed'
+-- or any emission, so a malformed call mutates no lowering state.
 
 -- | Lower one checked-C nullary void call as a safe terminal
 -- transfer (see Note [Checked C nullary void calls are safe
@@ -19539,6 +19625,168 @@ lowerCheckedCNullaryVoidTransfer ctx env op args reps = case op of
       , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
           "()Lghcjvm/rts/Info;"
       , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+
+-- Note [Checked C safe void calls are safe terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly a non-nullary signed void binding
+-- ('checkedCSafeVoidBinding': 1..8 signed parameters, canonical
+-- signature reconstruction ending in @->void@) matched by symbol
+-- on a @ccall safe@ static function -- the Haskell default safety,
+-- so a bare @foreign import ccall \"expect_999\" :: Int# -> IO ()@
+-- (T19237) and @foreign import ccall \"test\" :: CInt -> IO ()@
+-- (T1288) land here. The physical result reps are empty (void
+-- filtered), the last argument is the erased state token, and
+-- every operand positively carries its signed lane (number
+-- literal typed exactly by that lane, or a variable whose recorded
+-- formal rep is exactly that lane -- plus the pinned CInt
+-- carve-out of Note [Checked C operand width], a word-sized @int@
+-- operand into @int32@ truncated at emission). No unsigned,
+-- pointer or value lane is admitted: the parameter tokens are
+-- exactly @checkedCIntLanes@.
+--
+-- This is a suspended transfer, never a synchronous call and never
+-- a direct JVM worker invocation: the sequence mirrors
+-- Note [Checked C nullary void calls are safe terminal transfers]
+-- and Note [Checked C value calls are safe terminal transfers]
+-- exactly -- 'clearResultBank', install @ContinueResume.frame()@
+-- into @Fiber.next@ BEFORE the call, then
+-- @MallocOps.invokeCheckedCVoidSafe(Fiber,String,String,String,[J)I@
+-- with the operands widened onto the long lane of a fresh
+-- @long[]@ (nonempty, arity equal to the parameter count). The
+-- @int@ it returns is only the RTS suspension status, under the
+-- same scheduling and errno protocol as the nullary safe leg:
+-- the current leg returns only @BLOCK@ (3) and @FAULT@ (9), both
+-- returned unchanged under 'CIReturn'; the @CONTINUE@ (0) arm is
+-- defensive only, never taken by the current leg, and there
+-- clears the bank again and returns @RETURN@ (2). No value lane
+-- exists for a void call, so the worker word is never consumed.
+-- Dispatched from 'primTransfer' after the nullary void transfer
+-- (disjoint by parameter count), so no existing recognizer there
+-- is preempted; the special RTS families dispatched outside
+-- 'primTransfer' and the generic @foreignCallTable@ rows are
+-- refused by this function's own guards through their shared
+-- recognizers, exactly as the value and nullary guards do.
+--
+-- Safety is never rewritten: @ccall unsafe@ non-nullary signed
+-- void stays on the unchanged synchronous 'lowerCheckedCCall'
+-- path, and this function returns 'Nothing' for it so that path
+-- owns it. Every other convention\\/safety\\/function shape naming
+-- the bound symbol (@capi@, a non-function import, any non-@safe@
+-- safety) refuses here with no fall-through. The nullary binding
+-- is owned by 'lowerCheckedCNullaryVoidTransfer' ahead of this
+-- function, and value bindings by 'lowerCheckedCValueTransfer'.
+-- All checks run before 'markCheckedCUsed' or any emission, so a
+-- malformed call mutates no lowering state.
+
+-- | Lower one checked-C non-nullary signed void call as a safe
+-- terminal transfer (see Note [Checked C safe void calls are safe
+-- terminal transfers]). 'Nothing' means the op is outside the
+-- family (including every @ccall unsafe@ non-nullary signed void
+-- call, owned by the synchronous path); a malformed in-family call
+-- is @Just (refuseGen ...@).
+lowerCheckedCSafeVoidTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                              -> Maybe (GenM [COp])
+lowerCheckedCSafeVoidTransfer ctx env op args reps = case op of
+  MForeignStatic "ccall" "safe" label True
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , checkedCSafeVoidBinding binding
+    -> Just $ do
+         when (label `elem` foreignTableSymbols) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing RTS builtin: refusing checked path")
+         -- Same shared-recognizer guards as the value transfer.
+         when (label `elem` ccMathLabels) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing ccmath RTS family: refusing checked path")
+         case forkProcessClass (forkEnvOf env) op args reps of
+           Just _ -> refuseGen ("checked C call " ++ label
+             ++ " names an existing forkProcess family: refusing checked path")
+           Nothing -> pure ()
+         when (isCreateAdjustorCall op) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing createAdjustor family: refusing checked path")
+         case lowerArrayMemcpy ctx env op args reps of
+           Just _ -> refuseGen ("checked C call " ++ label
+             ++ " names an existing array-memcpy family: refusing checked path")
+           Nothing -> pure ()
+         _ <- liftEither (if null physical
+           then Right ()
+           else Left ("production-rts: checked C call " ++ label
+             ++ " result reps " ++ show physical ++ ": want void"))
+         case reverse args of
+           token : rest | primStateToken env token -> do
+             actual <- liftEither (if length rest == length (ccbParams binding)
+               then Right (reverse rest)
+               else Left ("production-rts: checked C call " ++ label
+                 ++ " arity " ++ show (length rest) ++ ": want "
+                 ++ show (length (ccbParams binding))))
+             mapM_ (checkOperand label)
+               (zip3 [1 :: Int ..] (ccbParams binding) actual)
+             argOps <- mapM (\(param, arg) -> do
+               ops <- lowerWArg ctx env arg
+               pure (ops ++ checkedCArgTruncateOps env param arg))
+               (zip (ccbParams binding) actual)
+             markCheckedCUsed
+             slot <- freshSlot SInt
+             lCont <- freshLabel "checkedCSafeVoid"
+             pure (clearBank ++ installFrame
+               ++ [CLoadRef 1
+                 , CPushString (ccbSha256 binding)
+                 , CPushString (ccbSymbol binding)
+                 , CPushString (ccbSignature binding)
+                 , CPushInt (length actual), CNewLongArray]
+               ++ concat [ [CDup, CPushInt i] ++ ops ++ [CAStoreW]
+                         | (i, ops) <- zip [0 ..] argOps ]
+               ++ [ CInvokeStatic "ghcjvm/rts/MallocOps"
+                      "invokeCheckedCVoidSafe"
+                      "(Lghcjvm/rts/Fiber;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[J)I"
+                  , CStoreInt slot, CLoadInt slot, CIfEq lCont
+                  , CLoadInt slot, CIReturn
+                  , CLabel lCont ]
+               ++ clearBank ++ [CPushInt 2, CIReturn])
+           _ -> refuseGen ("checked C call " ++ label
+                  ++ " missing state token")
+  MForeignStatic "ccall" "unsafe" label True
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , checkedCSafeVoidBinding binding
+    -> Nothing
+  MForeignStatic _conv _safety label _isFn
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , checkedCSafeVoidBinding binding
+    -> Just (refuseGen ("checked C call " ++ label
+         ++ " is not a ccall safe static function"))
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    checkOperand label (idx, token, arg) =
+      case arg of
+        MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+          Just actualRep | checkedCLaneAdmitsRep token actualRep -> pure ()
+          Just actualRep -> refuseGen ("checked C call " ++ label
+            ++ " operand " ++ show idx ++ " variable rep " ++ actualRep
+            ++ ": want " ++ token)
+          Nothing -> refuseGen ("checked C call " ++ label
+            ++ " operand " ++ show idx
+            ++ " variable has no positively recorded rep"
+            ++ ": want " ++ token)
+        MLitArg (NumberLit typ _raw) | checkedCLaneAdmitsRep token typ -> pure ()
+        MLitArg (NumberLit typ _raw) -> refuseGen ("checked C call "
+          ++ label ++ " operand " ++ show idx
+          ++ " literal type " ++ typ ++ ": want " ++ token)
+        MLitArg _lit -> refuseGen ("checked C call " ++ label
+          ++ " operand " ++ show idx ++ " is not a signed numeric operand"
+          ++ ": want " ++ token)
 
 -- Note [ccmath ccall sin and sqrt]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -19885,6 +20133,16 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
                    , conv == "ccall", safety == "safe" ->
         refuseGen ("checked C call " ++ label
           ++ " reached synchronous lowering: want ccall safe terminal transfer")
+      -- See Note [Checked C safe void calls are safe terminal
+      -- transfers]: a @ccall safe@ non-nullary signed void binding
+      -- is owned by the terminal transfer in 'primTransfer'; it
+      -- must never be lowered synchronously here as if it were
+      -- @unsafe@.
+      Just binding | label == ccbSymbol binding
+                   , checkedCSafeVoidBinding binding
+                   , conv == "ccall", safety == "safe" ->
+        refuseGen ("checked C call " ++ label
+          ++ " reached synchronous lowering: want ccall safe terminal transfer")
       Just binding | label == ccbSymbol binding
                    , conv == "ccall", safety == "unsafe" ->
         if label `elem` foreignTableSymbols
@@ -19993,6 +20251,9 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
 lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
   | Just binding <- mcCheckedC ctx, label == ccbSymbol binding
   , checkedCNullaryVoidBinding binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall safe static function"))
+lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
+  | Just binding <- mcCheckedC ctx, label == ccbSymbol binding
+  , checkedCSafeVoidBinding binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall safe static function"))
 lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
   | Just binding <- mcCheckedC ctx, label == ccbSymbol binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall unsafe static function"))
 lowerRtsCall _ _ _ _ _ = Nothing

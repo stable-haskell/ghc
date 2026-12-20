@@ -9,12 +9,16 @@
 --   @MallocOps.invokeCheckedCNullaryVoidSafe(Fiber,String,String,String,[J)I@
 --   with an empty operand array, frame installed before the call.
 -- * Positive: captured case-scrutinee and tail shapes under
---   @safe@; the unchanged @unsafe@ synchronous door (T22012 shape);
---   the unchanged value door under @safe@.
+--   @safe@; the non-nullary signed void door under @safe@
+--   (@int8->void@, its own @invokeCheckedCVoidSafe@ safe terminal
+--   transfer, distinct from both the nullary door and the
+--   synchronous door); the unchanged @unsafe@ synchronous door
+--   (T22012 shape, and the @unsafe@ spelling of the non-nullary
+--   signed void binding, never rewritten to @safe@); the unchanged
+--   value door under @safe@.
 -- * Negative: @capi@\/non-function\/@interruptible@ spellings of the
---   nullary binding, a non-nullary void binding under @safe@ (never
---   treated as nullary, never rewritten to @unsafe@), an extra
---   operand, a non-token state argument, wrong result reps, builtin
+--   nullary binding and of the non-nullary signed void binding, an
+--   extra operand, a non-token state argument, wrong result reps, builtin
 --   collisions (@isatty@, @putchar@, @sin@), symbol mismatch, a
 --   supplied-but-unused binding, and no binding at all.
 --
@@ -129,6 +133,13 @@ nullaryNeedles :: [String]
 nullaryNeedles = [ "ghcjvm/rts/MallocOps", "invokeCheckedCNullaryVoidSafe", safeDesc
                  , "ghcjvm/rts/ContinueResume", "clearResultBank"
                  , "printx", "void->void" ]
+safeVoidNeedles :: [String]
+safeVoidNeedles = [ "ghcjvm/rts/MallocOps", "invokeCheckedCVoidSafe", safeDesc
+                  , "ghcjvm/rts/ContinueResume", "clearResultBank"
+                  , "printx", "int8->void" ]
+safeVoidForbidden :: [String]
+safeVoidForbidden =
+  ["invokeCheckedCNullaryVoidSafe", "invokeCheckedCValueSafe", syncDesc]
 main :: IO ()
 main = do
   -- (+) / (-) grammar: only the canonical nullary text parses.
@@ -138,10 +149,10 @@ main = do
   -- (+) regression/positive: default-safe nullary void, case + tail.
   expectCall "case-safe-nullary"
     (runChecked nullaryBinding (mkCase (fs "ccall" "safe" "printx") [rwArg] [] []))
-    nullaryNeedles [syncDesc, "invokeCheckedCValueSafe"]
+    nullaryNeedles [syncDesc, "invokeCheckedCValueSafe", "invokeCheckedCVoidSafe"]
   expectCall "tail-safe-nullary"
     (runChecked nullaryBinding (mkTailVoid (fs "ccall" "safe" "printx") [rwArg]))
-    nullaryNeedles [syncDesc, "invokeCheckedCValueSafe"]
+    nullaryNeedles [syncDesc, "invokeCheckedCValueSafe", "invokeCheckedCVoidSafe"]
   -- (+) existing unsafe door unchanged (the T22012 shape).
   expectCall "case-unsafe-nullary"
     (runChecked nullaryBinding (mkCase (fs "ccall" "unsafe" "printx") [rwArg] [] []))
@@ -150,7 +161,8 @@ main = do
   expectCall "case-safe-value"
     (runChecked valueBinding (mkCase (fs "ccall" "safe" "add_one")
       [lit "int8" "1", rwArg] ["int8"] []))
-    ["invokeCheckedCValueSafe", valueDesc] ["invokeCheckedCNullaryVoidSafe", syncDesc]
+    ["invokeCheckedCValueSafe", valueDesc]
+    ["invokeCheckedCNullaryVoidSafe", "invokeCheckedCVoidSafe", syncDesc]
   -- (-) wrong convention\/safety\/function shape for the nullary binding.
   expectLeft "nullary-capi"
     (runChecked nullaryBinding (mkCase (fs "capi" "safe" "printx") [rwArg] [] [])) "ccall safe"
@@ -160,10 +172,31 @@ main = do
   expectLeft "nullary-interruptible"
     (runChecked nullaryBinding (mkCase (fs "ccall" "interruptible" "printx") [rwArg] [] []))
     "ccall safe"
-  -- (-) non-nullary void under safe: never nullary, never rewritten unsafe.
-  expectLeft "int8void-safe"
+  -- (+) non-nullary signed void under safe: its own safe terminal
+  -- transfer, never the nullary door, never the synchronous door.
+  expectCall "int8void-safe"
     (runChecked int8VoidBinding (mkCase (fs "ccall" "safe" "printx")
-      [lit "int8" "1", rwArg] [] [])) "ccall unsafe"
+      [lit "int8" "1", rwArg] [] []))
+    safeVoidNeedles safeVoidForbidden
+  -- (+) unchanged unsafe spelling: synchronous door, never safe.
+  expectCall "int8void-unsafe-sync"
+    (runChecked int8VoidBinding (mkCase (fs "ccall" "unsafe" "printx")
+      [lit "int8" "1", rwArg] [] []))
+    ["ghcjvm/rts/MallocOps", "invokeCheckedC", syncDesc, "printx", "int8->void"]
+    ["invokeCheckedCVoidSafe", "invokeCheckedCNullaryVoidSafe",
+     "invokeCheckedCValueSafe"]
+  -- (-) adversarial spellings of the non-nullary signed void binding.
+  expectLeft "int8void-capi"
+    (runChecked int8VoidBinding (mkCase (fs "capi" "safe" "printx")
+      [lit "int8" "1", rwArg] [] [])) "ccall safe"
+  expectLeft "int8void-nonfunction"
+    (runChecked int8VoidBinding (mkCase
+      (MForeignStatic "ccall" "safe" "printx" False)
+      [lit "int8" "1", rwArg] [] [])) "ccall safe"
+  expectLeft "int8void-interruptible"
+    (runChecked int8VoidBinding (mkCase
+      (fs "ccall" "interruptible" "printx")
+      [lit "int8" "1", rwArg] [] [])) "ccall safe"
   -- (-) exact-ABI violations fail closed.
   expectLeft "nullary-extra-operand"
     (runChecked nullaryBinding (mkCase (fs "ccall" "safe" "printx")
