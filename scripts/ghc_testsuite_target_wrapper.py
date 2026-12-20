@@ -891,7 +891,8 @@ _GC_ALLOC_AREA_RE = re.compile(r"-A[0-9]+[tTgGmMkKwWbB]?")
 # words like the unpackaged ``--stack-limit`` lane
 # (``run_conformance.py`` ``stack_slots_from_runtime_flags``): bytes
 # ``// 8``, clamped up to ``>= 1`` slot, refusing ``-K0`` (zero bytes)
-# and anything above a JVM int of slots fail-closed.
+# and anything above a JVM int of slots fail-closed. The production
+# launcher handles the -K0 sentinel itself, without a slot conversion.
 _K_SIZE_RE = re.compile(r"-K([0-9]+)([BbKkMmGgTt])?")
 _K_MULT = {None: 1, "B": 1, "b": 1, "K": 1024, "k": 1024,
            "M": 1024 * 1024, "m": 1024 * 1024,
@@ -1118,7 +1119,7 @@ def translate_rts_args(args: Sequence[str], *,
     Anything else effective inside a bracket -- heap-census flags,
     heap limits (``-M``), statistics (``-t``/``-s``/``-S``/``-T``),
     scheduler hints (``-C``), chunk requests (``-k``), malformed
-    ``-K`` (``-K0``, ``-K-1``, ``-Kfoo``, duplicate ``-K``),
+    ``-K`` (``-K-1``, ``-Kfoo``, duplicate ``-K``), legacy ``-K0``,
     unknown ``-p...`` tokens, other ``-N`` shapes, or stray tokens,
     and eventlog controls (``-l``/``-l<styles>`` such as ``-ls``: no
     ``.eventlog`` writer on this target) -- raises :class:`Refused`
@@ -1132,6 +1133,7 @@ def translate_rts_args(args: Sequence[str], *,
 
     Keep the terminator when JarMain parses the remaining arguments
     again. Otherwise a literal +RTS after --RTS reopens the bracket.
+    Only this route can pass a zero stack limit to its own RTS parser.
     """
     jvm_opts: list[str] = []
     prog_args: list[str] = []
@@ -1189,7 +1191,17 @@ def translate_rts_args(args: Sequence[str], *,
                     raise Refused("duplicate -K stack limit in one "
                                   "invocation; refusing")
                 seen_k = True
-                jvm_opts.append("-Dghcjvm.rts.stackLimit=" + str(_k_flag_slots(r)))
+                if keep_rts_terminator and r == "-K0":
+                    # Note [Zero stack limit in a packaged program]
+                    # JarMain parses this bracket before getArgs. GHC uses
+                    # zero for no user limit. A blank property overrides
+                    # any GHCRTS -K value with Abi.DEFAULT_STACK_LIMIT,
+                    # preserving the host safety ceiling. A literal slot
+                    # count of zero would reject before RtsFlags.parse.
+                    jvm_opts.append("-Dghcjvm.rts.stackLimit=")
+                    prog_args.extend(("+RTS", r, "-RTS"))
+                else:
+                    jvm_opts.append("-Dghcjvm.rts.stackLimit=" + str(_k_flag_slots(r)))
             elif _XQ_SIZE_RE.fullmatch(r) is not None:
                 if seen_xq:
                     raise Refused("duplicate -xq allocation-limit grace "
