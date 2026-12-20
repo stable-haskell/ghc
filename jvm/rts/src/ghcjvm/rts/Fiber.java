@@ -908,6 +908,7 @@ public final class Fiber implements Stack {
     asyncHarness = null;
     label = null;
     fault = null;
+    heapOverflowFault = false;
     // Cut the old canonical holder here (under the checkout lock, before
     // the fresh id is assigned and forFiber re-memoizes): a pooled shell
     // keeps its stale memo while parked so census legs never forge a
@@ -1733,6 +1734,16 @@ public final class Fiber implements Stack {
   AsyncReq maskedSlot;
 
   private String fault;
+
+  /**
+   * Typed heap-overflow evidence for {@link #fault}: set only by the
+   * package-private {@link #faultHeapOverflow(String)} lane (the scheduler
+   * fault arms, on a typed {@code HeapOverflowExit}), never by fault
+   * message text. {@code Main} decides exit 251 from this mark (copied to
+   * its outcome snapshot), so a lookalike fault string recorded through
+   * the public {@link #fault(String)} lane can never spoof the mapping.
+   */
+  private boolean heapOverflowFault;
 
   public Fiber(long fuel, int stackLimit, boolean checking) {
     this(fuel, stackLimit, checking, INITIAL_BANK_SLOTS, false);
@@ -3930,7 +3941,28 @@ public final class Fiber implements Stack {
   /** Record a fault that is not a stack-limit fault and return FAULT. */
   public int fault(String message) {
     fault = message;
+    // A plain fault recording supersedes any earlier typed heap-overflow
+    // mark: fault text alone never (re)arms the exit-251 mapping.
+    heapOverflowFault = false;
     return Abi.FAULT;
+  }
+
+  /**
+   * Record a heap-overflow fault and return FAULT. Package-private typed
+   * lane: only the scheduler fault arms call this, on a typed
+   * {@code HeapOverflowExit} caught from dispatch, so the exit-251
+   * evidence is the exception type at the catch site — never the fault
+   * message text, which any producer could spoof.
+   */
+  int faultHeapOverflow(String message) {
+    fault = message;
+    heapOverflowFault = true;
+    return Abi.FAULT;
+  }
+
+  /** Typed heap-overflow evidence for the recorded fault (see {@link #faultHeapOverflow}). */
+  boolean heapOverflowFault() {
+    return heapOverflowFault;
   }
 
   /*
@@ -5321,6 +5353,7 @@ public final class Fiber implements Stack {
    * stamp, then answers false exactly like the inline shape.
    */
   private boolean faultStackLimitSlow(int totalW, int totalR) {
+    heapOverflowFault = false;
     fault =
         "stack limit exceeded: "
             + stackLimit
@@ -5469,6 +5502,7 @@ public final class Fiber implements Stack {
     if (!summary.isEmpty()) {
       base = base + "\n" + summary;
     }
+    heapOverflowFault = false;
     if (fault == null) {
       fault = base;
     } else if (!fault.contains("uncaught")) {
@@ -5483,11 +5517,13 @@ public final class Fiber implements Stack {
 
   void clearFault() {
     fault = null;
+    heapOverflowFault = false;
   }
 
   void clearStackOverflowFault() {
     if (fault != null && fault.startsWith("stack limit exceeded:")) {
       fault = null;
+      heapOverflowFault = false;
     }
   }
 

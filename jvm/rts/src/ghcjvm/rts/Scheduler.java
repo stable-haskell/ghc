@@ -4811,14 +4811,21 @@ public final class Scheduler implements Waker {
    * applies the standard fault cleanup here. No other path dispatches
    * a faulted fiber: dispatch-path faults return FAULT and go DONE in
    * the finish arm below, and carrier-loop faults go DONE in the
-   * dispatch-fault arm. Verbatim body: same belch, same
-   * {@link Abi#EXIT_FAULT} publication, same root-status record, same
+   * dispatch-fault arm. Verbatim body: same belch (suppressed only for a
+   * typed heap-overflow mark), same exit-status publication
+   * ({@link Abi#EXIT_FAULT}, or {@link Abi#EXIT_HEAP_OVERFLOW} on the
+   * typed mark), same root-status record, same
    * {@link RtsLock#LOCK} DONE publication and trace, same black-hole
    * revert, same thrower ack, same owner-inbox drain.
    */
   private void runOneForeignFaultSlow(Capability c, Fiber f, String foreignFault) {
-    System.err.println("ghc-jvm: fault: " + foreignFault);
-    exitStatus = Abi.EXIT_FAULT;
+    // See Note [Heap-overflow exit] in runOneDispatchFaultSlow: the typed
+    // mark on the fiber decides, never the fault text.
+    boolean heapOverflow = f.heapOverflowFault();
+    if (!heapOverflow) {
+      System.err.println("ghc-jvm: fault: " + foreignFault);
+    }
+    exitStatus = heapOverflow ? Abi.EXIT_HEAP_OVERFLOW : Abi.EXIT_FAULT;
     recordRootStatus(f, Abi.FAULT);
     synchronized (RtsLock.LOCK) {
       publishDoneLocked(f);
@@ -4837,7 +4844,9 @@ public final class Scheduler implements Waker {
    * (D-015): the message is recorded on the fiber first, then the
    * identical fault cleanup as the foreign-fault arm runs. Verbatim
    * body and order: message render, fiber fault record,
-   * {@link Abi#EXIT_FAULT} publication, root-status record,
+   * exit-status publication ({@link Abi#EXIT_FAULT}, or
+   * {@link Abi#EXIT_HEAP_OVERFLOW} on a typed {@code HeapOverflowExit}),
+   * root-status record,
    * {@link RtsLock#LOCK} DONE publication and trace, black-hole
    * revert, thrower ack, owner-inbox drain. {@link Error} is not
    * caught (MF-6) and still aborts through the owner-activity
@@ -4845,9 +4854,20 @@ public final class Scheduler implements Waker {
    */
   private void runOneDispatchFaultSlow(Capability c, Fiber f, Exception e) {
     String msg = String.valueOf(e);
-    System.err.println("ghc-jvm: fault: " + msg);
-    f.fault(msg);
-    exitStatus = Abi.EXIT_FAULT;
+    // Note [Heap-overflow exit]: a HeapOverflowExit is a decided process
+    // exit (report + 251 at the Main boundary), not a fault diagnostic;
+    // record the typed mark on the fiber (Main maps the mark, never the
+    // fault text) but print nothing here.
+    boolean heapOverflow = e instanceof HeapOverflowExit;
+    if (!heapOverflow) {
+      System.err.println("ghc-jvm: fault: " + msg);
+    }
+    if (heapOverflow) {
+      f.faultHeapOverflow(msg);
+    } else {
+      f.fault(msg);
+    }
+    exitStatus = heapOverflow ? Abi.EXIT_HEAP_OVERFLOW : Abi.EXIT_FAULT;
     recordRootStatus(f, Abi.FAULT);
     synchronized (RtsLock.LOCK) {
       publishDoneLocked(f);
@@ -5228,8 +5248,12 @@ public final class Scheduler implements Waker {
 
   /** Foreign-fault arm for bound dispatch: {@link #runOneForeignFaultSlow} minus the owner inbox drain. */
   private void boundForeignFaultSlow(Capability c, Fiber f, String foreignFault) {
-    System.err.println("ghc-jvm: fault: " + foreignFault);
-    exitStatus = Abi.EXIT_FAULT;
+    // See Note [Heap-overflow exit] in runOneDispatchFaultSlow.
+    boolean heapOverflow = f.heapOverflowFault();
+    if (!heapOverflow) {
+      System.err.println("ghc-jvm: fault: " + foreignFault);
+    }
+    exitStatus = heapOverflow ? Abi.EXIT_HEAP_OVERFLOW : Abi.EXIT_FAULT;
     recordRootStatus(f, Abi.FAULT);
     synchronized (RtsLock.LOCK) {
       publishDoneLocked(f);
@@ -5244,9 +5268,17 @@ public final class Scheduler implements Waker {
   /** Dispatch-fault arm for bound dispatch: {@link #runOneDispatchFaultSlow} minus the owner inbox drain. */
   private void boundDispatchFaultSlow(Fiber f, Throwable e) {
     String msg = String.valueOf(e);
-    System.err.println("ghc-jvm: fault: " + msg);
-    f.fault(msg);
-    exitStatus = Abi.EXIT_FAULT;
+    // See Note [Heap-overflow exit] in runOneDispatchFaultSlow.
+    boolean heapOverflow = e instanceof HeapOverflowExit;
+    if (!heapOverflow) {
+      System.err.println("ghc-jvm: fault: " + msg);
+    }
+    if (heapOverflow) {
+      f.faultHeapOverflow(msg);
+    } else {
+      f.fault(msg);
+    }
+    exitStatus = heapOverflow ? Abi.EXIT_HEAP_OVERFLOW : Abi.EXIT_FAULT;
     recordRootStatus(f, Abi.FAULT);
     synchronized (RtsLock.LOCK) {
       publishDoneLocked(f);
@@ -5947,9 +5979,17 @@ public final class Scheduler implements Waker {
     try {
       markDispatchEnd(c, f);
       String msg = String.valueOf(e);
-      System.err.println("ghc-jvm: fault: " + msg);
-      f.fault(msg);
-      exitStatus = Abi.EXIT_FAULT;
+      // See Note [Heap-overflow exit] in runOneDispatchFaultSlow.
+      boolean heapOverflow = e instanceof HeapOverflowExit;
+      if (!heapOverflow) {
+        System.err.println("ghc-jvm: fault: " + msg);
+      }
+      if (heapOverflow) {
+        f.faultHeapOverflow(msg);
+      } else {
+        f.fault(msg);
+      }
+      exitStatus = heapOverflow ? Abi.EXIT_HEAP_OVERFLOW : Abi.EXIT_FAULT;
       recordRootStatus(f, Abi.FAULT);
       synchronized (RtsLock.LOCK) {
         publishDoneLocked(f);

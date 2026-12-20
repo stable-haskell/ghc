@@ -265,15 +265,51 @@ public final class AllocationCharge {
    * @throws NullPointerException when {@code f} is null
    * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
    *     allocation; no charge)
-   * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
-   *     allocation; no charge)
+   * @throws HeapOverflowExit when {@code nBytes} exceeds the guest
+   *     capacity bound, refused before any allocation is attempted (no
+   *     charge). The signal is an {@link ArithmeticException} carrying the
+   *     identical {@code "size " + n} message; the process boundary maps it
+   *     to the native heap-overflow report and exit 251 (see
+   *     {@link HeapOverflowExit}). A host {@link OutOfMemoryError} from the
+   *     backing reservation propagates untranslated.
    */
   public static ByteArray newByteArrayCharged(Fiber f, long nBytes) {
     if (f == null) {
       rejectNullFiber("AllocationCharge.newByteArrayCharged fiber");
     }
-    ByteArray allocated = ByteArrayOps.newByteArray(nBytes);
-    return chargeCounted(f, nBytes, allocated);
+    return chargeCounted(f, nBytes, allocatePlain(f, nBytes));
+  }
+
+  /**
+   * Plain allocating call behind {@link #newByteArrayCharged}, outlined so
+   * the measured hot wrapper keeps only its null check, this call, and the
+   * charge funnel (See Note [B3 Alloc-Counters Inline Budget]). Only the
+   * guest capacity refusal (see {@link #refuseIfOverCapacity}) is
+   * translated, before any allocation; every other refusal (negative
+   * size, alignment, host {@link OutOfMemoryError} from the backing
+   * reservation) propagates unchanged, and no charge has been applied on
+   * any refusal path.
+   */
+  private static ByteArray allocatePlain(Fiber f, long nBytes) {
+    refuseIfOverCapacity(f, nBytes);
+    return ByteArrayOps.newByteArray(nBytes);
+  }
+
+  /**
+   * Guest capacity refusal behind the three charged allocation lanes: the
+   * {@link ByteArrayOps} capacity bound is {@code Integer.MAX_VALUE}
+   * ({@code checkSize}), so a larger request can never be satisfied and
+   * is refused <em>before allocation</em> as {@link HeapOverflowExit}
+   * carrying the identical {@code "size " + n} {@link ArithmeticException}
+   * as its cause. Negative sizes fall through to the allocating lane's
+   * {@link IndexOutOfBoundsException} refusal, and a host
+   * {@link OutOfMemoryError} from an in-capacity backing reservation is
+   * never caught or translated here.
+   */
+  private static void refuseIfOverCapacity(Fiber f, long nBytes) {
+    if (nBytes > Integer.MAX_VALUE) {
+      throw new HeapOverflowExit(f, nBytes, new ArithmeticException("size " + nBytes));
+    }
   }
 
   /**
@@ -284,15 +320,21 @@ public final class AllocationCharge {
    * @throws NullPointerException when {@code f} is null
    * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
    *     allocation; no charge)
-   * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
-   *     allocation; no charge)
+   * @throws HeapOverflowExit when {@code nBytes} exceeds the guest
+   *     capacity bound, refused before any allocation is attempted (no
+   *     charge); see {@link #newByteArrayCharged}.
    */
   public static ByteArray newPinnedByteArrayCharged(Fiber f, long nBytes) {
     if (f == null) {
       rejectNullFiber("AllocationCharge.newPinnedByteArrayCharged fiber");
     }
-    ByteArray allocated = ByteArrayOps.newPinnedByteArray(nBytes);
-    return chargeCounted(f, nBytes, allocated);
+    return chargeCounted(f, nBytes, allocatePinned(f, nBytes));
+  }
+
+  /** Pinned allocating call behind {@link #newPinnedByteArrayCharged}; see {@link #allocatePlain}. */
+  private static ByteArray allocatePinned(Fiber f, long nBytes) {
+    refuseIfOverCapacity(f, nBytes);
+    return ByteArrayOps.newPinnedByteArray(nBytes);
   }
 
   /**
@@ -306,14 +348,30 @@ public final class AllocationCharge {
    *     power of two (from allocation; no charge)
    * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
    *     allocation; no charge)
-   * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
-   *     allocation; no charge)
+   * @throws HeapOverflowExit when {@code nBytes} exceeds the guest
+   *     capacity bound, refused before any allocation is attempted (no
+   *     charge); see {@link #newByteArrayCharged}.
    */
   public static ByteArray newAlignedPinnedByteArrayCharged(Fiber f, long nBytes, long align) {
     if (f == null) {
       rejectNullFiber("AllocationCharge.newAlignedPinnedByteArrayCharged fiber");
     }
-    ByteArray allocated = ByteArrayOps.newAlignedPinnedByteArray(nBytes, align);
-    return chargeCounted(f, nBytes, allocated);
+    return chargeCounted(f, nBytes, allocateAlignedPinned(f, nBytes, align));
+  }
+
+  /**
+   * Aligned-pinned allocating call behind
+   * {@link #newAlignedPinnedByteArrayCharged}; see {@link #allocatePlain}.
+   * The alignment validation runs first (mirroring
+   * {@link ByteArrayOps#newAlignedPinnedByteArray}, whose refusal stays
+   * {@link IllegalArgumentException} and precedes any capacity refusal),
+   * then the pre-allocation capacity guard.
+   */
+  private static ByteArray allocateAlignedPinned(Fiber f, long nBytes, long align) {
+    if (align <= 0 || (align & (align - 1L)) != 0L) {
+      throw new IllegalArgumentException("align " + align);
+    }
+    refuseIfOverCapacity(f, nBytes);
+    return ByteArrayOps.newAlignedPinnedByteArray(nBytes, align);
   }
 }

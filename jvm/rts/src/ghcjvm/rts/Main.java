@@ -723,6 +723,12 @@ public final class Main {
   static int guardTopLevel(Callable<Integer> action) {
     try {
       return action.call();
+    } catch (HeapOverflowExit e) {
+      // See Note [Heap-overflow exit] below: decided exit, not a fault.
+      MallocOps.flushCStdioIfNeeded();
+      DeviceWrite.flushStdout();
+      reportHeapOverflow(e.fiber());
+      return Abi.EXIT_HEAP_OVERFLOW;
     } catch (Throwable t) {
       MallocOps.flushCStdioIfNeeded();
       DeviceWrite.flushStdout();
@@ -994,6 +1000,11 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
       return hsExit(Abi.EXIT_FAULT);
+    } catch (HeapOverflowExit e) {
+      // See Note [Heap-overflow exit]: report only, no fault line.
+      DeviceWrite.flushStdout();
+      reportHeapOverflow(e.fiber());
+      return hsExit(Abi.EXIT_HEAP_OVERFLOW);
     } catch (RuntimeException | Error e) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + e);
@@ -1267,6 +1278,9 @@ public final class Main {
     int lastReturned;
     FiberState state;
     String fault;
+    // Typed heap-overflow evidence copied from the fiber at snapshot time
+    // (see Note [Heap-overflow exit]); the fault text above never decides.
+    boolean heapOverflow;
     boolean uncaught;
     Integer exitCode;
     Object payload;
@@ -1977,6 +1991,7 @@ public final class Main {
     o.lastReturned = s.rootDispatchStatus(f);
     o.state = f.state;
     o.fault = f.faultMessage();
+    o.heapOverflow = f.heapOverflowFault();
     o.uncaught = TopHandler.isUncaughtHaskell(f);
     o.payload = f.raised == null ? null : f.raised.payload();
     o.exitCode = o.uncaught ? TopHandler.exitCode(o.payload, s) : null;
@@ -2102,6 +2117,10 @@ public final class Main {
       // throws, so the primary uncaught outcome always stands.
       ProfReportEmitter.emitUncaughtToStderr(f);
       exit = Abi.EXIT_UNCAUGHT;
+    } else if (o.fault != null && o.heapOverflow) {
+      // See Note [Heap-overflow exit]: report only, no fault line.
+      reportHeapOverflow(f);
+      exit = Abi.EXIT_HEAP_OVERFLOW;
     } else if (o.fault != null) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + o.fault);
@@ -2217,8 +2236,50 @@ public final class Main {
     return false;
   }
 
+  /*
+   * Note [Heap-overflow exit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A refused guest allocation (over-capacity charged byte-array size,
+   * refused before allocation) mints {@code HeapOverflowExit} at the
+   * allocating lane ({@link AllocationCharge}); the Scheduler fault arms
+   * record the fiber's typed heap-overflow mark without printing a fault
+   * line and publish {@link Abi#EXIT_HEAP_OVERFLOW} to the scheduler exit
+   * status. The process boundary here emits the native report
+   * ({@link HeapOverflowReportOps}: the {@code reportHeapOverflow()} leg
+   * of pinned {@code exitHeapOverflow()}, {@code rts/RtsUtils.c}) and
+   * exits {@link Abi#EXIT_HEAP_OVERFLOW} (251), exactly the pinned
+   * overflow1 shape {@code "<prog>: Out of memory\n\n"}. The report is
+   * emitted exactly once, at this boundary, after the C-stdio flush the
+   * other fault arms perform; no {@code ghc-jvm: fault:} line is printed
+   * on any lane. Heap-overflow wins over the prim-bounds mapping (the
+   * signal's {@code "size "} message would otherwise match it under
+   * {@code -fcheck-prim-bounds}): the typed checks here are ordered
+   * before the prim-bounds string test.
+   *
+   * <p>Evidence is typed only, never fault-message text: the Throwable
+   * test below (direct-dispatch lanes), the fiber's package-private
+   * heap-overflow mark copied into {@link IoOutcome} by
+   * {@link #takeSnapshot} (scheduler lanes), and the scheduler exit
+   * status the fault arms publish. No fault-string prefix is ever
+   * matched, so a lookalike fault text cannot spoof exit 251.
+   */
+  private static boolean isHeapOverflowFault(Throwable t) {
+    return t instanceof HeapOverflowExit;
+  }
+
+  /** Emit the heap-overflow report for {@code f} (null fiber: bare body). Never throws. */
+  private static void reportHeapOverflow(Fiber f) {
+    MallocOps.flushCStdioIfNeeded();
+    HeapOverflowReportOps.reportOverflow(f);
+  }
+
   /** D3/D5 loop-cause mapping: bind conflict, host Error (SOE kept), or seam fault. */
   private static int mapLoopCause(Throwable t) {
+    if (isHeapOverflowFault(t)) {
+      // See Note [Heap-overflow exit]: report only, no fault line.
+      reportHeapOverflow(((HeapOverflowExit) t).fiber());
+      return Abi.EXIT_HEAP_OVERFLOW;
+    }
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && isPrimBoundsFault(t)) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + t);
@@ -2257,6 +2318,11 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.print(TopHandler.report(prog, f.raised.payload()));
       return hsExit(Abi.EXIT_UNCAUGHT);
+    }
+    if (f.heapOverflowFault()) {
+      // See Note [Heap-overflow exit]: report only, no fault line.
+      reportHeapOverflow(f);
+      return hsExit(Abi.EXIT_HEAP_OVERFLOW);
     }
     MallocOps.flushCStdioIfNeeded();
     System.err.println("ghc-jvm: fault: " + f.faultMessage());

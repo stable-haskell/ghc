@@ -75,6 +75,13 @@ public final class Abi {
   public static final int EXIT_LINK = 3;
   public static final int EXIT_FAULT = 4;
   public static final int EXIT_LOAD = 5;
+  /**
+   * Heap overflow (out of memory), matching the pinned RTS
+   * {@code EXIT_HEAPOVERFLOW} ({@code rts/include/Rts.h:310}): the report
+   * ({@code "<prog>: Out of memory\n\n"}) is emitted first, then the
+   * process exits 251. See Note [Heap-overflow exit] in {@code Main}.
+   */
+  public static final int EXIT_HEAP_OVERFLOW = 251;
 
   /**
    * Registers per lane. A call that needs more is refused by the compiler.
