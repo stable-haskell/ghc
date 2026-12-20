@@ -1169,14 +1169,8 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W16-2: hot hidden-class specialization on the stabilized guard-hit
-    // path (see fastVoid); MISS falls through to the register path.
-    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
-    // above is lent to every probe below, never re-read.
-    int specialized = PapSpecializer.tryEnterRefKnown(f, p, arg, cw, cr);
-    if (specialized != PapSpecializer.MISS) {
-      return specialized;
-    }
+    // No SITE_REF probe: usableSite requires arityLeft 1, this path runs
+    // only at arityLeft 2, so the probe could only MISS (see Apply).
     return Pap.enterWithRefKnown(f, p, arg, cw, cr, p.resolvedFun());
   }
 
@@ -1199,14 +1193,8 @@ public final class ApplyBootstrap {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    // W16-2: hot hidden-class specialization on the stabilized guard-hit
-    // path (see fastVoid); MISS falls through to the register path.
-    // See Note [B2 Single-Pass Saturation] in Pap: the (cw, cr) image read
-    // above is lent to every probe below, never re-read.
-    int specialized = PapSpecializer.tryEnterWordKnown(f, p, arg, cw, cr);
-    if (specialized != PapSpecializer.MISS) {
-      return specialized;
-    }
+    // No SITE_WORD probe: usableSite requires arityLeft 1, this path runs
+    // only at arityLeft 2, so the probe could only MISS (see Apply).
     return Pap.enterWithWordKnown(f, p, arg, cw, cr, p.resolvedFun());
   }
 

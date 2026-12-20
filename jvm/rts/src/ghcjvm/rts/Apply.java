@@ -2144,8 +2144,10 @@ public final class Apply {
    * lane argument, consuming the void with zero void-frame push/pop. The
    * lane image is exactly the {@link #tryDirectRef} saturation image (the
    * void takes no lane), so the direct entry runs first; on refusal the
-   * hidden-class specialization and then the register install ({@link
-   * Pap#enterWithRef}) enter with identical semantics.
+   * register install ({@link Pap#enterWithRef}) enters with identical
+   * semantics. No hidden-class probe: SITE_REF requires arityLeft 1
+   * (usableSite) and this cascade only runs at arityLeft 2, so the probe
+   * could only MISS after spec lookup and profiler observation.
    */
   private static int enterSaturatedRef(Fiber f, Pap pap, Object arg) {
     // See Note [B2 Single-Pass Saturation] in Pap: one tableswitch pair
@@ -2159,17 +2161,13 @@ public final class Apply {
     if (direct != Integer.MIN_VALUE) {
       return direct;
     }
-    int specialized = PapSpecializer.tryEnterRefKnown(f, pap, arg, cw, cr);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
-    }
     return Pap.enterWithRefKnown(f, pap, arg, cw, cr, eff);
   }
 
   /**
    * W32B-2a: saturate a two-formal (word lane plus void) call with the lane
-   * argument; the direct/specialized/register cascade mirrors {@link
-   * #enterSaturatedRef}.
+   * argument; the direct/register cascade mirrors {@link
+   * #enterSaturatedRef} (SITE_WORD likewise requires arityLeft 1).
    */
   private static int enterSaturatedWord(Fiber f, Pap pap, long arg) {
     // See Note [B2 Single-Pass Saturation] in Pap: one tableswitch pair
@@ -2182,10 +2180,6 @@ public final class Apply {
     int direct = tryDirectWordKnown(f, pap, arg, cw, cr, eff, gateOpen);
     if (direct != Integer.MIN_VALUE) {
       return direct;
-    }
-    int specialized = PapSpecializer.tryEnterWordKnown(f, pap, arg, cw, cr);
-    if (specialized != Integer.MIN_VALUE) {
-      return specialized;
     }
     return Pap.enterWithWordKnown(f, pap, arg, cw, cr, eff);
   }
