@@ -19135,34 +19135,36 @@ lowerLocalExport ctx env op args reps = case op of
 -- to @MallocOps.invokeForeign@ and no native fallback. The RTS
 -- additionally requires a live registered adjustor and faults
 -- any other FunPtr target at run time.
+--
+-- GHC can fold an address import into the target of a dynamic call.
+-- When the target is a literal function label, we can prove the ABI
+-- before emission and call the existing RTS method directly. In the
+-- write case the Word64 result preserves all bits of the ssize_t,
+-- including the -1 error result. Never use this path for an address
+-- supplied by the program at run time. The safe adjustor path above
+-- still requires its variable proof and suspended transfer.
 
--- | Lower one safe dynamic foreign call as a suspended transfer
--- (see Note [Safe dynamic calls are suspended adjustor transfers]).
--- Signature follows the transfer families: the full 'MstgOp', the
--- actual arguments and the declared result reps (void filtered
--- here). 'Nothing' means the op is not dynamic; a malformed
--- dynamic call is @Just (refuseGen ...)@. The emitted sequence
--- ends in @CIReturn@ on every path and stages the answer in the
--- fiber word bank (nothing for the void @[]@ shape).
+-- | Lower a dynamic call to a terminal transfer. See Note [Safe dynamic calls are suspended adjustor transfers].
 lowerDynamicCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                  -> Maybe (GenM [COp])
 lowerDynamicCall ctx env op args reps = case op of
   MForeignDynamic conv safety -> Just $ do
-    _ <- liftEither (if conv == "ccall" && safety == "safe"
+    _ <- liftEither (if (conv == "ccall" && safety == "safe")
+          || (conv == "ccall" && safety == "unsafe"
+              && physical `elem` [["addr"], ["word64"]])
         then Right ()
-        else Left ("dynamic-ffi shape " ++ show (conv, safety)
-          ++ ": want ccall safe (" ++ closureCoverage ++ ")"))
-    _ <- liftEither (if physical `elem` [["int"], ["int64"], ["word64"], []]
-        then Right ()
-        else Left ("dynamic-ffi result reps " ++ show physical
-          ++ ": want [int], [int64], [word64] or [] (" ++ closureCoverage ++ ")"))
+        else Left ("dynamic-ffi shape " ++ show (conv, safety, physical)
+          ++ ": want ccall safe, or ccall unsafe direct-literal "
+          ++ "malloc word64->addr / write int32,addr,word64->word64 ("
+          ++ closureCoverage ++ ")"))
     case reverse args of
       stArg : revRest | primStateToken env stArg ->
         case reverse revRest of
+          fpArg : cArgs
+            | safety == "unsafe" -> unsafeDirectCall fpArg cArgs
           fpArg : cArgs -> do
             _ <- checkFunPtr fpArg
             _ <- checkPayloads cArgs
-            let sig = shapeSig cArgs
             fpOps <- lowerRArg ctx env fpArg
             cOps <- mapM (\a -> (++ [CInvokeStatic "java/lang/Long" "valueOf"
                       "(J)Ljava/lang/Long;"]) <$> lowerWArg ctx env a) cArgs
@@ -19170,7 +19172,7 @@ lowerDynamicCall ctx env op args reps = case op of
                 callOps = clearBank ++ installFrame
                   ++ [CLoadRef 1] ++ fpOps
                   ++ [ CCheckCast "ghcjvm/rts/Addr"
-                     , CPushString sig, CPushInt (length cArgs)
+                     , CPushString (shapeSig cArgs), CPushInt (length cArgs)
                      , CNewRefArray "java/lang/Object" ]
                   ++ concat fills
                   ++ [ CInvokeStatic "ghcjvm/rts/MallocOps" "requestAdjustor"
@@ -19225,6 +19227,66 @@ lowerDynamicCall ctx env op args reps = case op of
       [] -> "->void"
       [lane] -> joinComma (replicate (length cArgs) lane) ++ "->" ++ lane
       _other -> joinComma (replicate (length cArgs) "int") ++ "->int"
+    unsafeDirectCall fpArg cArgs = do
+      (target, specs, invoke, deliver) <- checkUnsafeLiteralTarget fpArg
+      checkDirectPayloads target specs cArgs
+      payloadOps <- mapM (uncurry directPayloadOps) (zip specs cArgs)
+      pure (deliver (concat payloadOps ++ [invoke]))
+    checkUnsafeLiteralTarget (MLitArg (LabelLit name "function"))
+      | (name, physical) == ("malloc", ["addr"]) =
+          pure (name, ["word64"], CInvokeStatic "ghcjvm/rts/MallocOps"
+                "malloc" "(J)Lghcjvm/rts/Addr;", deliverR)
+      | (name, physical) == ("write", ["word64"]) =
+          pure (name, ["int32", "addr", "word64"],
+                CInvokeStatic "ghcjvm/rts/PosixFdOps"
+                  "write" "(JLghcjvm/rts/Addr;J)J", deliverW)
+      | otherwise = refuseGen ("dynamic-ffi unsafe literal target "
+          ++ show name ++ " function with result reps " ++ show physical
+          ++ ": want malloc word64->addr or write "
+          ++ "int32,addr,word64->word64 (" ++ closureCoverage ++ ")")
+    checkUnsafeLiteralTarget (MLitArg (LabelLit name what)) = refuseGen
+      ("dynamic-ffi unsafe literal target " ++ show name ++ " " ++ what
+       ++ ": want a \"function\" label for malloc or write ("
+       ++ closureCoverage ++ ")")
+    checkUnsafeLiteralTarget _ = refuseGen
+      ("dynamic-ffi unsafe literal target: want a literal function "
+       ++ "label for malloc or write, not a variable or computed "
+       ++ "target (" ++ closureCoverage ++ ")")
+    checkDirectPayloads target specs cArgs
+      | length cArgs /= length specs = refuseGen
+          ("direct-dynamic-ffi arity: want " ++ show (length specs)
+           ++ " payload(s) for literal " ++ target ++ ", saw "
+           ++ show (length cArgs) ++ " (" ++ closureCoverage ++ ")")
+      | otherwise = mapM_ (uncurry checkDirectArg) (zip specs cArgs)
+    checkDirectArg want (MVarArg v)
+      | want == "addr" = case lookup (locKey v) (leFormalReps env) of
+          Just "addr" -> pure ()
+          Just actual -> refuseGen ("direct-dynamic-ffi payload lane "
+            ++ actual ++ ": want addr (" ++ closureCoverage ++ ")")
+          Nothing -> case lookupStaticSlot ctx v of
+            Just slot | ssKind slot == SlotAddr -> pure ()
+            _ -> refuseGen ("direct-dynamic-ffi payload " ++ miName v
+              ++ " has no addr formal rep (" ++ closureCoverage ++ ")")
+      | otherwise = case lookup (locKey v) (leFormalReps env) of
+          Just actual | checkedCLaneAdmitsRep want actual -> pure ()
+          Just actual -> refuseGen ("direct-dynamic-ffi payload lane "
+            ++ actual ++ ": want " ++ want ++ " (" ++ closureCoverage ++ ")")
+          Nothing -> refuseGen ("direct-dynamic-ffi payload " ++ miName v
+            ++ " has no recorded " ++ want ++ " formal rep ("
+            ++ closureCoverage ++ ")")
+    checkDirectArg want (MLitArg (NumberLit typ _))
+      | want /= "addr" && checkedCLaneAdmitsRep want typ = pure ()
+      | otherwise = refuseGen ("direct-dynamic-ffi payload literal lane "
+          ++ typ ++ ": want " ++ want ++ " (" ++ closureCoverage ++ ")")
+    checkDirectArg want _ = refuseGen ("direct-dynamic-ffi payload "
+      ++ "argument has no derivable " ++ want ++ " lane ("
+      ++ closureCoverage ++ ")")
+    directPayloadOps want a
+      | want == "addr" =
+          (++ [CCheckCast "ghcjvm/rts/Addr"]) <$> lowerRArg ctx env a
+      | otherwise = do
+          ops <- lowerWArg ctx env a
+          pure (ops ++ checkedCArgTruncateOps env want a)
     checkPayloadArg want (MVarArg v) = case lookup (locKey v) (leFormalReps env) of
       Just actual | actual == want -> pure ()
       Just actual -> refuseGen ("dynamic-ffi payload lane " ++ actual
