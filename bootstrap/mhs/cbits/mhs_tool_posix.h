@@ -6,7 +6,7 @@
  * Include this header via a header-qualified import, e.g.
  *   foreign import ccall "mhs_tool_posix.h mhs_tool_spawn" ...
  */
-#ifndef MHS_TOOL_POSIX_H
+#if !defined(MHS_TOOL_POSIX_H) && !defined(__ASSEMBLER__)
 #define MHS_TOOL_POSIX_H
 
 #include <stdint.h>

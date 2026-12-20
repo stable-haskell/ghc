@@ -1069,9 +1069,9 @@ EOF
   # at the end of the cc command and expands $MHSCCLIBS in the shell,
   # which is where -lcrypto has to sit. macOS must not take -lcrypto:
   # a nix-provided libcrypto would be baked into the binary.
-  local cclibs=" -lm"
+  local cclibs=" -lm -pthread"
   if [ "$MHS_OS" != OSDarwin ]; then
-    cclibs=" -lm -lcrypto"
+    cclibs=" -lm -pthread -lcrypto"
   fi
   set +u
   run_logged "$LOG_DIR/ghc-pkg.log" \

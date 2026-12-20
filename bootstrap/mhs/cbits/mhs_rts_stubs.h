@@ -1,5 +1,5 @@
 /* Header for MicroHs stage1 RTS stubs (see mhs_rts_stubs.c). */
-#ifndef MHS_RTS_STUBS_H
+#if !defined(MHS_RTS_STUBS_H) && !defined(__ASSEMBLER__)
 #define MHS_RTS_STUBS_H
 
 #include <stdint.h>
