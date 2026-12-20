@@ -7,7 +7,8 @@ import java.util.concurrent.locks.LockSupport;
 /**
  * {@code MallocOps.invokeCheckedCVoidSafe} scheduling checks: the safe
  * ({@code ccall safe}) door for the nonempty signed void grammar (1..8
- * signed scalar parameters, {@code void} result) rides the safe-io
+ * signed scalar and/or pointer-sized integer parameters,
+ * {@code void} result) rides the safe-io
  * lane, the C call runs on a worker through real scheduler apply, and
  * the caller's device-errno cell is preserved exactly (the job returns
  * {@code 0}, never {@code -1}, so no completion errno is ever written).
@@ -70,6 +71,10 @@ public final class CheckedCSignedVoidSafeCheck {
       run("negative.nullary-door-still-strict", CheckedCSignedVoidSafeCheck::nullaryDoorStrict);
       // Positives through real fiber scheduling (worker + owner apply),
       // plus the unchanged synchronous unsafe door on the same export.
+      run("negative.intptr-value-result", CheckedCSignedVoidSafeCheck::intptrValueResult);
+      run("negative.uintptr-value-param", CheckedCSignedVoidSafeCheck::uintptrValueParam);
+      run("positive.pointersized-worker-boundary",
+          CheckedCSignedVoidSafeCheck::pointerSizedWorkerBoundary);
       run("regression.safe-signed-void-parks", CheckedCSignedVoidSafeCheck::safeSignedVoidParks);
       run("positive.lane-extremes", CheckedCSignedVoidSafeCheck::laneExtremes);
       run("positive.one-and-eight-worker-boundary",
@@ -219,6 +224,30 @@ public final class CheckedCSignedVoidSafeCheck {
     return "nullary-door still refuses int8->void fault=" + f.faultMessage();
   }
 
+  private static String intptrValueResult() {
+    // intptr is params-only for a void result: a value result refuses.
+    return refused("intptr->uint8", DUMMY_SHA, "probe_fn", "intptr->uint8", new long[] {1});
+  }
+
+  private static String uintptrValueParam() {
+    // uintptr never rides the value grammar, in any position.
+    return refused("uintptr->uint8", DUMMY_SHA, "probe_fn", "uintptr->uint8", new long[] {1});
+  }
+
+  /**
+   * Pointer-sized integer values at full {@code long} range (and mixed
+   * with signed lanes) pass the boundary and reach the worker leg,
+   * exactly like the signed extremes: with the dummy digest the worker
+   * revalidation refuses and faults the fiber.
+   */
+  private static String pointerSizedWorkerBoundary() {
+    String a = workerRefusal("intptr-min", "intptr->void", new long[] {Long.MIN_VALUE});
+    String b = workerRefusal("uintptr-max", "uintptr->void", new long[] {Long.MAX_VALUE});
+    String c = workerRefusal("mixed-pointersized", "intptr,uintptr,int32->void",
+        new long[] {Long.MIN_VALUE, Long.MAX_VALUE, Integer.MIN_VALUE});
+    return a + " | " + b + " | " + c;
+  }
+
   // ---- positives through real fiber scheduling ---------------------------
 
   private static String safeSignedVoidParks() {
@@ -244,7 +273,7 @@ public final class CheckedCSignedVoidSafeCheck {
         case "int8" -> { mins[i] = Byte.MIN_VALUE; maxs[i] = Byte.MAX_VALUE; }
         case "int16" -> { mins[i] = Short.MIN_VALUE; maxs[i] = Short.MAX_VALUE; }
         case "int32" -> { mins[i] = Integer.MIN_VALUE; maxs[i] = Integer.MAX_VALUE; }
-        case "int64" -> { mins[i] = Long.MIN_VALUE; maxs[i] = Long.MAX_VALUE; }
+        case "int64", "intptr", "uintptr" -> { mins[i] = Long.MIN_VALUE; maxs[i] = Long.MAX_VALUE; }
         default -> throw new AssertionError("signature prop is not signed-void: " + signature);
       }
     }
@@ -371,7 +400,8 @@ public final class CheckedCSignedVoidSafeCheck {
         "args prop count " + argCount + " != signature arity: " + signature);
     for (String lane : lanes) {
       require(lane.equals("int8") || lane.equals("int16") || lane.equals("int32")
-          || lane.equals("int64"), "signature prop must be signed-scalar: " + signature);
+          || lane.equals("int64") || lane.equals("intptr") || lane.equals("uintptr"),
+          "signature prop must be signed-scalar or pointer-sized integer: " + signature);
     }
   }
 

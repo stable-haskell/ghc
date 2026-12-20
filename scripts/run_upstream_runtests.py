@@ -3420,7 +3420,11 @@ def checked_c_signature_for_c_source(text, symbol):
     Only a single-line prototype/definition whose return type is
     exactly ``void`` and whose parameters are each one plain signed
     integral type spelling qualifies (see the w299 note above);
-    the sole zero-parameter spelling is ``void->void``.
+    the sole zero-parameter spelling is ``void->void``.  The one
+    value-result derivation is the exact nullary shape: a plain
+    signed 64-bit return spelling (``long`` family, ``long long``
+    family, ``HsInt64`` or ``int64_t``) over ``(void)``/``()``
+    derives ``void->int64``; any parameter refuses there.
     """
     if not isinstance(text, str) or not symbol:
         return None
@@ -3429,6 +3433,16 @@ def checked_c_signature_for_c_source(text, symbol):
         + re.escape(symbol) + r"[ \t]*\(([^)]*)\)[ \t]*(?:;|\{)")
     match = pat.search(text)
     if match is None:
+        ret64 = re.compile(
+            r"(?m)^[ \t]*(?:extern[ \t]+)?"
+            r"(signed long long int|signed long long|long long int|"
+            r"long long|signed long int|signed long|long int|long|"
+            r"HsInt64|int64_t)[ \t]+"
+            + re.escape(symbol) + r"[ \t]*\(([^)]*)\)[ \t]*(?:;|\{)")
+        match64 = ret64.search(text)
+        if match64 is not None \
+                and match64.group(2).strip() in ("", "void"):
+            return "void->int64"
         return None
     params = match.group(2).strip()
     if params in ("", "void"):

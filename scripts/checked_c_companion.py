@@ -11,7 +11,7 @@ manifest.json``, canonical compact sorted JSON with no trailing
 newline) whose entries bind, by exact plain basename and SHA-256 of
 the manifest-declared staged files for that basename, the prebuilt
 native image
-and its single checked ``ccall`` symbol (legacy signed-integral
+and its 1..8 checked ``ccall`` symbols (legacy signed-integral
 void-result shape, the integer-returning shape, or one of the two
 exact pinned pointer shapes ``uint8*->uint8`` / ``void**->uint8`` validated by
 :func:`validate_signature`). A validated
@@ -41,6 +41,9 @@ MAX_SOURCE_BYTES = 16777216
 MAX_DECLARED_SOURCES = 64
 MAX_CANDIDATE_READS = 256
 MAX_LIBRARIES = 128
+# One checked .c may declare 1..8 distinct symbols (unique per label);
+# every symbol is validated, never only a selected one.
+MAX_SYMBOLS = 8
 # 64 hex + ':' + 255-char symbol + ':' + longest signature (ten 6-char
 # params + nine commas + '->' + 6-char result = 77), matching the
 # Haskell/Java symbol bound; a flat 256 cap refused legal bindings.
@@ -50,8 +53,20 @@ _SHA256_RE = re.compile(r'[0-9a-f]{64}')
 _SYMBOL_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,254}')
 _SIGNATURE_RE = re.compile(
     r'(?:void->void'
-    r'|(?:int8|int16|int32|int64)'
-    r'(?:,(?:int8|int16|int32|int64)){0,7}->void'
+    # Sole nullary value shape (exact string only): the zero-parameter
+    # ``void`` spelling with the full-width signed ``int64`` result.
+    # No other nullary result and no mixed ``void`` parameter admits;
+    # the 1..10 value lane below is unchanged.
+    r'|void->int64'
+    # Void-result lane only: the pointer-sized integer tokens
+    # ``intptr``/``uintptr`` (C ``intptr_t``/``uintptr_t``, GHC
+    # ``IntPtr``/``WordPtr``) ride here as ordinary 64-bit integer
+    # values alongside the signed lanes. They are params-only for a
+    # ``void`` result: the value lane below never admits them in
+    # either position, and no ``uint64`` lane exists anywhere. Mixed
+    # lanes keep the legacy 1..8 arity bound.
+    r'|(?:int8|int16|int32|int64|intptr|uintptr)'
+    r'(?:,(?:int8|int16|int32|int64|intptr|uintptr)){0,7}->void'
     r'|(?:int8|int16|int32|int64|uint8|uint16|uint32)'
     r'(?:,(?:int8|int16|int32|int64|uint8|uint16|uint32)){0,9}'
     r'->(?:int8|int16|int32|int64|uint8|uint16|uint32))'
@@ -103,8 +118,12 @@ class CheckedCError(ValueError):
 def validate_signature(signature: object) -> str:
     """One exact checked-C shape, comma-joined with no spaces:
     the sole zero-parameter spelling ``void->void`` (never
-    ``->void``, never an inferred zero); or the legacy unsafe shape,
-    1..8 of int8/int16/int32/int64 parameters and a void result; or
+    ``->void``, never an inferred zero); or the sole nullary value
+    shape ``void->int64`` (exact string only, no other nullary
+    result); or the legacy unsafe shape,
+    1..8 of int8/int16/int32/int64/intptr/uintptr parameters and a
+    void result (``intptr``/``uintptr`` are the pointer-sized integer
+    values, params-only here, never a value-lane result); or
     the distinct integer-returning shape, 1..10 parameters drawn
     from int8/int16/int32/int64/uint8/uint16/uint32 and a single
     result drawn from the same seven; or the sole pinned pointer
@@ -119,8 +138,8 @@ def validate_signature(signature: object) -> str:
     if not isinstance(signature, str) \
             or _SIGNATURE_RE.fullmatch(signature) is None:
         raise CheckedCError(
-            'checked-C signature must be sole void->void, 1..8 of '
-            'int8,int16,int32,int64 -> void, 1..10 of '
+            'checked-C signature must be sole void->void or void->int64, 1..8 of '
+            'int8,int16,int32,int64,intptr,uintptr -> void, 1..10 of '
             'int8,int16,int32,int64,uint8,uint16,uint32 -> one of those '
             'seven, or the exact pinned uint8*->uint8 or '
             'void**->uint8, without spaces: '
@@ -215,12 +234,18 @@ def parse_index(raw: bytes) -> list[dict]:
                 or _SHA256_RE.fullmatch(row['sha256']) is None:
             raise CheckedCError('checked-C image hash must be lower hex sha256')
         symbols = row['symbols']
-        if not isinstance(symbols, dict) or len(symbols) != 1:
-            raise CheckedCError('checked-C library must carry exactly one symbol')
-        (symbol, signature), = symbols.items()
-        if _SYMBOL_RE.fullmatch(symbol) is None:
-            raise CheckedCError('checked-C symbol must be an ASCII C identifier')
-        validate_signature(signature)
+        if not isinstance(symbols, dict) or not 1 <= len(symbols) <= MAX_SYMBOLS:
+            raise CheckedCError('checked-C library must carry 1..%d distinct '
+                                'symbols' % MAX_SYMBOLS)
+        # Every declared symbol is validated (identifier + signature),
+        # not only a selected one: a malformed sibling refuses the
+        # whole index. Duplicate labels already refused in _unique.
+        checked_symbols = {}
+        for symbol, signature in symbols.items():
+            if _SYMBOL_RE.fullmatch(symbol) is None:
+                raise CheckedCError('checked-C symbol must be an ASCII C identifier')
+            validate_signature(signature)
+            checked_symbols[symbol] = signature
         # Unambiguous index (mirrors Haskell uniqueImages/uniqueCSources and
         # the Java duplicate-sha256 refusal): no image, digest, or .c name
         # may repeat across libraries.  A repeated .c-source digest under
@@ -234,7 +259,7 @@ def parse_index(raw: bytes) -> list[dict]:
         seen_images.add(image); seen_sha.add(row['sha256']); seen_c.add(c_name)
         libraries.append({'sources': checked_sources, 'image': image,
                           'sha256': row['sha256'],
-                          'symbols': {symbol: signature}})
+                          'symbols': checked_symbols})
     canonical = json.dumps({'version': 1, 'libraries': libraries},
                            sort_keys=True, separators=(',', ':'),
                            ensure_ascii=True).encode('utf-8')
@@ -522,31 +547,57 @@ def staging_sources(c_arg: str, declared_names,
     return {name: _hash_staged_source(name, root) for name in names}
 
 
+def _bindings_of(row: dict) -> list[str]:
+    """Every validated ``<sha256>:<symbol>:<signature>`` binding of one
+    library row, sorted by symbol (deterministic). Each binding is
+    fully validated; a row outside 1..MAX_SYMBOLS refuses."""
+    symbols = row['symbols']
+    if not isinstance(symbols, dict) or not 1 <= len(symbols) <= MAX_SYMBOLS:
+        raise CheckedCError('checked-C library must carry 1..%d distinct '
+                            'symbols' % MAX_SYMBOLS)
+    bindings = []
+    for symbol in sorted(symbols):
+        binding = '%s:%s:%s' % (row['sha256'], symbol, symbols[symbol])
+        validate_binding(binding)
+        bindings.append(binding)
+    return bindings
+
+
 def _binding_of(row: dict) -> str:
-    (symbol, signature), = row['symbols'].items()
-    binding = '%s:%s:%s' % (row['sha256'], symbol, signature)
-    validate_binding(binding)
-    return binding
+    """The sole binding of a one-symbol row (singular door, preserved).
+    A multi-symbol row refuses here rather than silently picking one
+    symbol: callers that must cover every declared symbol use
+    :func:`_bindings_of` / :func:`bindings_for_libraries`."""
+    bindings = _bindings_of(row)
+    if len(bindings) != 1:
+        raise CheckedCError(
+            'checked-C library carries %d symbols; the singular binding '
+            'door requires exactly one (use the plural bindings door)'
+            % len(bindings))
+    return bindings[0]
 
 
-def select_binding(libraries: list[dict], staged: Mapping[str, str]) -> str:
-    """The one fixture whose sources equal the staged set exactly."""
+def _select_row(libraries: list[dict], staged: Mapping[str, str]) -> dict:
     matches = [row for row in libraries if row['sources'] == dict(staged)]
     if len(matches) != 1:
         raise CheckedCError(
             'checked-C staging matches %d approved fixtures; exactly one required'
             % len(matches))
-    return _binding_of(matches[0])
+    return matches[0]
 
 
-def binding_for_libraries(libraries: list[dict], c_arg: str,
-                          staging_dir: object = None) -> str:
-    """Validated binding for one supplied plain ``.c`` against parsed
-    libraries. Only fixtures declaring that exact ``.c`` are
-    candidates, and only their declared filenames are ever read;
-    exactly one candidate must match by strict name+SHA-256.
-    ``staging_dir`` scopes the staged reads to the effective
-    ``-working-dir`` (see :func:`_staging_root`)."""
+def select_binding(libraries: list[dict], staged: Mapping[str, str]) -> str:
+    """The one fixture whose sources equal the staged set exactly."""
+    return _binding_of(_select_row(libraries, staged))
+
+
+def select_bindings(libraries: list[dict], staged: Mapping[str, str]) -> list[str]:
+    """Every binding of the one fixture whose sources equal the staged set."""
+    return _bindings_of(_select_row(libraries, staged))
+
+
+def _matching_row(libraries: list[dict], c_arg: str,
+                  staging_dir: object = None) -> dict:
     plain = _plain_c_arg(c_arg)
     candidates = [row for row in libraries if plain in row['sources']]
     if not candidates:
@@ -568,16 +619,50 @@ def binding_for_libraries(libraries: list[dict], c_arg: str,
         raise CheckedCError(
             'checked-C staging matches %d approved fixtures; exactly one required'
             % len(matches))
-    return _binding_of(matches[0])
+    return matches[0]
+
+
+def bindings_for_libraries(libraries: list[dict], c_arg: str,
+                           staging_dir: object = None) -> list[str]:
+    """Every validated binding for one supplied plain ``.c`` against
+    parsed libraries, sorted by symbol. Only fixtures declaring that
+    exact ``.c`` are candidates, and only their declared filenames
+    are ever read; exactly one candidate must match by strict
+    name+SHA-256. ``staging_dir`` scopes the staged reads to the
+    effective ``-working-dir`` (see :func:`_staging_root`)."""
+    return _bindings_of(_matching_row(libraries, c_arg, staging_dir))
+
+
+def binding_for_libraries(libraries: list[dict], c_arg: str,
+                          staging_dir: object = None) -> str:
+    """Validated sole binding for one supplied plain ``.c`` against
+    parsed libraries (singular door, preserved): a matched library
+    declaring more than one symbol refuses instead of silently
+    selecting one (see :func:`bindings_for_libraries`)."""
+    return _binding_of(_matching_row(libraries, c_arg, staging_dir))
+
+
+def bindings_for(c_arg: str, environ: Mapping[str, str],
+                 staging_dir: object = None) -> list[str]:
+    """Every validated binding for one supplied ``.c`` against the
+    pinned index. The plain-token check runs first; a missing index
+    env refuses. ``staging_dir`` scopes the staged reads to the
+    effective ``-working-dir`` (see :func:`bindings_for_libraries`)."""
+    plain = _plain_c_arg(c_arg)
+    raw = environ.get(INDEX_ENV, '') if isinstance(environ, Mapping) else ''
+    if not raw:
+        raise CheckedCError('%s is not set; no checked-C lane without the '
+                            'pinned companion index' % INDEX_ENV)
+    return bindings_for_libraries(load_index(raw), plain, staging_dir)
 
 
 def binding_for(c_arg: str, environ: Mapping[str, str],
                 staging_dir: object = None) -> str:
-    """Validated binding for one supplied ``.c`` against the pinned index.
-    The plain-token check runs first; a missing index env refuses
-    (legacy rejection preserved). ``staging_dir`` scopes the staged
-    reads to the effective ``-working-dir`` (see
-    :func:`binding_for_libraries`)."""
+    """Validated sole binding for one supplied ``.c`` against the pinned
+    index (singular door, preserved). The plain-token check runs
+    first; a missing index env refuses (legacy rejection preserved).
+    ``staging_dir`` scopes the staged reads to the effective
+    ``-working-dir`` (see :func:`binding_for_libraries`)."""
     plain = _plain_c_arg(c_arg)
     raw = environ.get(INDEX_ENV, '') if isinstance(environ, Mapping) else ''
     if not raw:

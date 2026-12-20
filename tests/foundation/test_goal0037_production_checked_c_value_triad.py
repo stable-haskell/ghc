@@ -79,6 +79,8 @@ class CheckedCValueTriadTest(unittest.TestCase):
     def test_positive_many_libraries_one_binding_contract(self):
         src = (ROOT / "native-hs/ghcd/GHC/Driver/CheckedCompanion.hs").read_text(encoding="utf-8")
         for needle in ("mapM decodeLibrary entries", "uniqueCSources libraries",
-                       "[(symbol, signature)]", "all (validSignature . snd) symbols"):
+                       "Right [one] -> pure (Right one)",
+                       "length (nub (map fst symbols)) /= length symbols",
+                       "(symbol, signature) <- libSymbols lib", "all (validSignature . snd) symbols"):
             self.assertIn(needle, src)
 if __name__ == "__main__": unittest.main()

@@ -182,9 +182,9 @@ class T16650aPointerTest(unittest.TestCase):
             with self.subTest(sig=sig):
                 self.assertEqual(CC.validate_signature(sig), sig)
         stems = re.findall(r'imageStem = "([^"]+)"', NIX)
-        self.assertEqual(stems[-6:-4], ["T16650a_c", "UnliftedNewtypesByteArrayOffset_c"])
+        self.assertEqual(stems[11:13], ["T16650a_c", "UnliftedNewtypesByteArrayOffset_c"])
         libs, _ = _libraries(stems)
-        self.assertEqual(len(libs), 17)
+        self.assertEqual(len(libs), 19)
     def test_negative_pointer_spellings_refused(self):
         # void**->uint8 is now admitted only as its own exact pinned
         # shape (see test_pixel_t16650_identity_checked_c_triad.py);

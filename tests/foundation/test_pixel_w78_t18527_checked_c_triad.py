@@ -92,7 +92,7 @@ class T18527Test(unittest.TestCase):
             self.assertEqual(CC.binding_for_libraries(libs, "T18527FFI.c"),
                              "%s:func:%s" % (digests["T18527FFI_c"], SIG))
     def test_positive_general_equivalent_signatures_validate(self):
-        for sig in ("int64->int64", "int64->uint32", "uint8->int64",
+        for sig in ("void->int64", "int64->int64", "int64->uint32", "uint8->int64",
                     "int8,int64->uint32", "uint32,int64->int64",
                     ",".join(["int64"] * 10) + "->int64",
                     "int64,int64,int64->int64"):
@@ -107,7 +107,8 @@ class T18527Test(unittest.TestCase):
     def test_negative_out_of_grammar_shapes_refused(self):
         for sig in ("uint64->int64", "int64->uint64", "uint64->uint64",
                     ",".join(["int64"] * 11) + "->int64",
-                    "uint32->void", "void->int64", "int64,void->int64",
+                    "uint32->void", "void->int32", "void->uint64", "void,void->int64",
+                    "->int64", "int64,void->int64",
                     "int64, uint32->int64", "int64 ->int64", ""):
             with self.subTest(sig=sig), self.assertRaises(CC.CheckedCError):
                 CC.validate_signature(sig)

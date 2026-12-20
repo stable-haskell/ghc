@@ -60,7 +60,9 @@ module JvmProductionLower
   , CheckedCBinding (..)
   , parseCheckedCBinding
   , lowerProductionArchiveWithCheckedC
+  , lowerProductionArchiveWithCheckedCs
   , lowerProductionArchiveWithTimedCheckedC
+  , lowerProductionArchiveWithTimedCheckedCs
   , ArchiveTimer (..)
   , archiveTimingEvent
   , productionModuleClass
@@ -75,7 +77,7 @@ import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
 import Control.Monad (when)
-import Data.List (isPrefixOf, isSuffixOf, sort, sortOn, stripPrefix)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Lazy as LazyMap
@@ -1519,7 +1521,7 @@ lowerProductionProgram mods entry = do
   _ <- checkEntryShape entry entryBind
   -- Ordinary (standalone) programs carry no class-level forwarding
   -- evidence: only the archive path threads its produced manifests.
-  classes <- mapM (\plan -> fmap snd (lowerModuleClass Nothing plans plan Nothing)) plans
+  classes <- mapM (\plan -> fmap snd (lowerModuleClass [] plans plan Nothing)) plans
   let prog = ProductionProgram (mpOwner entryPlan) classes
   manifests <- mapM planManifest plans
   let texts = map LM.encodeManifest manifests
@@ -1596,7 +1598,12 @@ lowerProductionArchiveWith archive modules =
 -- single result drawn from the same seven tokens, in exact canonical
 -- @p1,...,pn->result@ form with no spaces (@uintN@ tokens denote the
 -- GHC @wordN@ lanes; the signed @int64@ lane is the full signed
--- 64-bit range and no @uint64@ lane is admitted). This is the same
+-- 64-bit range and no @uint64@ lane is admitted). The sole
+-- zero-parameter exception in that grammar is the exact text
+-- @void->int64@ with zero recorded parameters (ffi018
+-- @HsInt64 f(void)@): it rides the same safe value transfer on an
+-- empty operand array behind the erased state token, and no other
+-- nullary result admits. This is the same
 -- seven-token set as the driver validator
 -- (@GHC.Driver.CheckedCompanion.validSignature@), the Python
 -- descriptor (@checked_c_companion.validate_signature@) and the
@@ -1655,8 +1662,16 @@ lowerProductionArchiveWith archive modules =
 -- calls are safe terminal transfers]); under @ccall unsafe@ it
 -- keeps the synchronous path above unchanged, and every other
 -- convention\\/safety\\/function shape keeps the generic refusal.
--- Safety is never rewritten across the doors, and no unsigned,
--- pointer or value lane folds into either void door.
+-- Safety is never rewritten across the doors, and no unsigned
+-- or value lane folds into either void door. The pointer-sized
+-- tokens fold only into the safe void door as void parameters,
+-- at their Haskell reps.
+--
+-- Plural companions: 'lowerProductionArchiveWithCheckedCs'
+-- carries 1..8 distinct bindings for one image (one supplied
+-- @.c@) matched by exact symbol, validates every member, and
+-- refuses the archive when any supplied binding is unconsumed;
+-- the singular doors above are exactly its one-binding case.
 --
 -- Note [Checked C operand width]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1687,6 +1702,20 @@ data CheckedCBinding = CheckedCBinding
 checkedCIntLanes :: [String]
 checkedCIntLanes = ["int8", "int16", "int32", "int64"]
 
+-- | Pointer-sized void-grammar tokens (T11983): @intptr@ is C
+-- @intptr_t@ (the GHC @Int@ lane, rep @int@) and @uintptr@ is C
+-- @uintptr_t@ (the GHC @Word@ lane, rep @word@). Admitted only as
+-- parameters of a @->void@ signature, never in the value grammar,
+-- never as a result, and never as a raw pointer: operands ride
+-- the integer @long[]@ lane at full width.
+checkedCPointerLanes :: [String]
+checkedCPointerLanes = ["intptr", "uintptr"]
+
+-- | Every parameter token of the void-result grammar: the signed
+-- lanes plus the two pointer-sized lanes above.
+checkedCVoidLanes :: [String]
+checkedCVoidLanes = checkedCIntLanes ++ checkedCPointerLanes
+
 -- | Tokens of the distinct value-returning checked-C grammar.
 checkedCValueLanes :: [String]
 checkedCValueLanes = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32"]
@@ -1698,6 +1727,8 @@ checkedCLaneRep token = case token of
   "uint8" -> "word8"
   "uint16" -> "word16"
   "uint32" -> "word32"
+  "intptr" -> "int"
+  "uintptr" -> "word"
   other -> other
 
 -- | Whether a positively recorded operand rep (a variable formal
@@ -1707,7 +1738,8 @@ checkedCLaneRep token = case token of
 -- into an @int32@ parameter (see Note [Checked C operand width]).
 checkedCLaneAdmitsRep :: String -> String -> Bool
 checkedCLaneAdmitsRep want actual =
-  actual == want || (want == "int32" && actual == "int")
+  actual == want || actual == checkedCLaneRep want
+    || (want == "int32" && actual == "int")
 
 -- | The positively recorded rep spelling of a checked-C operand,
 -- if any: a variable's formal rep, or a numeric literal's type.
@@ -1753,6 +1785,7 @@ checkedCJoin (p : ps) = p ++ case ps of
 checkedCSigParams :: String -> Either String [String]
 checkedCSigParams sig = case checkedCSplitOn '-' sig of
     ["void", ">void"] -> Right []
+    ["void", ">int64"] | sig == "void->int64" -> Right []
     ["uint8*", ">uint8"] | sig == "uint8*->uint8" -> Right ["uint8*"]
     ["void**", ">uint8"] | sig == "void**->uint8" -> Right ["void**"]
     [paramsPart, ">void"] -> checkParams (checkedCSplitOn ',' paramsPart)
@@ -1763,8 +1796,8 @@ checkedCSigParams sig = case checkedCSplitOn '-' sig of
     checkParams params
       | null params || length params > 8 =
           Left "checked C binding: signature must have 1..8 parameters (or canonical void->void)"
-      | not (all (`elem` checkedCIntLanes) params) =
-          Left "checked C binding: parameters must be int8/int16/int32/int64"
+      | not (all (`elem` checkedCVoidLanes) params) =
+          Left "checked C binding: parameters must be int8/int16/int32/int64/intptr/uintptr"
       | checkedCJoin params ++ "->void" /= sig =
           Left "checked C binding: signature is not canonical"
       | otherwise = Right params
@@ -1785,20 +1818,32 @@ checkedCSignatureResult sig = case checkedCSplitOn '-' sig of
   [_, '>' : resultToken] -> Just resultToken
   _ -> Nothing
 
+-- | True exactly for the sole nullary value binding: signature
+-- text exactly @void->int64@ with zero recorded parameters. A
+-- forged binding pairing that text with parameters (or any other
+-- nullary result, including @void->int32@) is not this shape.
+checkedCNullaryInt64Binding :: CheckedCBinding -> Bool
+checkedCNullaryInt64Binding binding =
+  ccbSignature binding == "void->int64" && null (ccbParams binding)
+
 -- | The value-grammar result token of a binding, validated against
 -- its recorded parameters and canonical signature reconstruction;
--- 'Nothing' for every old void-grammar (or malformed) binding.
+-- 'Nothing' for every old void-grammar (or malformed) binding. The
+-- sole zero-parameter member is @void->int64@ above, owned by the
+-- same safe value transfer on an empty operand array.
 checkedCValueResultToken :: CheckedCBinding -> Maybe String
-checkedCValueResultToken binding = case checkedCSignatureResult (ccbSignature binding) of
-  Just resultToken
-    | resultToken `elem` checkedCValueLanes
-    , not (null (ccbParams binding))
-    , length (ccbParams binding) <= 10
-    , all (`elem` checkedCValueLanes) (ccbParams binding)
-    , checkedCJoin (ccbParams binding) ++ "->" ++ resultToken
-        == ccbSignature binding
-    -> Just resultToken
-  _ -> Nothing
+checkedCValueResultToken binding
+  | checkedCNullaryInt64Binding binding = Just "int64"
+  | otherwise = case checkedCSignatureResult (ccbSignature binding) of
+      Just resultToken
+        | resultToken `elem` checkedCValueLanes
+        , not (null (ccbParams binding))
+        , length (ccbParams binding) <= 10
+        , all (`elem` checkedCValueLanes) (ccbParams binding)
+        , checkedCJoin (ccbParams binding) ++ "->" ++ resultToken
+            == ccbSignature binding
+        -> Just resultToken
+      _ -> Nothing
 
 -- | True exactly for the canonical nullary void binding: signature
 -- text exactly @void->void@ with zero recorded parameters. A forged
@@ -1820,7 +1865,7 @@ checkedCSafeVoidBinding :: CheckedCBinding -> Bool
 checkedCSafeVoidBinding binding =
   not (null (ccbParams binding))
     && length (ccbParams binding) <= 8
-    && all (`elem` checkedCIntLanes) (ccbParams binding)
+    && all (`elem` checkedCVoidLanes) (ccbParams binding)
     && checkedCJoin (ccbParams binding) ++ "->void" == ccbSignature binding
 
 -- | True exactly for the pinned byte-array-head binding: signature
@@ -1859,6 +1904,49 @@ parseCheckedCBinding value
 lowerProductionArchiveWithCheckedC :: Maybe CheckedCBinding -> [LM.Manifest] -> [MstgModule] -> Either String ([(String, BS.ByteString)], BS.ByteString)
 lowerProductionArchiveWithCheckedC binding archive modules =
   runIdentity (lowerProductionArchiveWithTimedCheckedC binding noopArchiveTimer archive modules)
+
+-- | Validate one plural checked-C binding list (see
+-- 'lowerProductionArchiveWithCheckedCs'): at most eight bindings
+-- (1..8 for a non-empty list, as a provisioned manifest for one
+-- image and one @.c@ carries), distinct symbols, one shared image
+-- digest, and every member exactly a canonical binding (the
+-- strict 'parseCheckedCBinding' wire round-trip). Any duplicate
+-- symbol, mixed digest, over-count, or forged member refuses
+-- fail-closed before any module lowers.
+validateCheckedCBindings :: [CheckedCBinding] -> Either String ()
+validateCheckedCBindings bindings
+  | length bindings > 8 =
+      Left "checked C bindings: must carry 1..8 bindings for one image"
+  | length (nub symbols) /= length symbols =
+      Left ("checked C bindings: duplicate symbol in binding list: "
+            ++ intercalate "," symbols)
+  | not (all (== sha) shas) =
+      Left "checked C bindings: must name one image digest"
+  | otherwise = mapM_ checkMember bindings >> Right ()
+  where
+    symbols = map ccbSymbol bindings
+    shas = map ccbSha256 bindings
+    sha = case shas of
+      (first : _) -> first
+      [] -> ""
+    checkMember binding =
+      case parseCheckedCBinding (ccbSha256 binding ++ ":" ++ ccbSymbol binding
+                                  ++ ":" ++ ccbSignature binding) of
+        Right parsed | parsed == binding -> Right ()
+        _ -> Left ("checked C bindings: member " ++ ccbSymbol binding
+                   ++ " is not a canonical checked binding")
+
+-- | Plural sibling of 'lowerProductionArchiveWithCheckedC': carry
+-- 1..8 distinct checked-C bindings for one image (one supplied
+-- @.c@, as in T11983) threaded down to 'lowerRtsCall', matched by
+-- exact symbol. Every member is validated by
+-- 'validateCheckedCBindings' and every supplied binding must be
+-- consumed by some lowered call, exactly as the singular door
+-- requires of its one binding; partial consumption refuses the
+-- whole archive. The empty list is the plain no-binding door.
+lowerProductionArchiveWithCheckedCs :: [CheckedCBinding] -> [LM.Manifest] -> [MstgModule] -> Either String ([(String, BS.ByteString)], BS.ByteString)
+lowerProductionArchiveWithCheckedCs bindings archive modules =
+  runIdentity (lowerProductionArchiveWithTimedCheckedCs bindings noopArchiveTimer archive modules)
 
 -- Note [Archive phase timing (instrumentation only)]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1969,8 +2057,17 @@ lowerProductionArchiveWithTimed timer archive modules =
 -- checked-C binding (see Note [Checked C companion binding]) down to
 -- 'lowerRtsCall' as an explicit pure argument.
 lowerProductionArchiveWithTimedCheckedC :: Monad m => Maybe CheckedCBinding -> ArchiveTimer m -> [LM.Manifest] -> [MstgModule] -> m (Either String ([(String, BS.ByteString)], BS.ByteString))
-lowerProductionArchiveWithTimedCheckedC _binding _timer _archive [] = pure (Left "production-rts: no boot modules")
-lowerProductionArchiveWithTimedCheckedC binding timer archive modules = do
+lowerProductionArchiveWithTimedCheckedC binding timer archive modules =
+  lowerProductionArchiveWithTimedCheckedCs (maybe [] pure binding) timer archive modules
+
+-- | Plural timed core: 'lowerProductionArchiveWithTimedCheckedC'
+-- over a validated binding list (see
+-- 'lowerProductionArchiveWithCheckedCs').
+lowerProductionArchiveWithTimedCheckedCs :: Monad m => [CheckedCBinding] -> ArchiveTimer m -> [LM.Manifest] -> [MstgModule] -> m (Either String ([(String, BS.ByteString)], BS.ByteString))
+lowerProductionArchiveWithTimedCheckedCs bindings _timer _archive _modules
+  | Left why <- validateCheckedCBindings bindings = pure (Left why)
+lowerProductionArchiveWithTimedCheckedCs _bindings _timer _archive [] = pure (Left "production-rts: no boot modules")
+lowerProductionArchiveWithTimedCheckedCs bindings timer archive modules = do
   plansR <- timedArchivePhase timer "plans" "" (const Nothing) $ do
     let planned = planProgramWith True archive modules >>= \plans0 ->
           mapM_ archiveCheckExecutable [cb | plan <- plans0, cb <- mpBinds plan]
@@ -2002,7 +2099,7 @@ lowerProductionArchiveWithTimedCheckedC binding timer archive modules = do
               case mapM LM.forwardingEvidence manifests of
                 Left e -> pure (Left e)
                 Right evidences -> do
-                  classesR <- lowerArchiveClassesTimed binding timer plans evidences
+                  classesR <- lowerArchiveClassesTimed bindings timer plans evidences
                   case classesR of
                     Left e -> pure (Left e)
                     Right classes -> do
@@ -2023,21 +2120,24 @@ lowerProductionArchiveWithTimedCheckedC binding timer archive modules = do
 -- | Per-module @classes@ phase: one bracketed
 -- @lowerModuleClass@ per plan, in plan order, stopping at the
 -- first refusal exactly as the pure @mapM@ did.
-lowerArchiveClassesTimed :: Monad m => Maybe CheckedCBinding -> ArchiveTimer m -> [ModulePlan] -> [Maybe String] -> m (Either String [(String, BS.ByteString)])
-lowerArchiveClassesTimed binding timer allPlans evidences = go [] False (zip allPlans evidences)
+lowerArchiveClassesTimed :: Monad m => [CheckedCBinding] -> ArchiveTimer m -> [ModulePlan] -> [Maybe String] -> m (Either String [(String, BS.ByteString)])
+lowerArchiveClassesTimed bindings timer allPlans evidences = go [] [] (zip allPlans evidences)
   where
-    go acc _used [] = case binding of
-      Just _b | not _used -> pure (Left "production-rts: checked C binding supplied but not used by any lowered foreign call")
-      _ -> pure (Right (reverse acc))
+    go acc used [] =
+      let unused = [ccbSymbol b | b <- bindings, ccbSymbol b `notElem` used]
+      in case unused of
+        [] -> pure (Right (reverse acc))
+        _ -> pure (Left ("production-rts: checked C binding supplied but not used by any lowered foreign call: "
+                         ++ intercalate "," unused))
     go acc used ((plan, evidence) : rest) = do
       one <- timedArchivePhase timer "classes" (mpOwner plan) classifyOne $ do
-        let lowered = lowerModuleClass binding allPlans plan evidence
+        let lowered = lowerModuleClass bindings allPlans plan evidence
         case lowered of
           Left e -> pure (Left e)
           Right (usedHere, row) -> seq (BS.length (snd row)) (pure (Right (usedHere, row)))
       case one of
         Left e -> pure (Left e)
-        Right (usedHere, row) -> go (row : acc) (used || usedHere) rest
+        Right (usedHere, row) -> go (row : acc) (usedHere ++ used) rest
     classifyOne (Left _) = Nothing
     classifyOne (Right (_usedHere, (_owner, bytes))) = strictByteCount bytes
 
@@ -4529,7 +4629,7 @@ data GenSt = GenSt
   , gsSlots :: Int
   , gsSlotKinds :: [(Int, SlotType)]
   , gsLabels :: Int
-  , gsCheckedCUsed :: Bool
+  , gsCheckedCUsed :: [String]
   -- | @(label, words, refs, linkExits)@ of the block 'emitBody' is lowering,
   -- when eligible for a same-block backedge (see Note [Same-block
   -- tail backedges]).  Cleared by 'withBody' everywhere else.
@@ -4819,7 +4919,7 @@ data MCtx = MCtx
   , mcBindKeys :: Set.Set String
   -- Same-run 'ResForward' binds as forwarder seeds, computed once.
   , mcLinkedForwarders :: Forwarders
-  , mcCheckedC :: Maybe CheckedCBinding
+  , mcCheckedC :: [CheckedCBinding]
   , globalKeySet :: Set.Set LocKey  -- See Note [Shared module globals]
   } deriving (Eq, Show)
 
@@ -4864,7 +4964,7 @@ mkCtx allPlans plan = ctx
       , mcLinkedForwarders = Map.fromList
           [ (cbIdent cb, Just (cbArity cb))
           | p <- allPlans, cb <- mpBinds p, cbRes cb == ResForward ]
-      , mcCheckedC = Nothing
+      , mcCheckedC = []
       , globalKeySet = Set.fromList (globalKeys ctx)
       }
       where
@@ -4896,8 +4996,8 @@ mkCtx allPlans plan = ctx
 
 -- | Return whether any emitted call consumed the checked companion.
 -- The forwarding evidence comes from this exact plan's paired manifest.
-lowerModuleClass :: Maybe CheckedCBinding -> [ModulePlan] -> ModulePlan -> Maybe String
-                 -> Either String (Bool, (String, BS.ByteString))
+lowerModuleClass :: [CheckedCBinding] -> [ModulePlan] -> ModulePlan -> Maybe String
+                 -> Either String ([String], (String, BS.ByteString))
 lowerModuleClass binding allPlans plan evidence = do
   let ctx = (mkCtx allPlans plan) { mcCheckedC = binding }
       tops = mpBinds plan
@@ -4906,7 +5006,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- Seeds are stored newest-first (reversed once here); 'allocLabel'
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
-      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 False Nothing True False
+      st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 [] Nothing True False
               False True False []
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
@@ -19099,8 +19199,17 @@ adjustorCreateCall ctx env op args reps = do
 -- lowered call in this module (see Note [Checked C companion
 -- binding]); the archive sibling refuses a supplied-but-unused
 -- binding after every module has lowered.
-markCheckedCUsed :: GenM ()
-markCheckedCUsed = GenM (\st -> Right ((), st { gsCheckedCUsed = True }))
+markCheckedCUsed :: String -> GenM ()
+markCheckedCUsed symbol = GenM (\st -> Right ((), st { gsCheckedCUsed = symbol : gsCheckedCUsed st }))
+
+-- | The supplied checked-C binding naming this exact symbol, if
+-- any (the plural list is matched by symbol; distinctness is
+-- validated at the plural door).
+checkedCBindingFor :: MCtx -> String -> Maybe CheckedCBinding
+checkedCBindingFor ctx label =
+  case [b | b <- mcCheckedC ctx, ccbSymbol b == label] of
+    (b : _) -> Just b
+    [] -> Nothing
 
 -- | Lower one checked-C companion call (see Note [Checked C companion
 -- binding]): the caller has already established the exact
@@ -19131,7 +19240,7 @@ lowerCheckedCCall ctx env binding actual reps = do
     ops <- lowerWArg ctx env arg
     pure (ops ++ checkedCArgTruncateOps env want arg))
     (zip (ccbParams binding) actual)
-  markCheckedCUsed
+  markCheckedCUsed (ccbSymbol binding)
   pure ([ CPushString (ccbSha256 binding)
         , CPushString (ccbSymbol binding)
         , CPushString (ccbSignature binding)
@@ -19217,7 +19326,7 @@ lowerCheckedCByteArrayHeadCall ctx env binding actual reps = do
       ++ ": want positively recorded unlifted (ByteArray#)")
     _ -> refuseGen ("checked C call " ++ ccbSymbol binding
       ++ " arity " ++ show (length actual) ++ ": want 1")
-  markCheckedCUsed
+  markCheckedCUsed (ccbSymbol binding)
   pure ([ CPushString (ccbSha256 binding)
         , CPushString (ccbSymbol binding)
         , CPushString (ccbSignature binding)
@@ -19238,12 +19347,10 @@ lowerCheckedCByteArrayHeadGuard :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgR
                                 -> Maybe (GenM [COp])
 lowerCheckedCByteArrayHeadGuard _ctx _env op _args _reps = case op of
   MForeignStatic "ccall" "unsafe" label True
-    | Just binding <- mcCheckedC _ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor _ctx label
     , checkedCByteArrayHeadBinding binding -> Nothing
   MForeignStatic _conv _safety label _isFn
-    | Just binding <- mcCheckedC _ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor _ctx label
     , checkedCByteArrayHeadBinding binding ->
         Just (refuseGen ("checked C call " ++ label
           ++ " is not a ccall unsafe static function"))
@@ -19320,7 +19427,7 @@ lowerCheckedCPointerIdentityCall ctx env binding actual reps = do
       ++ ": want positively recorded unlifted/lifted (HsArray#)")
     _ -> refuseGen ("checked C call " ++ ccbSymbol binding
       ++ " arity " ++ show (length actual) ++ ": want 1")
-  markCheckedCUsed
+  markCheckedCUsed (ccbSymbol binding)
   pure ([ CPushString (ccbSha256 binding)
         , CPushString (ccbSymbol binding)
         , CPushString (ccbSignature binding)
@@ -19341,12 +19448,10 @@ lowerCheckedCPointerIdentityGuard :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [Mst
                                 -> Maybe (GenM [COp])
 lowerCheckedCPointerIdentityGuard _ctx _env op _args _reps = case op of
   MForeignStatic "ccall" "unsafe" label True
-    | Just binding <- mcCheckedC _ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor _ctx label
     , checkedCPointerIdentityBinding binding -> Nothing
   MForeignStatic _conv _safety label _isFn
-    | Just binding <- mcCheckedC _ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor _ctx label
     , checkedCPointerIdentityBinding binding ->
         Just (refuseGen ("checked C call " ++ label
           ++ " is not a ccall unsafe static function"))
@@ -19436,8 +19541,7 @@ lowerCheckedCValueTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                            -> Maybe (GenM [COp])
 lowerCheckedCValueTransfer ctx env op args reps = case op of
   MForeignStatic "ccall" "safe" label True
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , Just resultToken <- checkedCValueResultToken binding
     -> Just $ do
          when (label `elem` foreignTableSymbols) $
@@ -19485,7 +19589,7 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
                pure (ops ++ checkedCArgTruncateOps env
                        (checkedCLaneRep param) arg))
                (zip (ccbParams binding) actual)
-             markCheckedCUsed
+             markCheckedCUsed (ccbSymbol binding)
              slot <- freshSlot SInt
              lCont <- freshLabel "checkedCValue"
              pure (clearBank ++ installFrame
@@ -19506,8 +19610,7 @@ lowerCheckedCValueTransfer ctx env op args reps = case op of
            _ -> refuseGen ("checked C call " ++ label
                   ++ " missing state token")
   MForeignStatic _conv _safety label _isFn
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , Just _resultToken <- checkedCValueResultToken binding
     -> Just (refuseGen ("checked C call " ++ label
          ++ " is not a ccall safe static function"))
@@ -19594,8 +19697,7 @@ lowerCheckedCNullaryVoidTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [Mstg
                                  -> Maybe (GenM [COp])
 lowerCheckedCNullaryVoidTransfer ctx env op args reps = case op of
   MForeignStatic "ccall" "safe" label True
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , checkedCNullaryVoidBinding binding
     -> Just $ do
          when (label `elem` foreignTableSymbols) $
@@ -19623,7 +19725,7 @@ lowerCheckedCNullaryVoidTransfer ctx env op args reps = case op of
          case reverse args of
            token : rest | primStateToken env token -> case rest of
              [] -> do
-               markCheckedCUsed
+               markCheckedCUsed (ccbSymbol binding)
                slot <- freshSlot SInt
                lCont <- freshLabel "checkedCNullaryVoid"
                pure (clearBank ++ installFrame
@@ -19645,13 +19747,11 @@ lowerCheckedCNullaryVoidTransfer ctx env op args reps = case op of
            _ -> refuseGen ("checked C call " ++ label
                   ++ " missing state token")
   MForeignStatic "ccall" "unsafe" label True
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , checkedCNullaryVoidBinding binding
     -> Nothing
   MForeignStatic _conv _safety label _isFn
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , checkedCNullaryVoidBinding binding
     -> Just (refuseGen ("checked C call " ++ label
          ++ " is not a ccall safe static function"))
@@ -19681,9 +19781,12 @@ lowerCheckedCNullaryVoidTransfer ctx env op args reps = case op of
 -- literal typed exactly by that lane, or a variable whose recorded
 -- formal rep is exactly that lane -- plus the pinned CInt
 -- carve-out of Note [Checked C operand width], a word-sized @int@
--- operand into @int32@ truncated at emission). No unsigned,
--- pointer or value lane is admitted: the parameter tokens are
--- exactly @checkedCIntLanes@.
+-- operand into @int32@ truncated at emission). The pointer-sized
+-- tokens narrow nothing: @intptr@ admits exactly the @int@ rep
+-- and @uintptr@ exactly the @word@ rep, at full width on the
+-- @long[]@ lane. No unsigned, raw-pointer or value lane is
+-- admitted: the parameter tokens are exactly
+-- @checkedCVoidLanes@.
 --
 -- This is a suspended transfer, never a synchronous call and never
 -- a direct JVM worker invocation: the sequence mirrors
@@ -19729,8 +19832,7 @@ lowerCheckedCSafeVoidTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep
                               -> Maybe (GenM [COp])
 lowerCheckedCSafeVoidTransfer ctx env op args reps = case op of
   MForeignStatic "ccall" "safe" label True
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , checkedCSafeVoidBinding binding
     -> Just $ do
          when (label `elem` foreignTableSymbols) $
@@ -19768,7 +19870,7 @@ lowerCheckedCSafeVoidTransfer ctx env op args reps = case op of
                ops <- lowerWArg ctx env arg
                pure (ops ++ checkedCArgTruncateOps env param arg))
                (zip (ccbParams binding) actual)
-             markCheckedCUsed
+             markCheckedCUsed (ccbSymbol binding)
              slot <- freshSlot SInt
              lCont <- freshLabel "checkedCSafeVoid"
              pure (clearBank ++ installFrame
@@ -19789,13 +19891,11 @@ lowerCheckedCSafeVoidTransfer ctx env op args reps = case op of
            _ -> refuseGen ("checked C call " ++ label
                   ++ " missing state token")
   MForeignStatic "ccall" "unsafe" label True
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , checkedCSafeVoidBinding binding
     -> Nothing
   MForeignStatic _conv _safety label _isFn
-    | Just binding <- mcCheckedC ctx
-    , label == ccbSymbol binding
+    | Just binding <- checkedCBindingFor ctx label
     , checkedCSafeVoidBinding binding
     -> Just (refuseGen ("checked C call " ++ label
          ++ " is not a ccall safe static function"))
@@ -20203,14 +20303,14 @@ lowerRtsCall ctx env op args reps
 -- 'putcharLabels' on both the value and void checked paths.
 lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
   | label `elem` putcharLabels
-  , not (case mcCheckedC ctx of
-           Just binding -> ccbSymbol binding == label
+  , not (case checkedCBindingFor ctx label of
+           Just _binding -> True
            Nothing -> False)
   = Just (putcharCall ctx env op args reps)
 lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
   | label `elem` ccMathLabels
-  , not (case mcCheckedC ctx of
-           Just binding -> ccbSymbol binding == label
+  , not (case checkedCBindingFor ctx label of
+           Just _binding -> True
            Nothing -> False)
   = Just (ccMathCall ctx env op args reps)
 -- See Note [unsafe strerror via StrerrorOps.strerrorCString]: the
@@ -20220,8 +20320,8 @@ lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
 -- checked handling unchanged (no checked-C change).
 lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
   | label `elem` strerrorLabels
-  , not (case mcCheckedC ctx of
-           Just binding -> ccbSymbol binding == label
+  , not (case checkedCBindingFor ctx label of
+           Just _binding -> True
            Nothing -> False)
   = Just (strerrorCall ctx env op args reps)
 lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
@@ -20232,51 +20332,45 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     -- See Note [Checked C companion binding]: only the exact supplied
     -- symbol under @ccall unsafe@ routes to the checked path, and
     -- never when that symbol is already a closed-table builtin.
-    selectChecked actual = case mcCheckedC ctx of
+    selectChecked actual = case checkedCBindingFor ctx label of
       -- See Note [Checked C byte-array-head calls are pinned
       -- unsafe calls]: the pinned binding owns only the
       -- synchronous unsafe door below; every other safety or
       -- convention refuses here, never the safe value transfer.
-      Just binding | label == ccbSymbol binding
-                   , checkedCByteArrayHeadBinding binding
+      Just binding | checkedCByteArrayHeadBinding binding
                    , conv == "ccall", safety == "unsafe" ->
         if label `elem` foreignTableSymbols
           then refuseGen ("checked C call " ++ label
                  ++ " names an existing RTS builtin: refusing checked path")
           else lowerCheckedCByteArrayHeadCall ctx env binding actual reps
-      Just binding | label == ccbSymbol binding
-                   , checkedCByteArrayHeadBinding binding ->
+      Just binding | checkedCByteArrayHeadBinding binding ->
         refuseGen ("checked C call " ++ label
           ++ " is not a ccall unsafe static function")
       -- See Note [Checked C pointer-identity calls are token-copy
       -- unsafe calls]: the pinned binding owns only the synchronous
       -- unsafe door below; every other safety or convention refuses
       -- here, never the safe value transfer.
-      Just binding | label == ccbSymbol binding
-                   , checkedCPointerIdentityBinding binding
+      Just binding | checkedCPointerIdentityBinding binding
                    , conv == "ccall", safety == "unsafe" ->
         if label `elem` foreignTableSymbols
           then refuseGen ("checked C call " ++ label
                  ++ " names an existing RTS builtin: refusing checked path")
           else lowerCheckedCPointerIdentityCall ctx env binding actual reps
-      Just binding | label == ccbSymbol binding
-                   , checkedCPointerIdentityBinding binding ->
+      Just binding | checkedCPointerIdentityBinding binding ->
         refuseGen ("checked C call " ++ label
           ++ " is not a ccall unsafe static function")
       -- See Note [Checked C value calls are safe terminal
       -- transfers]: a value-grammar binding is owned by the safe
       -- terminal transfer in 'primTransfer'; it must never be
       -- lowered synchronously here.
-      Just binding | label == ccbSymbol binding
-                   , Just _resultToken <- checkedCValueResultToken binding ->
+      Just binding | Just _resultToken <- checkedCValueResultToken binding ->
         refuseGen ("checked C value call " ++ label
           ++ " reached synchronous lowering: want ccall safe terminal transfer")
       -- See Note [Checked C nullary void calls are safe terminal
       -- transfers]: a @ccall safe@ nullary void binding is owned by
       -- the terminal transfer in 'primTransfer'; it must never be
       -- lowered synchronously here as if it were @unsafe@.
-      Just binding | label == ccbSymbol binding
-                   , checkedCNullaryVoidBinding binding
+      Just binding | checkedCNullaryVoidBinding binding
                    , conv == "ccall", safety == "safe" ->
         refuseGen ("checked C call " ++ label
           ++ " reached synchronous lowering: want ccall safe terminal transfer")
@@ -20285,13 +20379,11 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
       -- is owned by the terminal transfer in 'primTransfer'; it
       -- must never be lowered synchronously here as if it were
       -- @unsafe@.
-      Just binding | label == ccbSymbol binding
-                   , checkedCSafeVoidBinding binding
+      Just binding | checkedCSafeVoidBinding binding
                    , conv == "ccall", safety == "safe" ->
         refuseGen ("checked C call " ++ label
           ++ " reached synchronous lowering: want ccall safe terminal transfer")
-      Just binding | label == ccbSymbol binding
-                   , conv == "ccall", safety == "unsafe" ->
+      Just binding | conv == "ccall", safety == "unsafe" ->
         if label `elem` foreignTableSymbols
           then refuseGen ("checked C call " ++ label
                  ++ " names an existing RTS builtin: refusing checked path")
@@ -20396,13 +20488,13 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
 -- in any non-function (or otherwise non-static-function) shape is a
 -- malformed in-family call, never a silent fall-through.
 lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
-  | Just binding <- mcCheckedC ctx, label == ccbSymbol binding
+  | Just binding <- checkedCBindingFor ctx label
   , checkedCNullaryVoidBinding binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall safe static function"))
 lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
-  | Just binding <- mcCheckedC ctx, label == ccbSymbol binding
+  | Just binding <- checkedCBindingFor ctx label
   , checkedCSafeVoidBinding binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall safe static function"))
 lowerRtsCall ctx _env (MForeignStatic _conv _safety label _isFn) _args _reps
-  | Just binding <- mcCheckedC ctx, label == ccbSymbol binding = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall unsafe static function"))
+  | Just _ <- checkedCBindingFor ctx label = Just (refuseGen ("checked C call " ++ label ++ " is not a ccall unsafe static function"))
 lowerRtsCall _ _ _ _ _ = Nothing
 
 -- process-1.6.29.0 @runInteractiveProcess@ (slot process59): the exact

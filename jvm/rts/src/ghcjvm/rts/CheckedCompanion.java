@@ -27,9 +27,10 @@ import java.util.Set;
  * environment variable and must have the exact pinned form {@code
  * /nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json}. The
  * requested image SHA-256 selects exactly one manifest library; that
- * library's sole symbol and signature must match the requested symbol and
- * signature exactly, the sibling image must be a regular read-only
- * non-symlink file whose digest equals the selected SHA-256, and every
+ * library must declare the requested symbol with exactly its signature
+ * (every declared symbol is validated, selected or not), the sibling
+ * image must be a regular read-only non-symlink file whose digest
+ * equals the selected SHA-256, and every
  * argument must fit its signed width. The export is then resolved only
  * from that exact image: there is no process/default lookup, no embedded
  * library registration and no fallback of any kind. Manifest, its
@@ -52,7 +53,9 @@ import java.util.Set;
  * <p>Supported signature grammar (the whole contract): either the
  * canonical nullary {@code void->void} (zero parameters), or 1..8
  * parameters, each one of {@code int8}, {@code int16}, {@code int32},
- * {@code int64}, and a {@code void} result; the text is {@code
+ * {@code int64}, {@code intptr}, {@code uintptr}, and a {@code void}
+ * result (the pointer-sized tokens are full-width integer values on
+ * this lane only, never value-lane positions; the text is {@code
  * p1,...,pn->void} with no spaces. Nothing else is ever accepted there:
  * in particular {@code ->void}, a {@code void} token mixed with any other
  * parameter, and any non-{@code void} result always refuse on the void
@@ -64,7 +67,10 @@ import java.util.Set;
  * <p>The separate, distinct value grammar (only {@link #invokeValue})
  * accepts 1..10 parameters each drawn from {@code int8}, {@code int16},
  * {@code int32}, {@code int64}, {@code uint8}, {@code uint16},
- * {@code uint32} and a single result drawn from the same seven tokens;
+ * {@code uint32} and a single result drawn from the same seven tokens,
+ * or exactly the canonical nullary {@code void->int64} (zero parameters
+ * carried by an empty argument array, an {@code int64} result; no other
+ * nullary expansion);
  * {@code uintN} denotes the GHC {@code wordN} lane. Signed arguments
  * must lie in their signed range and signed results sign-extend
  * ({@code int64} admits the full {@code long} range and returns it
@@ -128,6 +134,7 @@ final class CheckedCompanion {
   private static final long MAX_MANIFEST_BYTES = 1L << 20;
   private static final int MAX_LIBRARIES = 128;
   private static final int MAX_SOURCES = 64;
+  private static final int MAX_SYMBOLS = 8;
   private static final int MAX_JSON_DEPTH = 16;
 
   private static final java.lang.foreign.StructLayout CAPTURE_STATE_LAYOUT =
@@ -212,7 +219,9 @@ final class CheckedCompanion {
    * sha256/symbol/signature/args (including per-lane ranges, via {@link
    * #requireWellFormedRequest}), then the parsed shape must be a {@code
    * void} result with 1..8 parameters, every one a signed {@code int8},
-   * {@code int16}, {@code int32} or {@code int64} lane. The canonical
+   * {@code int16}, {@code int32} or {@code int64} lane, or a
+   * pointer-sized {@code intptr}/{@code uintptr} integer value (full
+   * {@code long} range, params-only here). The canonical
    * nullary {@code void->void} shape (zero parameters) refuses here --
    * it has its own door ({@link #checkNullaryVoidRequest}) -- as do
    * every value result, every unsigned or pointer lane, and any arity
@@ -231,10 +240,11 @@ final class CheckedCompanion {
     }
     for (String param : parsed.params()) {
       switch (param) {
-        case "int8", "int16", "int32", "int64" -> {}
+        case "int8", "int16", "int32", "int64", "intptr", "uintptr" -> {}
         default ->
             throw refuse(
-                "signed void checked companion invocation requires signed scalar parameters"
+                "signed void checked companion invocation requires signed scalar or"
+                    + " pointer-sized integer parameters"
                     + " only, got '"
                     + param
                     + "': "
@@ -797,11 +807,14 @@ final class CheckedCompanion {
    *
    * <ul>
    *   <li>void lane: the sole token {@code void} before {@code ->void}
-   *       (zero parameters), or {@code int8|int16|int32|int64} repeated
-   *       1..8 times comma-separated, then {@code ->void};</li>
+   *       (zero parameters), or
+   *       {@code int8|int16|int32|int64|intptr|uintptr} repeated 1..8
+   *       times comma-separated, then {@code ->void};</li>
    *   <li>value lane: {@code int8|int16|int32|int64|uint8|uint16|uint32}
    *       repeated 1..10 times comma-separated, then {@code ->} and one
-   *       result token drawn from the same seven.</li>
+   *       result token drawn from the same seven, or the exact text
+   *       {@code void->int64} alone (zero parameters, {@code int64}
+   *       result); no other nullary value spelling exists.</li>
    *   <li>ByteArray lane: the exact text {@code uint8*->uint8} alone
    *       (one {@code uint8_t*} parameter, {@code uint8} result); no
    *       other single-pointer token exists in this grammar.</li>
@@ -832,6 +845,15 @@ final class CheckedCompanion {
     }
     String result = signature.substring(arrow + 2);
     String params = signature.substring(0, arrow);
+    if (signature.equals("void->int64")) {
+      // The one pinned nullary value shape, admitted as an exact string
+      // only (mirroring the manifest validators): zero parameters
+      // carried by an empty argument array (no fake argument and no
+      // void parameter lane), one int64 result (e.g. upstream ffi018
+      // HsInt64 f(void)). Every other nullary spelling or result
+      // refuses below.
+      return new ParsedSignature(List.of(), "int64");
+    }
     if (signature.equals("uint8*->uint8")) {
       // The one pinned pointer shape, admitted as an exact string only
       // (mirroring the manifest validators): one uint8_t* parameter
@@ -865,7 +887,7 @@ final class CheckedCompanion {
       List<String> reps = new ArrayList<>(parts.length);
       for (String part : parts) {
         switch (part) {
-          case "int8", "int16", "int32", "int64" -> reps.add(part);
+          case "int8", "int16", "int32", "int64", "intptr", "uintptr" -> reps.add(part);
           default ->
               throw refuse(
                   "unsupported parameter type '" + part + "' in signature: " + signature);
@@ -907,7 +929,7 @@ final class CheckedCompanion {
           case "int8" -> value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE;
           case "int16" -> value >= Short.MIN_VALUE && value <= Short.MAX_VALUE;
           case "int32" -> value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE;
-          case "int64" -> true;
+          case "int64", "intptr", "uintptr" -> true;
           case "uint8" -> value >= 0 && value <= 255L;
           case "uint16" -> value >= 0 && value <= 65535L;
           case "uint32" -> value >= 0 && value <= 4294967295L;
@@ -1099,10 +1121,15 @@ final class CheckedCompanion {
    * Strict schema walk: exact key sets at every level, {@code version}
    * exactly the integer {@code 1}, one {@code .c} plus zero or more {@code
    * .h} sources with lowercase-hex digests, a plain-basename platform image
-   * name, exactly one symbol whose signature parses under the same grammar
-   * as the request, and no duplicate library SHA-256 (which would make
-   * selection by digest ambiguous). Returns the single library the
-   * requested digest/symbol/signature select, or refuses.
+   * name, 1..{@value #MAX_SYMBOLS} distinct symbols (unique per label;
+   * duplicate JSON keys already refuse in the canonical parser), every
+   * one of whose signatures parses under the same grammar as the request
+   * -- validating every symbol, not only the selected one, so a malformed
+   * sibling refuses the whole selection -- and no duplicate library
+   * SHA-256 (which would make selection by digest ambiguous). Returns
+   * the single library the requested digest/symbol/signature select, or
+   * refuses (a requested symbol the selected library does not declare is
+   * a loud miss, never a silent substitution).
    */
   private static SelectedLibrary selectLibrary(
       Object document, String sha256, String symbol, String signature) {
@@ -1117,37 +1144,38 @@ final class CheckedCompanion {
       throw refuse(
           "manifest library count " + libraries.size() + " is outside 1.." + MAX_LIBRARIES);
     }
-    SelectedLibrary selected = null;
+    ValidatedLibrary found = null;
     boolean shaSeen = false;
     for (Object entry : libraries) {
-      SelectedLibrary lib = validateLibrary(asObject(entry, "manifest library"));
+      ValidatedLibrary lib = validateLibrary(asObject(entry, "manifest library"));
       if (lib.sha256().equals(sha256)) {
         if (shaSeen) {
           throw refuse("manifest lists the requested sha256 more than once: " + sha256);
         }
         shaSeen = true;
-        selected = lib;
+        found = lib;
       }
     }
-    if (selected == null) {
+    if (found == null) {
       throw refuse("no manifest library has sha256 " + sha256);
     }
-    if (!selected.symbol().equals(symbol)) {
+    ParsedSignature declared = found.symbols().get(symbol);
+    if (declared == null) {
       throw refuse(
           "manifest library for sha256 "
               + sha256
-              + " exports '"
-              + selected.symbol()
-              + "', not the requested symbol '"
+              + " does not export the requested symbol '"
               + symbol
-              + "'");
+              + "' (exports "
+              + found.symbols().keySet()
+              + ")");
     }
     // Both signatures already parsed under the identical grammar, so the
     // parsed repetitions, result lane and the canonical texts must agree
     // exactly.
     ParsedSignature requested = parseCheckedSignature(signature);
-    if (!requested.params().equals(selected.reps())
-        || !requested.result().equals(selected.result())) {
+    if (!requested.params().equals(declared.params())
+        || !requested.result().equals(declared.result())) {
       throw refuse(
           "requested signature "
               + signature
@@ -1155,10 +1183,15 @@ final class CheckedCompanion {
               + symbol
               + "'");
     }
-    return selected;
+    return new SelectedLibrary(
+        found.image(), found.sha256(), symbol, declared.params(), declared.result());
   }
 
-  private static SelectedLibrary validateLibrary(Map<String, Object> lib) {
+  /** One fully validated manifest library: image, digest and every declared symbol. */
+  private record ValidatedLibrary(
+      String image, String sha256, Map<String, ParsedSignature> symbols) {}
+
+  private static ValidatedLibrary validateLibrary(Map<String, Object> lib) {
     requireExactKeys(lib, Set.of("sources", "image", "sha256", "symbols"), "manifest library");
     validateSources(asObject(lib.get("sources"), "library sources"));
     String image = asString(lib.get("image"), "library image");
@@ -1170,14 +1203,20 @@ final class CheckedCompanion {
     String sha = asString(lib.get("sha256"), "library sha256");
     requireSha256(sha, "library sha256");
     Map<String, Object> symbols = asObject(lib.get("symbols"), "library symbols");
-    if (symbols.size() != 1) {
-      throw refuse("library must declare exactly one symbol, found " + symbols.size());
+    if (symbols.isEmpty() || symbols.size() > MAX_SYMBOLS) {
+      throw refuse(
+          "library symbol count "
+              + symbols.size()
+              + " is outside 1.."
+              + MAX_SYMBOLS);
     }
-    Map.Entry<String, Object> only = symbols.entrySet().iterator().next();
-    requireCIdentifier(only.getKey(), "manifest symbol");
-    String sigText = asString(only.getValue(), "manifest symbol signature");
-    ParsedSignature parsedSig = parseCheckedSignature(sigText);
-    return new SelectedLibrary(image, sha, only.getKey(), parsedSig.params(), parsedSig.result());
+    Map<String, ParsedSignature> parsed = new java.util.LinkedHashMap<>();
+    for (Map.Entry<String, Object> e : symbols.entrySet()) {
+      requireCIdentifier(e.getKey(), "manifest symbol");
+      String sigText = asString(e.getValue(), "manifest symbol signature");
+      parsed.put(e.getKey(), parseCheckedSignature(sigText));
+    }
+    return new ValidatedLibrary(image, sha, Map.copyOf(parsed));
   }
 
   private static void validateSources(Map<String, Object> sources) {
@@ -1258,7 +1297,7 @@ final class CheckedCompanion {
       case "int8", "uint8" -> java.lang.foreign.ValueLayout.JAVA_BYTE;
       case "int16", "uint16" -> java.lang.foreign.ValueLayout.JAVA_SHORT;
       case "int32", "uint32" -> java.lang.foreign.ValueLayout.JAVA_INT;
-      case "int64" -> java.lang.foreign.ValueLayout.JAVA_LONG;
+      case "int64", "intptr", "uintptr" -> java.lang.foreign.ValueLayout.JAVA_LONG;
       default -> throw refuse("unsupported parameter type '" + rep + "'");
     };
   }
@@ -1268,7 +1307,7 @@ final class CheckedCompanion {
       case "int8", "uint8" -> Byte.valueOf((byte) value);
       case "int16", "uint16" -> Short.valueOf((short) value);
       case "int32", "uint32" -> Integer.valueOf((int) value);
-      case "int64" -> Long.valueOf(value);
+      case "int64", "intptr", "uintptr" -> Long.valueOf(value);
       default -> throw refuse("unsupported parameter type '" + rep + "'");
     };
   }

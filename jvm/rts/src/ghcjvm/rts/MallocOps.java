@@ -11671,9 +11671,12 @@ public final class MallocOps {
    * #invokeCheckedC}): 1..10 parameters drawn from {@code int8}, {@code
    * int16}, {@code int32}, {@code int64}, {@code uint8}, {@code uint16},
    * {@code uint32}, one result drawn from the same seven, exact
-   * canonical text {@code p1,...,pn->r} with commas and no spaces.
+   * canonical text {@code p1,...,pn->r} with commas and no spaces --
+   * or exactly {@code void->int64}, the one pinned nullary value shape,
+   * carried by an empty argument array with an {@code int64} result.
    * {@code uintN} lanes map to GHC {@code wordN}. Nothing else is
-   * admitted: no {@code void}, no {@code uint64}, no nullary shape.
+   * admitted: no {@code void} result, no {@code uint64}, and no other
+   * nullary shape.
    * Each {@code args[i]}
    * is carried in a {@code long} and must lie in its lane's range
    * (signed range for {@code intN}, {@code 0..2^N-1} for {@code uintN}).
@@ -11819,8 +11822,10 @@ public final class MallocOps {
 
   // Note [Checked C signed void safe scheduling]
   // The safe door for the nonempty half of the signed void grammar:
-  // 1..8 signed scalar parameters (`int8`/`int16`/`int32`/`int64`) and
-  // a `void` result under `ccall safe`. It rides the identical safe
+  // 1..8 signed scalar parameters (`int8`/`int16`/`int32`/`int64`)
+  // and/or pointer-sized integer parameters (`intptr`/`uintptr`,
+  // full-width integer values only) with a `void` result under
+  // `ccall safe`. It rides the identical safe
   // machinery as the nullary door above (boundary validation in memory
   // only, argument snapshot, one `SafeIoOps` native job, park, owner
   // apply through `MessageSafeIoComplete`) and never runs C inline. It
@@ -11828,7 +11833,7 @@ public final class MallocOps {
   // `ccall unsafe` only, unchanged, admitting this grammar plus the
   // nullary shape) and NOT the nullary safe door (that door stays
   // exactly `void->void` only): this door refuses the nullary shape,
-  // every value result, every unsigned or pointer lane, and any arity
+  // every value result, every unsigned scalar or native-pointer lane, and any arity
   // outside 1..8.
   //
   // Return/errno protocol (fixed, tested): identical to the nullary
@@ -11877,10 +11882,11 @@ public final class MallocOps {
    * device-errno cell is preserved exactly), or {@link Abi#FAULT}
    * (loud deterministic refusal before any park: a null argument
    * array, an argument count outside 1..8, or any signature other
-   * than 1..8 signed scalar parameters ({@code int8}, {@code int16},
-   * {@code int32}, {@code int64}) with a {@code void} result --
-   * including the nullary {@code void->void} shape, every value
-   * shape, and every unsigned or pointer lane). See Note [Checked C
+   * than 1..8 signed scalar ({@code int8}, {@code int16},
+   * {@code int32}, {@code int64}) and/or pointer-sized integer
+   * ({@code intptr}/{@code uintptr}) parameters with a {@code void}
+   * result -- including the nullary {@code void->void} shape, every
+   * value shape, and every unsigned or native-pointer lane). See Note [Checked C
    * signed void safe scheduling] for the full return/errno protocol.
    */
   public static int invokeCheckedCVoidSafe(

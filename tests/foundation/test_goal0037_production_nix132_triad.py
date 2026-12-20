@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HEX64, IDENT = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SIX = r"(?:int(?:8|16|32|64)|uint(?:8|16|32))"
-SIG = re.compile(r"^((?:void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r"|uint8\*->uint8|void\*\*->uint8)$")
+SIG = re.compile(r"^((?:void|(?:int(?:8|16|32|64)|u?intptr)(?:,(?:int(?:8|16|32|64)|u?intptr)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r"|uint8\*->uint8|void\*\*->uint8|void->int64)$")
 # Fixture data (provisioned inputs, mirrored in the derivation allowlist).
 EXPECT_SOURCES = {"T23034_c.c": "cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953", "T23034.h": "c6307a84a7602b3aded17f12b81e03e91b45067b8031222d656f7b17b843657c"}
 EXPECT_SYMBOLS = {"t_printf": "int64,int32,int16,int8->void"}
@@ -68,6 +68,18 @@ IDENTITY_DIR = "testsuite/tests/ffi/should_run"
 T1288_SOURCES = {"T1288_c.c": "d410f79d67f6b5fd8825427891e92f532a754c5588641873d9a95cd179083dc4"}
 T1288_SYMBOLS = {"test": "int32->void"}
 T1288_DIR = "testsuite/tests/ffi/should_run"
+T11983_DIR = "testsuite/tests/ffi/should_compile"
+T11983_SOURCES = {
+    "T11983.c": "6a05e9953d910a7db4c8ff9c099dd0554d2b8b3bf8947d135ae72e7fb88ee0c7",
+    "T11983.h": "330c69788bc25ec25c2cf032f79d8ab43e50d2f4f68df1e85d42692796f34d0a",
+}
+T11983_SYMBOLS = {"intptr_example": "intptr->void", "uintptr_example": "uintptr->void"}
+FFI018_DIR = "testsuite/tests/ffi/should_run"
+FFI018_SOURCES = {
+    "ffi018_c.c": "b7d9a1043b29ee67caef65db44a3f04f97221104c76db18271670d6103f33289",
+    "ffi018.h": "71f6c2e96c600a5f6708ef4bf778ab8b5c92529d3ef807aa38d81811c7250177",
+}
+FFI018_SYMBOLS = {"f": "void->int64"}
 SUFFIX = "-ghc-jvm-pixel-c-companions"
 
 
@@ -98,6 +110,8 @@ def validate(data: object, base: Path | None) -> dict:
     pins.append((UNLIFTED_SOURCES, UNLIFTED_SYMBOLS))
     pins.extend((sources, IDENTITY_SYMBOLS) for _, sources in IDENTITY)
     pins.append((T1288_SOURCES, T1288_SYMBOLS))
+    pins.append((T11983_SOURCES, T11983_SYMBOLS))
+    pins.append((FFI018_SOURCES, FFI018_SYMBOLS))
     for lib, (sources, symbols) in zip(data["libraries"], pins[:len(data["libraries"])], strict=True):
         if lib.get("sources") != sources or lib.get("symbols") != symbols:
             raise ValueError("changed pinned inputs")
@@ -281,6 +295,44 @@ class WiringTest(unittest.TestCase):
         bad11["libraries"][10]["sources"]["T18527FFI.c"] = "0" * 64
         with self.assertRaises(ValueError):
             validate(bad11, None)
+        # Regression (+): the full 19-library manifest (synth16 plus
+        # T1288_c, T11983_c, then ffi018_c last, sole void->int64
+        # carrier) validates.
+        self.assertLess(nix.index('imageStem = "T11983_c"'),
+                        nix.index('imageStem = "ffi018_c"'))
+        synth19 = {"version": 1, "libraries": synth16["libraries"] + [
+            {"sources": T1288_SOURCES, "image": "T1288_c.dylib", "sha256": "8" * 64,
+             "symbols": T1288_SYMBOLS},
+            {"sources": T11983_SOURCES, "image": "T11983_c.dylib", "sha256": "9" * 64,
+             "symbols": T11983_SYMBOLS},
+            {"sources": FFI018_SOURCES, "image": "ffi018_c.dylib", "sha256": "a" * 64,
+             "symbols": FFI018_SYMBOLS}]}
+        validate(synth19, None)
+        self.assertEqual(len(synth19["libraries"]), 19)
+        for needle in ('imageStem = "ffi018_c"', '"ffi018_c.c"', '"ffi018.h"',
+                       FFI018_SOURCES["ffi018_c.c"], FFI018_SOURCES["ffi018.h"],
+                       '"f" = "void->int64"', "withHsFFI = true",
+                       "HsFFI.h", "sizeof(HsInt64) == 8"):
+            self.assertIn(needle, nix)
+        self.assertEqual(nix.count('"f" = "void->int64"'), 1)
+        self.assertIn("${../include/HsFFI.h}", nix)
+        self.assertIn("typedef int64_t HsInt64;", (ROOT / "include/HsFFI.h").read_text())
+        # Negative (-): a tampered 19th library refuses fail-closed.
+        for bad_sig in ("void->uint64", "void->int32", "int64->int64",
+                        "->int64", "void,void->int64", "void->void"):
+            bad19 = copy.deepcopy(synth19)
+            bad19["libraries"][18]["symbols"]["f"] = bad_sig
+            with self.assertRaises(ValueError):
+                validate(bad19, None)
+        for name in FFI018_SOURCES:
+            bad19 = copy.deepcopy(synth19)
+            bad19["libraries"][18]["sources"][name] = "0" * 64
+            with self.assertRaises(ValueError):
+                validate(bad19, None)
+        bad19 = copy.deepcopy(synth19)
+        bad19["libraries"][18]["symbols"] = {"other_f": "void->int64"}
+        with self.assertRaises(ValueError):
+            validate(bad19, None)
         self.assertIn("pixel-c-companions = pkgs.callPackage", flake)
         self.assertEqual(flake.count("GHC_JVM_TEST_C_INDEX"), 1)
         self.assertIn('GHC_JVM_TEST_C_INDEX = "${pixelCCompanions}/manifest.json"', flake)
@@ -298,11 +350,11 @@ class ManifestTest(unittest.TestCase):
     def test_positive_manifest_at_actual_nix_path(self):
         self.assertRegex(self.manifest.parent.name, r"^[0-9a-z]{32}-ghc-jvm-pixel-c-companions$")
         data = validate(json.loads(self.manifest.read_text()), self.manifest.parent)
-        self.assertEqual(len(data["libraries"]), 17)
-        # Regression (+): all 17 real image digests are distinct (a
+        self.assertEqual(len(data["libraries"]), 19)
+        # Regression (+): all 19 real image digests are distinct (a
         # Linux soname collapse of the pointer pair / identity trio
         # would fail here and at runtime duplicate-sha256 refusal).
-        self.assertEqual(len({lib["sha256"] for lib in data["libraries"]}), 17)
+        self.assertEqual(len({lib["sha256"] for lib in data["libraries"]}), 19)
         expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [
             (stem, {s: d}, {y: ",".join([t] * 10) + "->" + t}) for stem, s, d, y, t in PRIMFFI]
         expected.extend((stem, sources, symbols) for stem, _, sources, symbols in NULLARY)
@@ -311,6 +363,8 @@ class ManifestTest(unittest.TestCase):
         expected.append(("UnliftedNewtypesByteArrayOffset_c", UNLIFTED_SOURCES, UNLIFTED_SYMBOLS))
         expected.extend((stem, sources, IDENTITY_SYMBOLS) for stem, sources in IDENTITY)
         expected.append(("T1288_c", T1288_SOURCES, T1288_SYMBOLS))
+        expected.append(("T11983_c", T11983_SOURCES, T11983_SYMBOLS))
+        expected.append(("ffi018_c", FFI018_SOURCES, FFI018_SYMBOLS))
         for lib, (stem, sources, symbols) in zip(data["libraries"], expected, strict=True):
             self.assertEqual(lib["sources"], sources)
             self.assertEqual(lib["symbols"], symbols)
@@ -331,8 +385,12 @@ class ManifestTest(unittest.TestCase):
             for _, sources in IDENTITY:
                 for name, digest in sources.items(): self.assertEqual(sha256(Path(src_root) / IDENTITY_DIR / name), digest, name)
 
+            for name, digest in T11983_SOURCES.items():
+                self.assertEqual(sha256(Path(src_root) / T11983_DIR / name), digest, name)
             for name, digest in T1288_SOURCES.items():
                 self.assertEqual(sha256(Path(src_root) / T1288_DIR / name), digest, name)
+            for name, digest in FFI018_SOURCES.items():
+                self.assertEqual(sha256(Path(src_root) / FFI018_DIR / name), digest, name)
 
     def test_negative_tampered_manifests_refused(self):
         good = json.loads(self.manifest.read_text())
@@ -420,6 +478,18 @@ class ManifestTest(unittest.TestCase):
                 cases.append(data)
         data = copy.deepcopy(good)  # duplicate image sha256 across identity c/d
         data["libraries"][15]["sha256"] = data["libraries"][14]["sha256"]
+        cases.append(data)
+        for filename in FFI018_SOURCES:
+            data = copy.deepcopy(good)
+            data["libraries"][18]["sources"][filename] = "0" * 64
+            cases.append(data)
+        for sig in ("void->uint64", "void->int32", "int64->int64",
+                    "->int64", "void,void->int64", "void->void"):
+            data = copy.deepcopy(good)
+            data["libraries"][18]["symbols"]["f"] = sig
+            cases.append(data)
+        data = copy.deepcopy(good)  # duplicate image sha256 across T11983/ffi018
+        data["libraries"][18]["sha256"] = data["libraries"][17]["sha256"]
         cases.append(data)
         with tempfile.TemporaryDirectory(prefix="nix132-") as td:
             base = Path(td)

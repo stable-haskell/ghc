@@ -92,10 +92,10 @@ class CcUnitTest(unittest.TestCase):
         self.assertNotIn(cc.BINDING_ENV, clean); self.assertNotIn(cc.INDEX_ENV, clean)
     def test_regression_compile_arguments_records_source_and_index_not_binding(self):
         env = {cc.INDEX_ENV: FAKE_INDEX, cc.BINDING_ENV: "ambient"}; out = {}
-        with mock.patch.object(cc, "binding_for", return_value=f"{sha(b'img')}:fx:int8->void") as bf:
+        with mock.patch.object(cc, "bindings_for", return_value=[f"{sha(b'img')}:fx:int8->void"]) as bf:
             got = adapter.compile_arguments(["--make", "-O2", "-o", "Fx", "Fx.hs", "Fx_c.c"], checked_c_environ=env, checked_c_out=out)
         self.assertEqual(got, ["-O2", "-o", "Fx", "Fx.hs"]); self.assertEqual(out, {"c_source": "Fx_c.c", "index": FAKE_INDEX}); self.assertNotIn("binding", out); bf.assert_called_once_with("Fx_c.c", env)
-        with mock.patch.object(cc, "binding_for", return_value="not-a-binding"), self.assertRaises(adapter.AdapterError):
+        with mock.patch.object(cc, "bindings_for", return_value=["not-a-binding"]), self.assertRaises(adapter.AdapterError):
             adapter.compile_arguments(["--make", "-O2", "-o", "Fx", "Fx.hs", "Fx_c.c"], checked_c_environ=env, checked_c_out={})
     def seam(self, args, mock_validation=True):
         boot = self.td / "boot.jar"; boot.write_bytes(b"\xca\xfe\xba\xbeboot"); profile = self.td / "p.sb"; profile.write_bytes(b"(version 1)\n")
@@ -106,10 +106,10 @@ class CcUnitTest(unittest.TestCase):
             self.assertIsNone(backpack_elaborate_stem)
             seen.update(argv=list(argv), env=dict(env))
             return 0
-        bf = mock.Mock(return_value=f"{sha(b'img')}:fx:int8->void")
+        bf = mock.Mock(return_value=[f"{sha(b'img')}:fx:int8->void"])
         patches = [mock.patch.object(adapter, "load_target", return_value=target),
                    mock.patch.object(adapter, "run_compiler_and_forward", side_effect=record_launch)]
-        if mock_validation: patches.append(mock.patch.object(cc, "binding_for", bf))
+        if mock_validation: patches.append(mock.patch.object(cc, "bindings_for", bf))
         err = io.StringIO()
         with ExitStack() as stack:
             [stack.enter_context(p) for p in patches]; stack.enter_context(redirect_stderr(err)); code = adapter.main(args, env)

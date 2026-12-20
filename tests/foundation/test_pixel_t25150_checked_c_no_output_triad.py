@@ -73,7 +73,7 @@ class NoOutputAdapterTest(unittest.TestCase):
         good = IMG_A + ":hello:void->void"
         argv = ["--make", "Main.hs", "-v0",
                 "-working-dir", "t25150/dir", "a.c"]
-        with mock.patch.object(cc, "binding_for", return_value=good) as bf:
+        with mock.patch.object(cc, "bindings_for", return_value=[good]) as bf:
             got = adapter.compile_arguments(
                 argv, checked_c_environ=env, checked_c_out=out)
             restored = adapter.restore_no_link_make(argv, got)
@@ -86,7 +86,7 @@ class NoOutputAdapterTest(unittest.TestCase):
     def test_positive_user_options_verbatim_no_override(self):
         env = {cc.INDEX_ENV: FAKE}; out = {}
         good = IMG_A + ":hello:void->void"
-        with mock.patch.object(cc, "binding_for", return_value=good):
+        with mock.patch.object(cc, "bindings_for", return_value=[good]):
             got = adapter.compile_arguments(
                 ["--make", "-O1", "a.c", "Main.hs",
                  "-working-dir=t25150/dir"],
@@ -99,7 +99,7 @@ class NoOutputAdapterTest(unittest.TestCase):
     def test_positive_explicit_o_lane_unchanged(self):
         env = {cc.INDEX_ENV: FAKE}; out = {}
         good = IMG_A + ":hello:void->void"
-        with mock.patch.object(cc, "binding_for", return_value=good):
+        with mock.patch.object(cc, "bindings_for", return_value=[good]):
             got = adapter.compile_arguments(
                 ["--make", "-o", "Prog", "Main.hs",
                  "-working-dir", "t25150/dir", "a.c"],
@@ -108,8 +108,8 @@ class NoOutputAdapterTest(unittest.TestCase):
                                "-working-dir", "t25150/dir"])
     def test_regression_explicit_output_does_not_turn_no_link_into_a_link(self):
         out = {}
-        with mock.patch.object(cc, "binding_for",
-                               return_value=IMG_A + ":hello:void->void"):
+        with mock.patch.object(cc, "bindings_for",
+                               return_value=[IMG_A + ":hello:void->void"]):
             with self.assertRaisesRegex(
                     adapter.AdapterError,
                     "requires a link of exactly one Haskell source"):
@@ -138,8 +138,8 @@ class NoOutputAdapterTest(unittest.TestCase):
         for argv in shapes:
             with self.subTest(argv=argv):
                 out = {}
-                with mock.patch.object(cc, "binding_for",
-                                       return_value=good), \
+                with mock.patch.object(cc, "bindings_for",
+                                       return_value=[good]), \
                         self.assertRaises(adapter.AdapterError) as caught:
                     adapter.compile_arguments(
                         argv, checked_c_environ=env, checked_c_out=out)
@@ -159,7 +159,7 @@ class NoOutputAdapterTest(unittest.TestCase):
         env = {cc.INDEX_ENV: FAKE}; out = {}
         boom = cc.CheckedCError(
             "checked-C staging matches 0 approved fixtures; exactly one required")
-        with mock.patch.object(cc, "binding_for", side_effect=boom), \
+        with mock.patch.object(cc, "bindings_for", side_effect=boom), \
                 self.assertRaises(adapter.AdapterError):
             adapter.compile_arguments(
                 ["--make", "Main.hs", "-v0",

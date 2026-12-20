@@ -13,18 +13,25 @@
 -- per library @sources@ maps plain basenames (exactly one @.c@, zero or
 -- more @.h@) to lowercase hex SHA-256 digests and @symbols@ maps strict
 -- C identifiers to allowed ABIs: either the canonical zero-parameter
--- @void->void@, or 1..8 signed integral parameters drawn from
--- @int8,int16,int32,int64@ and a @void@ result (the unchanged
--- void-result grammar), or the distinct value-result grammar:
+-- @void->void@, the sole nullary value shape @void->int64@, or 1..8
+-- signed integral parameters drawn from
+-- @int8,int16,int32,int64@ plus the pointer-sized @intptr@/
+-- @uintptr@ lanes (C @intptr_t@/@uintptr_t@, the GHC @int@/
+-- @word@ reps) and a @void@ result (the unchanged void-result
+-- grammar; pointer lanes are admitted only toward @void@), or
+-- the distinct value-result grammar:
 -- 1..10 parameters drawn from
 -- @int8,int16,int32,int64,uint8,uint16,uint32@ and a single result
 -- drawn from that same seven-token set, or one of the two exact
 -- pointer signatures @uint8*->uint8@ and @void**->uint8@. See
 -- 'validSignature'. Only the provisioned index supplies symbol names.
 -- Exact staged-byte hashes gate selection before any binding is trusted.
--- An index may carry many libraries, but a matched
--- library must carry exactly one symbol, so one supplied @.c@
--- validates to exactly one binding.
+-- An index may carry many libraries. A matched library carries
+-- 1..8 distinct symbols for its one image and one @.c@ (as in
+-- T11983): the plural door 'loadBindingsInWorkingDir' validates
+-- and returns every member, while the singular doors
+-- ('loadBinding', 'loadBindingInWorkingDir') still require
+-- exactly one symbol and refuse a multi-symbol library.
 --
 -- 'loadBinding' is called by the driver only for an explicit bare @.c@
 -- positional with a matching @.hs@ link.  Under an effective
@@ -74,6 +81,8 @@
 module GHC.Driver.CheckedCompanion
   ( loadBinding
   , loadBindingInWorkingDir
+  , loadBindings
+  , loadBindingsInWorkingDir
   , validSignature
   , verifyTrustedEntry
   ) where
@@ -132,7 +141,25 @@ loadBinding = loadBindingInWorkingDir Nothing
 -- exception escapes.
 loadBindingInWorkingDir :: Maybe FilePath -> FilePath -> IO (Either String String)
 loadBindingInWorkingDir workingDir supplied = do
-  result <- try (loadBindingChecked workingDir supplied)
+  verified <- loadBindingsInWorkingDir workingDir supplied
+  case verified of
+    Right [one] -> pure (Right one)
+    Right _ -> pure (Left "checked-companion: library must carry exactly one allowed symbol")
+    Left err -> pure (Left err)
+
+-- | 'loadBindingsInWorkingDir' scoped to the invocation directory:
+-- exactly its @Nothing@ case.
+loadBindings :: FilePath -> IO (Either String [String])
+loadBindings = loadBindingsInWorkingDir Nothing
+
+-- | Plural door: validate the matched library (1..8 distinct
+-- symbols, one image, every staged source and the image digest)
+-- and return one @\"<image sha256>:<symbol>:<signature>\"@ string
+-- per symbol, in manifest order. Every refusal is a deterministic
+-- @Left@; no exception escapes.
+loadBindingsInWorkingDir :: Maybe FilePath -> FilePath -> IO (Either String [String])
+loadBindingsInWorkingDir workingDir supplied = do
+  result <- try (loadBindingsChecked workingDir supplied)
   case result of
     Left (ioErr :: IOException) ->
       pure (Left ("checked-companion: io: " ++ show (ioeGetErrorType ioErr)))
@@ -153,8 +180,8 @@ indexEnvVar = "GHC_JVM_TEST_C_INDEX"
 
 -- ------------------------------------------------------------ pipeline
 
-loadBindingChecked :: Maybe FilePath -> FilePath -> IO (Either String String)
-loadBindingChecked workingDir supplied = do
+loadBindingsChecked :: Maybe FilePath -> FilePath -> IO (Either String [String])
+loadBindingsChecked workingDir supplied = do
   case validateSupplied supplied of
     Left err -> pure (Left err)
     Right () ->
@@ -169,7 +196,7 @@ loadBindingChecked workingDir supplied = do
                 Left err -> pure (Left err)
                 Right () -> resolveBinding workingDir supplied indexPath
 
-resolveBinding :: Maybe FilePath -> FilePath -> FilePath -> IO (Either String String)
+resolveBinding :: Maybe FilePath -> FilePath -> FilePath -> IO (Either String [String])
 resolveBinding workingDir supplied indexPath = do
   manifestBytes <- readTrustedBoundedRegular indexPath maxManifestBytes "index"
   case manifestBytes of
@@ -182,14 +209,14 @@ resolveBinding workingDir supplied indexPath = do
             Left err -> pure (Left err)
             Right lib -> verifyLibrary workingDir lib indexPath
 
-verifyLibrary :: Maybe FilePath -> Library -> FilePath -> IO (Either String String)
+verifyLibrary :: Maybe FilePath -> Library -> FilePath -> IO (Either String [String])
 verifyLibrary workingDir lib indexPath = do
   staging <- resolveStagingRoot workingDir
   case staging of
     Left err -> pure (Left err)
     Right root -> verifyLibraryAt root lib indexPath
 
-verifyLibraryAt :: Maybe FilePath -> Library -> FilePath -> IO (Either String String)
+verifyLibraryAt :: Maybe FilePath -> Library -> FilePath -> IO (Either String [String])
 verifyLibraryAt root lib indexPath = do
   sourcesOk <- verifySources root (libSources lib)
   case sourcesOk of
@@ -204,11 +231,12 @@ verifyLibraryAt root lib indexPath = do
           case checkHash bytes (libSha256 lib) "image" of
             Left err -> pure (Left err)
             Right imageHex ->
-              case libSymbols lib of
-                [(symbol, signature)]
-                  | isStrictIdent symbol && validSignature signature ->
-                      pure (Right (imageHex ++ ":" ++ symbol ++ ":" ++ signature))
-                _ -> pure (Left "checked-companion: library must carry exactly one allowed symbol")
+              if null (libSymbols lib) || length (libSymbols lib) > 8
+                   || length (nub (map fst (libSymbols lib))) /= length (libSymbols lib)
+                   || not (all (\(symbol, signature) -> isStrictIdent symbol && validSignature signature) (libSymbols lib))
+                then pure (Left "checked-companion: library must carry 1..8 distinct allowed symbols")
+                else pure (Right [imageHex ++ ":" ++ symbol ++ ":" ++ signature
+                                  | (symbol, signature) <- libSymbols lib])
 
 -- | Re-verify every staged source (the @.c@ and each header, in
 -- manifest order) against its pinned digest.  The root is the
@@ -647,8 +675,9 @@ decodeLibrary value = do
                   if length [name | (name, _) <- sources, isCSourceName name] /= 1
                     then Left "checked-companion: library must carry exactly one .c source"
                     else
-                      if length symbols /= 1
-                        then Left "checked-companion: library must carry exactly one symbol"
+                      if null symbols || length symbols > 8
+                           || length (nub (map fst symbols)) /= length symbols
+                        then Left "checked-companion: library must carry 1..8 distinct symbols"
                         else
                           if not (all (isStrictIdent . fst) symbols)
                                  || not (all (validSignature . snd) symbols)
@@ -664,7 +693,10 @@ decodeStringMap :: String -> JVal -> Either String [(String, String)]
 decodeStringMap label value =
   case asObject label value of
     Left err -> Left err
-    Right fields -> mapM checkEntry fields
+    Right fields
+      | length (nub (map fst fields)) /= length fields ->
+          Left ("checked-companion: " ++ label ++ " carries duplicate keys")
+      | otherwise -> mapM checkEntry fields
   where
     checkEntry (name, JStr text) = Right (name, text)
     checkEntry (name, _) =
@@ -759,10 +791,14 @@ isStrictIdent (first : rest) =
 -- @->@, and mixed @void@ forms all refuse):
 --
 -- * the canonical zero-parameter @void->void@ (the sole @void@
---   parameter token denotes zero parameters);
--- * 1..8 parameters from @int8,int16,int32,int64@ and a @void@
---   result, e.g. @int64,int32->void@ (the unchanged void-result
---   grammar; unsigned tokens and 9..10 parameters refuse here);
+--   parameter token denotes zero parameters), and the sole nullary
+--   value shape @void->int64@ (exact text only; no other nullary
+--   result admits);
+-- * 1..8 parameters from @int8,int16,int32,int64@ plus the
+--   pointer-sized lanes @intptr@/@uintptr@ and a @void@ result,
+--   e.g. @int64,int32->void@ or @intptr->void@ (the unchanged
+--   void-result grammar; unsigned tokens, pointer lanes toward
+--   any non-void result, and 9..10 parameters refuse here);
 -- * the distinct value-result grammar: 1..10 parameters drawn
 --   from @int8,int16,int32,int64,uint8,uint16,uint32@ and a single
 --   result drawn from that same seven-token set, e.g. ten
@@ -787,6 +823,7 @@ validSignature signature =
       | resultPart == "void" ->
           paramsPart == "void"
             || validParams 8 voidResultParams (splitOnChar ',' paramsPart)
+      | paramsPart == "void" && resultPart == "int64" -> True
       | resultPart `elem` valueLanes ->
           validParams 10 valueLanes (splitOnChar ',' paramsPart)
       | otherwise -> False
@@ -795,7 +832,7 @@ validSignature signature =
       length params >= 1
         && length params <= maxArity
         && all (`elem` allowed) params
-    voidResultParams = ["int8", "int16", "int32", "int64"]
+    voidResultParams = ["int8", "int16", "int32", "int64", "intptr", "uintptr"]
     valueLanes = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32"]
 
 splitOnce :: String -> String -> Maybe (String, String)

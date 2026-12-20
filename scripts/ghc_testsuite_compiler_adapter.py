@@ -4882,26 +4882,28 @@ def compile_arguments(argv: list[str],
                 f'unsupported source/input {boot_source!r}; initial .hs link profile only')
     if checked_c_seen:
         # Deferred checked-C binding validation (see Note [Adapter
-        # checked-C companion lane (production)]): binding_for
+        # checked-C companion lane (production)]): bindings_for
         # load-validates the pinned index and requires staged
         # name+SHA-256 equality, now scoped to the final effective
         # -working-dir exactly like the boot gate above -- a .c
         # staged under that directory (``t25150``: ``a.c`` under
         # ``t25150/dir``) hashes there, never at the invocation
         # root, and a .c staged only at the root does not ride
-        # under a named working directory. The returned binding is
-        # validation evidence only; it is never recorded for
+        # under a named working directory. The returned bindings (one
+        # per declared symbol of the matched library) are validation
+        # evidence only; they are never recorded for
         # emission. No-working-dir recipes keep the exact
         # two-argument call.
         try:
             if boot_working_dir is None:
-                checked_c_binding = checked_c.binding_for(
+                checked_c_bindings = checked_c.bindings_for(
                     checked_c_source, checked_c_environ)
             else:
-                checked_c_binding = checked_c.binding_for(
+                checked_c_bindings = checked_c.bindings_for(
                     checked_c_source, checked_c_environ,
                     staging_dir=boot_working_dir)
-            checked_c.validate_binding(checked_c_binding)
+            for checked_c_binding in checked_c_bindings:
+                checked_c.validate_binding(checked_c_binding)
         except checked_c.CheckedCError as error:
             raise AdapterError(str(error)) from error
         checked_c_index = checked_c_environ.get(checked_c.INDEX_ENV, '') \
@@ -5070,15 +5072,47 @@ def compile_arguments(argv: list[str],
                     or t.startswith(("-odir=", "--odir=", "--out-dir="))
                     or (t.startswith("-odir") and len(t) > 5)
                     for t in _cc_flags)
-    if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
-                           or unit_at_seen or len(sources) != 1
-                           or "-no-link" in _cc_flags
-                           or (output is None
-                               and not checked_c_default_output)):
+    # Note [Adapter checked-C one-shot compile-only lane]: upstream
+    # ``ffi`` ``compile`` rows (``T11983``: ``{{compiler}} -c
+    # T11983.hs T11983.c``) carry neither ``--make`` nor ``-o``.
+    # Exactly that narrow shape also rides: one bare ``-c``, exactly
+    # one ``.hs``/``.lhs`` root, no ``--make``/``-fno-code``/
+    # Backpack/unit/``-working-dir``/boot root and no explicit
+    # output or identity flag (mirroring ``production_argv``'s
+    # bare-source-shot eligibility, which omits the synthesized
+    # ``--make`` prefix only for it, so the installed door sees
+    # ``ccExplicitMake`` false). The companion still validates
+    # above and revalidates at the compiler; every other ``-c``
+    # shape keeps the refusal below unchanged.
+    checked_c_one_shot = checked_c_seen and compile_only \
+        and not make_seen and not fno_code_seen and not backpack_seen \
+        and not unit_at_seen and boot_working_dir is None \
+        and len(sources) == 1 and not boot_sources \
+        and sources[0].endswith(('.hs', '.lhs')) \
+        and output is None and not no_hs_main_seen \
+        and "-no-link" not in _cc_flags \
+        and not _cc_has("-main-is") and not _cc_has("--entry") \
+        and not _cc_has("-this-unit-id") \
+        and not _cc_has("-this-package-name") \
+        and not _cc_has("-reexported-module") \
+        and not _cc_has("-hidden-module") \
+        and not _cc_has("-working-dir") \
+        and not _cc_has("-hidir") and not _cc_has("--stem") \
+        and not any(t in ("-odir", "--odir", "--out-dir")
+                    or t.startswith(("-odir=", "--odir=", "--out-dir=",
+                                      "-odir", "--out-dir="))
+                    for t in _cc_flags)
+    if checked_c_seen and not checked_c_one_shot and \
+            (compile_only or fno_code_seen or backpack_seen
+             or unit_at_seen or len(sources) != 1
+             or "-no-link" in _cc_flags
+             or (output is None
+                 and not checked_c_default_output)):
         # See Note [Adapter checked-C companion lane (production)]:
         # the companion rides only a real link of exactly one Haskell
         # source -- an explicit ``-o`` link, or the no-output
-        # ``--make`` default-output shape above -- never ``-c``,
+        # ``--make`` default-output shape above -- or the narrow
+        # bare ``-c`` one-shot shape above; never ``--make -c``,
         # no-link ``--make``, unit or Backpack lanes.
         raise AdapterError(
             'checked-C companion requires a link of exactly one Haskell '

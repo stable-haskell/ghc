@@ -7,7 +7,7 @@ from __future__ import annotations
 import glob, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-OLD_EXPORTS = "module GHC.Driver.CheckedCompanion\n  ( loadBinding\n  , loadBindingInWorkingDir\n  , validSignature\n  , verifyTrustedEntry\n  ) where"
+OLD_EXPORTS = "module GHC.Driver.CheckedCompanion\n  ( loadBinding\n  , loadBindingInWorkingDir\n  , loadBindings\n  , loadBindingsInWorkingDir\n  , validSignature\n  , verifyTrustedEntry\n  ) where"
 NEW_EXPORTS = OLD_EXPORTS.replace(", verifyTrustedEntry\n", ", verifyTrustedEntry\n  , inspectTrustedFd\n  , readTrustedBoundedRegular\n  , readTrustedWith\n  , trustedOpenVerdict\n  , trustedStatus\n")
 PROBE_HS = r"""
 {-# LANGUAGE ScopedTypeVariables #-}

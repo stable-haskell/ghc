@@ -285,7 +285,7 @@ import MstgAst (MstgBind (..), MstgDataCon (..), MstgExternal (..),
 import PkgCasHash (sha256, toHexLower)
 import PkgCasWriter (discoverJvmArtifacts)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
-import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedC, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedC, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
+import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedCs, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedCs, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
 import JvmProductionExecutable (packageProductionExecutableSnapshot,
                                packageProductionExecutableSnapshotForUnit,
@@ -3570,7 +3570,7 @@ isBootInput p = ".hs-boot" `isSuffixOf` p
 -- beside @Main.hs@ under its @-working-dir@), and a filename
 -- coincidence is not authentication -- content verification is
 -- the companion lane's
--- ('GHC.Driver.CheckedCompanion.loadBindingInWorkingDir': fresh
+-- ('GHC.Driver.CheckedCompanion.loadBindingsInWorkingDir': fresh
 -- pinned index, exact signatures, every declared source hashed
 -- under the one confined directory); this gate only shapes the
 -- explicit positional.
@@ -3843,9 +3843,9 @@ bmstgAbsentNamespaceFor _mcfg _cfg _roots = pure Nothing
 -- created, the ordinary archive-first order is restored instead.
 #if __GLASGOW_HASKELL__ >= 914
 runProductionNoLink :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
-                    -> [FilePath] -> Maybe [LM.Manifest] -> Bool
+                    -> [FilePath] -> [CheckedCBinding] -> Maybe [LM.Manifest] -> Bool
                     -> Maybe (FilePath, FilePath) -> IO ()
-runProductionNoLink abi mcfg cfg targets hsInputs mBoot tsTiming mAbsent =
+runProductionNoLink abi mcfg cfg targets hsInputs bindings mBoot tsTiming mAbsent =
   case (mAbsent, mBoot) of
     (Just (expected, root), validated) -> do
       rTmp <- try (mkdtemp (root </> "bmstg-staging-"))
@@ -3855,21 +3855,21 @@ runProductionNoLink abi mcfg cfg targets hsInputs mBoot tsTiming mAbsent =
           ms <- case validated of
             Nothing -> loadBootJarIndexOn tsTiming (ccBootJar cfg)
             Just _ -> pure validated
-          makeProductionNoLink abi mcfg cfg targets hsInputs Nothing ms
+          makeProductionNoLink abi mcfg cfg targets hsInputs bindings Nothing ms
         Right staging ->
           bracket (pure staging)
             (\dir -> (try (removePathForcibly dir)
                       :: IO (Either SomeException ())) >> pure ())
-            (\_dir -> makeProductionNoLink abi mcfg cfg targets hsInputs
+            (\_dir -> makeProductionNoLink abi mcfg cfg targets hsInputs bindings
                         (Just (expected, staging)) validated)
     _other ->
-      makeProductionNoLink abi mcfg cfg targets hsInputs Nothing mBoot
+      makeProductionNoLink abi mcfg cfg targets hsInputs bindings Nothing mBoot
 #else
 runProductionNoLink :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
-                    -> [FilePath] -> Maybe [LM.Manifest] -> Bool
+                    -> [FilePath] -> [CheckedCBinding] -> Maybe [LM.Manifest] -> Bool
                     -> Maybe (FilePath, FilePath) -> IO ()
-runProductionNoLink abi mcfg cfg targets hsInputs mBoot _tsTiming mStaging =
-  makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot
+runProductionNoLink abi mcfg cfg targets hsInputs bindings mBoot _tsTiming mStaging =
+  makeProductionNoLink abi mcfg cfg targets hsInputs bindings mStaging mBoot
 #endif
 
 -- Note [Goal 0037 testsuite implicit executable output]
@@ -4706,29 +4706,40 @@ compileJvmArchiveWith manifests modules = do
 -- an explicit bare plain positional @Foo.c@ input on the installed
 -- @--make@ production
 -- boot-jar app door in 'makeMain' below -- alongside its @Foo.hs@,
--- with @.hs@ inputs, @--entry@ and @--boot-jar@, never @-c@,
--- @--boot-archive@, stdin, serialized IR, multiple @.c@ inputs or
--- other targets. When (and only when) such a @.c@ is explicit, the
+-- with @.hs@ inputs, @--entry@ and @--boot-jar@, never @-c@ --
+-- or on the bare @-c@ one-shot compile-only door there (no
+-- explicit @--make@, exactly one @.hs@ root, no explicit output),
+-- never @--boot-archive@, stdin, serialized IR, multiple @.c@
+-- inputs or other targets. When (and only when) such a @.c@ is explicit, the
 -- door validates it once via
--- @GHC.Driver.CheckedCompanion.loadBindingInWorkingDir@ (the
+-- @GHC.Driver.CheckedCompanion.loadBindingsInWorkingDir@ (the
 -- no-working-dir case is exactly @loadBinding@), whose verified
 -- @<64 lowercase hex image sha256>:<C identifier>:<signature>@
 -- string (see Note [Checked C companion binding] in
 -- @JvmProductionLower@) is parsed strictly by 'parseCheckedCBinding'
--- and threaded as a pure 'CheckedCBinding' argument through this
--- sibling into 'lowerProductionArchiveWithTimedCheckedC'; every
+-- and threaded as a pure '[CheckedCBinding]' argument through this
+-- sibling into 'lowerProductionArchiveWithTimedCheckedCs'; every
 -- other door keeps the plain 'compileJvmArchiveWith' above with no
 -- binding. Timing semantics are unchanged: the
 -- @GHC_JVM_ARCHIVE_TIMING@ branch selects the timed sibling exactly
 -- as before, with or without a binding.
 
--- | 'compileJvmArchiveWith' carrying the optional checked-C binding.
-compileJvmArchiveWithCheckedC :: Maybe CheckedCBinding -> [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
-compileJvmArchiveWithCheckedC binding manifests modules = do
+-- Plural form: one provisioned @.c@ may carry 1..8 distinct
+-- symbols for its one image (T11983's two pointer-sized void
+-- imports), so this door carries the whole validated list from
+-- 'Companion.loadBindingsInWorkingDir' (each member parsed by
+-- 'parseCheckedCBinding') into the plural lowering siblings;
+-- every member must be consumed by some lowered call or the
+-- archive refuses. The empty list is the plain no-binding door.
+
+-- | 'compileJvmArchiveWith' carrying the checked-C bindings for
+-- one explicit @.c@ (empty on every non-companion door).
+compileJvmArchiveWithCheckedC :: [CheckedCBinding] -> [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
+compileJvmArchiveWithCheckedC bindings manifests modules = do
   timingOn <- archiveTimingOn
   lowered <- if timingOn
-    then lowerProductionArchiveWithTimedCheckedC binding ioArchiveTimer manifests (map lambdaLift modules)
-    else pure (lowerProductionArchiveWithCheckedC binding manifests (map lambdaLift modules))
+    then lowerProductionArchiveWithTimedCheckedCs bindings ioArchiveTimer manifests (map lambdaLift modules)
+    else pure (lowerProductionArchiveWithCheckedCs bindings manifests (map lambdaLift modules))
   finishCompileJvmArchive timingOn lowered
 
 -- | Shared verification tail of the two archive doors above.
@@ -5878,6 +5889,27 @@ makeMainWith resident mroot raw = do
                     && ccBootJar cfg /= Nothing && targets == [TargetJvmJar]
       bootLibMode = mkCompileOnly mcfg && abi == RtsAbiProduction
                     && ccBootJar cfg /= Nothing && targets == [TargetJvmJar]
+      -- See Note [Checked C companion binding door]: the genuine
+      -- one-shot compile-only shape (upstream ``-c T11983.hs
+      -- T11983.c``) -- bare ``-c`` only (no explicit ``--make``,
+      -- so 'ccExplicitMake' stays false), exactly one Haskell
+      -- root, no boot/unit/Backpack/working-dir root and no
+      -- explicit output or identity selection. The adapter's
+      -- translation synthesizes ``--make`` for every broader
+      -- ``-c`` shape, so those refuse here fail-closed; the
+      -- validated bindings ride the production no-link lane.
+      oneShotCheckedC = bootLibMode
+        && length hsInputs == 1 && null bootInputs && null (mkUnitsRev mcfg)
+        && not (ccExplicitMake cfg) && not (mkEntrySet mcfg)
+        && ccOut cfg == Nothing && ccOutDir cfg == Nothing
+        && ccObjDir cfg == Nothing && ccHiDir cfg == Nothing
+        && ccStem cfg == Nothing
+        && workingDirOfFlags (ccFrontendFlags cfg) == Nothing
+        && not (ccTestsuiteAutoLink cfg)
+        && not (ccTestsuiteImplicitOutput cfg)
+        && "-fno-code" `notElem` ccFrontendFlags cfg
+        && "--backpack" `notElem` ccFrontendFlags cfg
+        && ccMainIs cfg == Nothing && ccThisUnitId cfg == Nothing
   when (ccBootJar cfg /= Nothing && not (bootAppMode || bootLibMode))
     (refuseBackend "--boot-jar needs --make -c --target=jvm --rts-abi=production (library), --make --target=jvm --rts-abi=production with a main entry (runnable app), or --target=jvm --rts-abi=production --boot-archive equivalents" >> exitFailure)
   -- See Note [Make-door code-mode selection (-fobject-code)]:
@@ -5889,18 +5921,20 @@ makeMainWith resident mroot raw = do
   -- See Note [Checked C companion binding door]: an explicit .c is
   -- accepted only on the production boot-jar app door -- --make with
   -- .hs inputs, --entry and --boot-jar; no -c, no --boot-archive, no
-  -- other targets (bootAppMode already pins the latter three).
-  when (not (null cInputs) && not bootAppMode)
-    (refuseBackend "checked C: explicit .c needs the --make production boot-jar app door (--target=jvm --rts-abi=production --boot-jar, no -c, no other targets)" >> exitFailure)
+  -- other targets (bootAppMode already pins the latter three) --
+  -- or on the bare -c one-shot compile-only door ('oneShotCheckedC'
+  -- above), whose bindings ride the production no-link lane.
+  when (not (null cInputs) && not bootAppMode && not oneShotCheckedC)
+    (refuseBackend "checked C: explicit .c needs the --make production boot-jar app door (--target=jvm --rts-abi=production --boot-jar, no -c, no other targets) or the bare -c one-shot compile-only door (no --make, exactly one .hs root, no -o/--out-dir/-odir/-hidir/--stem/-working-dir/units/Backpack/-fno-code)" >> exitFailure)
   when (not (null cInputs) && ccBootArchive cfg)
     (refuseBackend "checked C: explicit .c refuses --boot-archive (production boot-jar app door only)" >> exitFailure)
-  when (not (null cInputs) && not (mkEntrySet mcfg))
+  when (not (null cInputs) && not oneShotCheckedC && not (mkEntrySet mcfg))
     (refuseBackend "checked C: explicit .c needs --entry on the --make production boot-jar app door" >> exitFailure)
   when (not (null cInputs) && ccBootJar requested == Nothing)
     (refuseBackend "checked C: explicit .c needs an explicit --boot-jar on the --make production app door" >> exitFailure)
   -- Under an effective -working-dir the companion loader
   -- authenticates the same plain .c basename only under that one
-  -- confined directory ('Companion.loadBindingInWorkingDir' below):
+  -- confined directory ('Companion.loadBindingsInWorkingDir' below):
   -- the guard above has already validated the working-dir and
   -- wd/<name>.c as existing files resolving inside the invocation
   -- directory, and the loader re-confines every declared source
@@ -5968,13 +6002,13 @@ makeMainWith resident mroot raw = do
   -- See Note [Checked C companion binding door]: validate the one
   -- explicit .c (if any) exactly once here, before any discovery or
   -- write; the environment never supplies a binding.
-  mCheckedC <- case cInputs of
-    [] -> pure Nothing
+  checkedCs <- case cInputs of
+    [] -> pure []
     [cPath] -> do
-      verified <- Companion.loadBindingInWorkingDir
+      verified <- Companion.loadBindingsInWorkingDir
                     (workingDirOfFlags (ccFrontendFlags (mkCfg mcfg))) cPath
                     >>= eitherOrRefuse
-      eitherOrRefuse (Just <$> parseCheckedCBinding verified)
+      eitherOrRefuse (mapM parseCheckedCBinding verified)
     (_ : _ : _) ->
       refuseBackend "checked C: at most one explicit .c positional is accepted"
         >> exitFailure
@@ -6038,14 +6072,14 @@ makeMainWith resident mroot raw = do
     -- Keep boot and ordinary roots in argv order. Repartitioning them
     -- here would also reorder the implicit include path.
     then runProductionNoLink abi mcfg cfg targets
-           [p | p <- inputs, isHsInput p || isBootInput p] mBoot tsTiming mAbsent
-    else makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs
+           [p | p <- inputs, isHsInput p || isBootInput p] checkedCs mBoot tsTiming mAbsent
+    else makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap checkedCs searchDirs
 
 -- | Pinned GHC selects the home modules for production executable links.
 makeGraphMain :: Bool -> RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> [FilePath]
-              -> Maybe [LM.Manifest] -> Maybe ProductionJarSnapshot -> Maybe CheckedCBinding
+              -> Maybe [LM.Manifest] -> Maybe ProductionJarSnapshot -> [CheckedCBinding]
               -> [FilePath] -> IO ()
-makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs = do
+makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap checkedCs searchDirs = do
   -- See Note [Production executable roots].
   let productionLink = bootAppMode && not (mkCompileOnly mcfg)
       -- See Note [Working-dir paths resolved once, never chdir]:
@@ -6205,12 +6239,12 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           -- companion binds only into a linked executable; the
           -- per-root no-link publication below would silently drop
           -- it, so the no-Main case refuses instead.
-          when (mCheckedC /= Nothing)
+          when (not (null checkedCs))
             (refuseBackend "checked C: explicit .c needs a linked executable (auto-link graph has no Main module)" >> exitFailure)
           ms <- case mBoot of
                   Just manifests -> pure manifests
                   Nothing -> refuseBackend "--testsuite-auto-link: --boot-jar index missing" >> exitFailure
-          publishProductionNoLink cfg targets discRoots ms modules sourcePaths rows []
+          publishProductionNoLink cfg targets discRoots [] ms modules sourcePaths rows []
           pure True
         _ -> pure False
       unless autoNoMain $ do
@@ -6230,10 +6264,10 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           then case (mBoot, mSnap) of
             (Just ms, Just snap) -> case modules of
               (m0 : _) -> do
-                -- See Note [Checked C companion binding door]: mCheckedC
+                -- See Note [Checked C companion binding door]: checkedCs
                 -- was validated above from the one explicit .c positional
-                -- (or is Nothing); the environment is never consulted.
-                appJar <- compileJvmArchiveWithCheckedC mCheckedC ms modules >>= eitherOrRefuse
+                -- (or is empty); the environment is never consulted.
+                appJar <- compileJvmArchiveWithCheckedC checkedCs ms modules >>= eitherOrRefuse
                 -- See Note [Goal 0037 -main-is production entry].
                 let snap' = snap {pjsSpec = (pjsSpec snap)
                       {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
@@ -6433,10 +6467,17 @@ publishBmstgStaging (Just (expected, staging)) = do
 
 makeProductionNoLink
   :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
-  -> [FilePath] -> Maybe (FilePath, FilePath) -> Maybe [LM.Manifest] -> IO ()
-makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot = do
+  -> [FilePath] -> [CheckedCBinding] -> Maybe (FilePath, FilePath) -> Maybe [LM.Manifest] -> IO ()
+makeProductionNoLink abi mcfg cfg targets hsInputs bindings mStaging mBoot = do
   when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
     (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
+  -- See Note [Checked C companion binding door]: a validated
+  -- companion binds only through the single-unit publication
+  -- below; the frozen-unit (MHU) lane would silently drop it, so
+  -- it refuses instead (the make-door gate already requires the
+  -- one-shot shape to carry no units).
+  when (not (null bindings) && not (null (mkUnitsRev mcfg)))
+    (refuseBackend "checked C: explicit .c refuses multi-unit (MHU) compile-only lanes" >> exitFailure)
   checkCompileOnlyShape (length hsInputs) cfg targets
   when (null hsInputs && null (mkUnitsRev mcfg))
     (refuseBackend "make: no input sources (want .hs/.lhs/.hs-boot roots)" >> exitFailure)
@@ -6524,7 +6565,7 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mStaging mBoot = do
   -- namespace (a concurrent winner is never removed).
   publishBmstgStaging mStaging
   if null (mkUnitsRev mcfg)
-    then publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows boots
+    then publishProductionNoLink cfg targets actualRoots bindings ms modules sourcePaths rows boots
     else publishMhuNoLink cfg targets (reverse (mkUnitsRev mcfg)) ms modules sourcePaths rows boots
 
 -- Note [MHU compile-only same-session graph lane]
@@ -6741,7 +6782,7 @@ publishMhuNoLink cfg targets units ms modules sourcePaths rows boots = do
                   | (src, n, bytes) <- boots, not (B.null bytes)]
   guardOutputDestinations True (dests ++ bootDests)
     (sourcePaths ++ map (\(p, _, _) -> p) rows)
-  built <- mapM (\((rootSrc, _, _), mods) -> compileNoLinkJar ms (rootSrc, mods)) plans
+  built <- mapM (\((rootSrc, _, _), mods) -> compileNoLinkJar ms [] (rootSrc, mods)) plans
   mapM_ (\(_, jar) -> eitherOrRefuse (verifyArtifact TargetJvmJar jar)) built
   createCompileOnlyDir cfg
   emitDumpMstg cfg modules
@@ -6765,10 +6806,10 @@ publishMhuNoLink cfg targets units ms modules sourcePaths rows boots = do
 -- bare --make]), which reaches it with the rows of its single
 -- capture instead of a second load.
 publishProductionNoLink
-  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
+  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [CheckedCBinding] -> [LM.Manifest]
   -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])]
   -> [(FilePath, String, B.ByteString)] -> IO ()
-publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows boots = do
+publishProductionNoLink cfg targets hsInputs bindings ms modules sourcePaths rows boots = do
   -- Transitive home sources from the pinned graph report must
   -- resolve inside the invocation directory under a
   -- -working-dir, before any hi/dump/artifact write below.
@@ -6794,7 +6835,7 @@ publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows boots =
   plans <- eitherOrRefuse (traverse (selectNoLinkClosure named) matched)
   eitherOrRefuse (exactRootClosures plans named)
   guardDistinctOutputs cfg targets sourcePaths rows (map fst plans) bootPlans
-  built <- mapM (compileNoLinkJar ms) plans
+  built <- mapM (compileNoLinkJar ms bindings) plans
   mapM_ (\(_, jar) -> eitherOrRefuse (verifyArtifact TargetJvmJar jar)) built
   infos <- if ccDumpHi cfg || ccHiDir cfg /= Nothing
     then mapM (\(p, n, _) -> ModInfo n p [] <$> (hintBinders p >>= eitherOrRefuse)) rows
@@ -6870,9 +6911,9 @@ publishBootInterface cfg (src, modN, bytes) =
     createDirectoryIfMissing True (takeDirectory dest)
     writeFileChecked dest bytes
 
-compileNoLinkJar :: [LM.Manifest] -> (FilePath, [MstgModule]) -> IO (FilePath, B.ByteString)
-compileNoLinkJar ms (src, mods) = do
-  jar <- compileJvmArchiveWith ms mods >>= eitherOrRefuse
+compileNoLinkJar :: [LM.Manifest] -> [CheckedCBinding] -> (FilePath, [MstgModule]) -> IO (FilePath, B.ByteString)
+compileNoLinkJar ms bindings (src, mods) = do
+  jar <- compileJvmArchiveWithCheckedC bindings ms mods >>= eitherOrRefuse
   pure (src, jar)
 
 hintBinders :: FilePath -> IO (Either String [String])
@@ -7141,16 +7182,16 @@ firstSame eq = go []
 #else
 makeProductionNoLink
   :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
-  -> [FilePath] -> Maybe (FilePath, FilePath) -> Maybe [LM.Manifest] -> IO ()
-makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _mStaging _mBoot =
+  -> [FilePath] -> [CheckedCBinding] -> Maybe (FilePath, FilePath) -> Maybe [LM.Manifest] -> IO ()
+makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _bindings _mStaging _mBoot =
   refuseBackend "production --make -c --boot-jar needs the pinned GHC 9.14 frontend (capture unavailable)"
     >> exitFailure
 
 publishProductionNoLink
-  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
+  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [CheckedCBinding] -> [LM.Manifest]
   -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])]
   -> [(FilePath, String, B.ByteString)] -> IO ()
-publishProductionNoLink _cfg _targets _hsInputs _ms _modules _sourcePaths _rows _boots =
+publishProductionNoLink _cfg _targets _hsInputs _bindings _ms _modules _sourcePaths _rows _boots =
   refuseBackend "production per-root no-link publication needs the pinned GHC 9.14 frontend (capture unavailable)"
     >> exitFailure
 

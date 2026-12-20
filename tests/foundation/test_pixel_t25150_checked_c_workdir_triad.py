@@ -73,7 +73,7 @@ class T25150WorkdirTest(unittest.TestCase):
     def test_positive_adapter_defers_to_final_working_dir(self):
         self.stage_a(); env = {cc.INDEX_ENV: FAKE}; out = {}
         good = IMG_A + ":hello:void->void"
-        with mock.patch.object(cc, "binding_for", return_value=good) as bf:
+        with mock.patch.object(cc, "bindings_for", return_value=[good]) as bf:
             got = adapter.compile_arguments(
                 ["--make", "-o", "Prog", "Main.hs",
                  "-working-dir", "t25150/dir", "a.c"],
@@ -85,7 +85,7 @@ class T25150WorkdirTest(unittest.TestCase):
     def test_positive_adapter_token_order_and_last_wins(self):
         self.stage_a(); env = {cc.INDEX_ENV: FAKE}
         good = IMG_A + ":hello:void->void"
-        with mock.patch.object(cc, "binding_for", return_value=good) as bf:
+        with mock.patch.object(cc, "bindings_for", return_value=[good]) as bf:
             adapter.compile_arguments(
                 ["--make", "-o", "Prog", "a.c", "-working-dir", "wrong",
                  "Main.hs", "-working-dir=t25150/dir"],
@@ -93,7 +93,7 @@ class T25150WorkdirTest(unittest.TestCase):
         bf.assert_called_once_with("a.c", env, staging_dir="t25150/dir")
     def test_positive_adapter_no_working_dir_keeps_two_arg_call(self):
         env = {cc.INDEX_ENV: FAKE}; good = IMG_T + ":printx:void->void"
-        with mock.patch.object(cc, "binding_for", return_value=good) as bf:
+        with mock.patch.object(cc, "bindings_for", return_value=[good]) as bf:
             adapter.compile_arguments(
                 ["--make", "-o", "T7040", "T7040.hs", "T7040_c.c"],
                 checked_c_environ=env, checked_c_out={})
@@ -137,7 +137,7 @@ class T25150WorkdirTest(unittest.TestCase):
     def test_negative_adapter_refusal_records_nothing(self):
         self.stage_a(); env = {cc.INDEX_ENV: FAKE}; out = {}
         boom = cc.CheckedCError("checked-C staging matches 0 approved fixtures; exactly one required")
-        with mock.patch.object(cc, "binding_for", side_effect=boom), \
+        with mock.patch.object(cc, "bindings_for", side_effect=boom), \
                 self.assertRaises(adapter.AdapterError):
             adapter.compile_arguments(
                 ["--make", "-o", "Prog", "Main.hs",
@@ -151,7 +151,7 @@ class T25150WorkdirTest(unittest.TestCase):
         # scoped to the effective working directory.
         self.stage_a(); env = {cc.INDEX_ENV: FAKE}; out = {}
         good = IMG_A + ":hello:void->void"
-        with mock.patch.object(cc, "binding_for", return_value=good) as bf:
+        with mock.patch.object(cc, "bindings_for", return_value=[good]) as bf:
             got = adapter.compile_arguments(
                 ["--make", "Main.hs", "-v0",
                  "-working-dir", "t25150/dir", "a.c"],
@@ -181,8 +181,8 @@ class T25150WorkdirTest(unittest.TestCase):
         for argv in shapes:
             with self.subTest(argv=argv):
                 out = {}
-                with mock.patch.object(cc, "binding_for",
-                                       return_value=good), \
+                with mock.patch.object(cc, "bindings_for",
+                                       return_value=[good]), \
                         self.assertRaises(adapter.AdapterError) as caught:
                     adapter.compile_arguments(
                         argv, checked_c_environ=env, checked_c_out=out)

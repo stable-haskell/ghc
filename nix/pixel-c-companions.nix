@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# seventeen, in this order: the T23034 ccall companion first, then the
+# nineteen, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
 # all.T order, then the two w314 headerful/headerless void->void
@@ -10,9 +10,12 @@
 # companion T16650a_c, then its sibling typed-pointer companion
 # UnliftedNewtypesByteArrayOffset_c, then the three headerless
 # anonymous pointer-identity companions T16650b_c, T16650c_c and
-# T16650d_c, then the headerless signed-void companion T1288_c).
+# T16650d_c, then the headerless signed-void companion T1288_c, then
+# the headerful two-symbol pointer-sized-void companion T11983_c, then
+# the headerful nullary int64 companion ffi018_c).
 # Inputs are only the flake-pinned
-# ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
+# ``ghc-src`` tree, the JVM target header ``include/HsFFI.h`` and
+# ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
 # Note [Pixel C companions are provisioned data, not product code]:
@@ -40,7 +43,9 @@
 # Legacy (unsafe, void result, unchanged): either the sole
 # zero-parameter spelling ``void->void`` (never ``->void``, never an
 # inferred zero) or 1..8 parameters drawn from
-# int8/int16/int32/int64 with a void result.  Value-returning (the six
+# int8/int16/int32/int64/intptr/uintptr with a void result (the
+# pointer-sized tokens are void-lane parameters only, full-width
+# integer values).  Value-returning (the six
 # PrimFFI companions plus the w78 mixed-width companion, called
 # ``safe`` by the compiler lane): 1..10 parameters drawn from
 # int8/int16/int32/int64/uint8/uint16/uint32 and a single result drawn
@@ -394,16 +399,76 @@ let
         "test" = "int32->void";
       };
     }
+    # ffi:T11983 (two default-safe foreign imports in one module:
+    # ``IntPtr -> IO ()`` and ``WordPtr -> IO ()`` over one headerful
+    # .c defining ``void intptr_example(intptr_t)`` and
+    # ``void uintptr_example(uintptr_t)``).  Its shapes ride the
+    # legacy void grammar widened only by the pointer-sized integer
+    # tokens ``intptr``/``uintptr`` as parameters of a void result
+    # (1..8 parameters, mixed with the signed lanes admitted): no
+    # value-lane position, no ``uint64`` lane, and no native pointer
+    # crosses the boundary -- the operands are full-width integer
+    # values.  This is the first multi-symbol library (two distinct
+    # symbols from the one checked .c); every consumer validates
+    # every declared symbol, and selection stays by plain .c
+    # basename + staged-byte hash + image sha256, never by symbol
+    # alone.  The ABI probe binds each definition through the
+    # signed/unsigned long spellings below under
+    # -Werror=incompatible-pointer-types (LP64 ``intptr_t`` is
+    # ``signed long``, ``uintptr_t`` is ``unsigned long``).
+    {
+      imageStem = "T11983_c";
+      dir = "testsuite/tests/ffi/should_compile";
+      sources = {
+        "T11983.c" = "6a05e9953d910a7db4c8ff9c099dd0554d2b8b3bf8947d135ae72e7fb88ee0c7";
+        "T11983.h" = "330c69788bc25ec25c2cf032f79d8ab43e50d2f4f68df1e85d42692796f34d0a";
+      };
+      symbols = {
+        "intptr_example" = "intptr->void";
+        "uintptr_example" = "uintptr->void";
+      };
+    }
+    # ffi:ffi018 (one default-safe foreign import: ``IO Int64`` over
+    # ``HsInt64 f(void)`` returning a fixed 64-bit constant).  The sole
+    # carrier of the exact pinned nullary value shape ``void->int64``:
+    # zero Haskell arguments, one ``int64`` result through the existing
+    # value grammar's result token.  No other nullary result, no
+    # ``uint64`` lane and no ``void`` parameter in any multi-parameter
+    # position is admitted (see pinnedVoidInt64Sig below).
+    # Use the JVM target's HsFFI.h for this translation unit and its
+    # ABI probe. The flake input tracks the header alongside this file.
+    # Check both the signed C function type and the byte width before
+    # producing the library. No host GHC or private RTS headers enter
+    # the build of the companion.
+    {
+      imageStem = "ffi018_c";
+      dir = "testsuite/tests/ffi/should_run";
+      withHsFFI = true;
+      sources = {
+        "ffi018_c.c" = "b7d9a1043b29ee67caef65db44a3f04f97221104c76db18271670d6103f33289";
+        "ffi018.h" = "71f6c2e96c600a5f6708ef4bf778ab8b5c92529d3ef807aa38d81811c7250177";
+      };
+      symbols = {
+        "f" = "void->int64";
+      };
+    }
   ];
 
   # -- Signature / name validation (eval-time, fail-closed) -------------
+  # ``intptr``/``uintptr`` are the pointer-sized integer tokens of
+  # the void-result lane only (LP64 ``signed long``/``unsigned
+  # long``, i.e. C ``intptr_t``/``uintptr_t``): they enter through
+  # cTypes/cSizes below, which feed only the legacy void grammar
+  # and its probe tables, so no value-lane shape can spell them.
   cTypes = {
     int8 = "signed char";
     int16 = "signed short";
     int32 = "signed int";
     int64 = "signed long";
+    intptr = "signed long";
+    uintptr = "unsigned long";
   };
-  cSizes = { int8 = 1; int16 = 2; int32 = 4; int64 = 8; };
+  cSizes = { int8 = 1; int16 = 2; int32 = 4; int64 = 8; intptr = 8; uintptr = 8; };
   # Value-grammar tokens spell through <stdint.h> (the PrimFFI .c files
   # declare intN_t/uintN_t); uintN is the C spelling of the GHC wordN lane.
   stdintTypes = {
@@ -435,6 +500,12 @@ let
   # into stdintTypes, so no general double-pointer grammar exists
   # to escape through: ``void**`` anywhere else refuses below.
   pinnedIdentitySig = "void**->uint8";
+  # The sole pinned nullary value shape, admitted as an exact string
+  # only (see the ffi018_c entry): zero parameters and an ``int64``
+  # result.  It is deliberately NOT folded into the value grammar's
+  # 1..10 parameter rule, so ``void`` in any other position or arity
+  # and any other nullary result refuse below.
+  pinnedVoidInt64Sig = "void->int64";
   checkedSig = sig:
     let
       parts = lib.splitString "->" sig;
@@ -448,9 +519,9 @@ let
         && lib.length params >= 1 && lib.length params <= 10
         && lib.all (p: lib.hasAttr p stdintTypes) params;
     in
-    if legacyVoid || valueReturn || sig == pinnedPointerSig || sig == pinnedIdentitySig
+    if legacyVoid || valueReturn || sig == pinnedPointerSig || sig == pinnedIdentitySig || sig == pinnedVoidInt64Sig
     then sig
-    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, 1..10 parameters from int8/int16/int32/int64/uint8/uint16/uint32 and a result from the same seven tokens, or the exact pinned uint8*->uint8 or void**->uint8";
+    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64/intptr/uintptr and a void result, 1..10 parameters from int8/int16/int32/int64/uint8/uint16/uint32 and a result from the same seven tokens, or the exact pinned uint8*->uint8, void**->uint8 or void->int64";
   # Note [Two pinned pointer cases in provisioned data]: checkedSig
   # above is deliberately shape-only -- it admits the exact pinned
   # string for any symbol, exactly like the Python and Haskell
@@ -538,6 +609,28 @@ let
       && casesOk
     then entries
     else throw "pixel-c-companions: refusing provisioned 'void**->uint8' pointer-identity cases outside the three pinned cases: at most three entries, exactly one such symbol per entry, and the cases must have distinct image stems and .c basenames while naming the same symbol (counted over the data by shape and identity only; no fixture name is matched)";
+  # Note [One pinned nullary int64 case in provisioned data]: the
+  # same provisioning-authority policy as the pointer cases above, for
+  # the exact ``void->int64`` shape: the total count of symbols
+  # carrying it across all provisioned entries must be at most one,
+  # in an entry carrying exactly one such symbol (the pinned sole
+  # nullary ``IO Int64`` import).  Counted over the data by shape
+  # only; no fixture or symbol name is matched.
+  voidInt64SymbolsOf = entry:
+    lib.filter (s: entry.symbols.${s} == pinnedVoidInt64Sig) (builtins.attrNames entry.symbols);
+  voidInt64EntriesOf = entries:
+    lib.filter (entry: voidInt64SymbolsOf entry != [ ]) entries;
+  checkedPinnedVoidInt64Cases = entries:
+    let
+      carriers = voidInt64EntriesOf entries;
+      count = builtins.foldl' (n: entry: n + builtins.foldl'
+        (m: s: m + (if entry.symbols.${s} == pinnedVoidInt64Sig then 1 else 0))
+        0 (builtins.attrNames entry.symbols)) 0 entries;
+    in
+    if count <= 1
+      && lib.all (entry: lib.length (voidInt64SymbolsOf entry) == 1) carriers
+    then entries
+    else throw "pixel-c-companions: refusing provisioned 'void->int64' nullary cases outside the one pinned case: at most one such symbol across all entries, exactly one per carrying entry (counted over the data by shape only; no fixture name is matched)";
   # Note [Probe tables follow the signature grammar, never headers]:
   # a void result is the legacy grammar and always probes through the
   # signed cTypes/cSizes spellings (including int64->"signed long", so a
@@ -599,7 +692,7 @@ let
       image = entry.imageStem
         + (stdenv.hostPlatform.extensions.sharedLibrary
           or (if stdenv.hostPlatform.isDarwin then ".dylib" else ".so"));
-    }) (checkedPinnedIdentityCases (checkedPinnedPointerCases rawLibraries));
+    }) (checkedPinnedVoidInt64Cases (checkedPinnedIdentityCases (checkedPinnedPointerCases rawLibraries)));
 
   # builtins.toJSON renders attrsets with sorted keys, compactly:
   # exactly the canonical nested-object form ghcjvm.rts.Json accepts.
@@ -615,6 +708,10 @@ let
       printf '%s  %s\n' "${entry.sources.${name}}" "${name}" > "$stage/${name}.sha256"
       (cd "$stage" && sha256sum -c "${name}.sha256")
     '') (lib.attrNames entry.sources)}
+    ${lib.optionalString (entry.withHsFFI or false) ''
+      test ! -e "$stage/HsFFI.h"
+      install -m 0444 "${../include/HsFFI.h}" "$stage/HsFFI.h"
+    ''}
     ${lib.concatMapStringsSep "\n" (symbol:
       let
         sig = entry.symbols.${symbol};
@@ -642,6 +739,7 @@ let
         ${lib.concatMapStringsSep "\n" (t:
           "printf '_Static_assert(sizeof(%s) == %s, \"LP64 signed width for %s\");\\n' '${probeTypes.${t}}' '${toString probeSizes.${t}}' '${t}'")
           (lib.filter (t: t != "void") probeParams)}
+        ${lib.optionalString (sig == pinnedVoidInt64Sig) "printf '_Static_assert(sizeof(HsInt64) == 8, \"LP64 HsInt64 width\");\\n'"}
         printf 'void pixel_abi_probe_%s(void) {\n  %s (*const pixel_abi_check)(%s) = %s;\n  (void)pixel_abi_check;\n}\n' '${symbol}' '${probeResult}' '${lib.concatMapStringsSep ", " probeTypeOf (paramsOf sig)}' '${symbol}'
       } > "$stage/probe-${symbol}.c"
       $CC -std=c11 -Wall -Wextra -Werror=incompatible-pointer-types -Werror=implicit-function-declaration -fsyntax-only -I"$stage" "$stage/probe-${symbol}.c"
