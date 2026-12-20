@@ -36,7 +36,10 @@ def tak_ref(x, y, z):
 
 
 def go_ref(n):
-    return 7 if n <= 1 else n
+    # The recursive 1 arm reaches the 0 arm first. The 2 arm's
+    # nested call goes straight to the default. Both results have
+    # low bits outside the three literal alternatives.
+    return n + {0: 7, 1: 6, 2: 1}.get(n % 8, 0)
 
 
 def tak_expected(x, y, z):  # seed-base 0, warmup 0, iter 1 => seed 1, off 1
@@ -44,15 +47,18 @@ def tak_expected(x, y, z):  # seed-base 0, warmup 0, iter 1 => seed 1, off 1
     return f"1 {r}\nchecksum {(1013904223 + r) & 0x7FFFFFFF}\n".encode()
 
 
+# A case on n itself lets GHC float goD (goD 0#) into a CAF.
+# Branch on its low bits so both nested calls depend on the argument.
 CUSTOM = """{-# LANGUAGE MagicHash #-}
 module Main where
 import GHC.Exts
 import System.Environment (getArgs)
 {-# NOINLINE goD #-}
 goD :: Int# -> Int#
-goD n = case n of
+goD n = case andI# n 7# of
   0# -> n +# 7#
   1# -> goD (goD (n -# 1#))
+  2# -> goD (goD (n +# 1#))
   _ -> n
 numD :: String -> Int
 numD = foldl (\\a c -> a * 10 + (fromEnum c - 48)) 0
@@ -164,8 +170,8 @@ class PureBaseLiveTriad(InstalledCompilerFixture):
         jar, land = self._tak()  # offset (5,5,10): x==y returns z
         self._check(jar, land, TAK_SRCS, BASE + ("--x", "4", "--y", "4", "--z", "9"),
                     (0, tak_expected(4, 4, 9), b""))
-        jar, land = self._custom()  # 1: literal miss, tail to default; 5: hit
-        for n in (1, 5):
+        jar, land = self._custom()
+        for n in (1, 2, 5, 9, 10):
             self._check(jar, land, ["Main.hs"], (str(n),),
                         (0, f"{go_ref(n)}\n".encode(), b""))
         self._assert_worker(jar, land, CUSTOM_DESC, slot=4, min_inv=1, min_goto=2)
