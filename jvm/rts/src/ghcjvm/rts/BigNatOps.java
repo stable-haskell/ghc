@@ -13677,20 +13677,14 @@ public final class BigNatOps {
   private static final ThreadLocal<QuotRemPair> LAST_QUOTREM =
       ThreadLocal.withInitial(QuotRemPair::new);
 
-  /**
-   * W34AT: single-capability fast slot for {@link #LAST_QUOTREM} (see
-   * {@link #quotRemReuseSlot}): on a single capability the reuse pair is
-   * never shared across threads, so the pair is kept in a plain static
-   * instead of paying a {@code ThreadLocalMap} probe per
-   * {@code quotRem}/{@code divMod} (2 x 2,000 probes per
-   * {@code integer-divmod} round).
-   */
-  private static final QuotRemPair SINGLE_CAP_LAST_QUOTREM = new QuotRemPair();
-
-  /** W34AT: single-capability view of the last-pair quotRem/divMod reuse. */
-  private static QuotRemPair lastQuotRemSlot() {
-    return RtsSwitchPoints.isSingleCapability() ? SINGLE_CAP_LAST_QUOTREM : LAST_QUOTREM.get();
-  }
+  // Note [QuotRemPair thread confinement]: the pair is always the
+  // ThreadLocal above, never a shared static slot. Bare
+  // isSingleCapability() admits a second OS thread (see
+  // RtsSwitchPoints), so a plain-field static pair could be observed
+  // torn (one thread's a/b with another's q/r) by concurrent
+  // non-carrier threads and yield a wrong-pair derive hit. Thread
+  // confinement makes publication and reads single-threaded by
+  // construction; a stale entry only misses.
 
   /**
    * Remember one successful {@code integerQuotRem} result for a later {@code
@@ -13698,7 +13692,7 @@ public final class BigNatOps {
    * callers invoke this on every success leg (registers already published).
    */
   static void noteQuotRemPair(Con a, Con b, Con q, Con r) {
-    QuotRemPair p = lastQuotRemSlot();
+    QuotRemPair p = LAST_QUOTREM.get();
     p.a = a;
     p.b = b;
     p.q = q;
@@ -13745,12 +13739,29 @@ public final class BigNatOps {
     return Integer.MIN_VALUE;
   }
 
+  // True when a cached output was built by the caller's constructor
+  // family: a W1 must carry infoIS itself, a wide R1 must carry infoIP
+  // or infoIN itself. A pair primed under a different family object
+  // misses here (pre-charge) and the caller recomputes under its own
+  // infos, so the alias leg never hands out a foreign-family Con or
+  // charges it to this family's account.
+  private static boolean isCachedFamily(Con c, Info infoIS, Info infoIP, Info infoIN) {
+    if (c instanceof Con.W1) {
+      return c.info == infoIS;
+    }
+    return c.info != null && (c.info == infoIP || c.info == infoIN);
+  }
+
   static boolean deriveDivModFromQuotRem(
       Fiber f, Con ca, Con cb, Info infoIS, Info infoIP, Info infoIN) {
-    QuotRemPair p = lastQuotRemSlot();
+    QuotRemPair p = LAST_QUOTREM.get();
     Con q = p.q;
     Con r = p.r;
     if (q == null || r == null || p.a != ca || p.b != cb) {
+      return false;
+    }
+    if (!isCachedFamily(q, infoIS, infoIP, infoIN)
+        || !isCachedFamily(r, infoIS, infoIP, infoIN)) {
       return false;
     }
     // B2: the alias gate compares info-identity signs (see signOfInfo), not
@@ -13787,7 +13798,23 @@ public final class BigNatOps {
     // Opposite signs with non-zero remainder: (q - 1, r + d). The unit is
     // transient input only, so it is built uncharged; the two outputs charge
     // normally through integerSub/integerAdd, exactly like the slow path.
+    // Guard first: integerSub charges and writes f.r[0] before integerAdd
+    // runs, so a downstream probe decline there would leak one phantom
+    // charge. That decline is reachable when the identity checks above
+    // accept a mixed non-standard family (standard IS, alt-tag IP/IN)
+    // that the tag-based probes in integerSub/integerAdd (and in
+    // deriveFloorFromTrunc, which just declined) refuse. Probe-validity
+    // of q, r, cb, and the unit is exactly integerSub/integerAdd's
+    // acceptance condition past their small-word legs (whose overflow
+    // fall-through lands on the same probes), so passing here means
+    // both legs answer; failing declines pre-charge, pre-write.
     Con one = new Con.W1(infoIS, 1L);
+    if (probeSign(probeValidEff(q)) == PROBE_INVALID
+        || probeSign(probeValidEff(r)) == PROBE_INVALID
+        || probeSign(probeValidEff(cb)) == PROBE_INVALID
+        || probeSign(probeValidEff(one)) == PROBE_INVALID) {
+      return false;
+    }
     if (!integerSub(f, q, one, infoIS, infoIP, infoIN)) {
       return false;
     }
@@ -20171,22 +20198,16 @@ public final class BigNatOps {
   private static final ThreadLocal<QuotRemReuse> QUOTREM_REUSE =
       ThreadLocal.withInitial(QuotRemReuse::new);
 
-  /**
-   * W34AT: single-capability fast slot for {@link #QUOTREM_REUSE} (same
-   * discipline as {@link #SINGLE_CAP_LAST_QUOTREM}): on a single
-   * capability the reuse pair is never shared across threads, so the pair
-   * is kept in a plain static instead of paying a {@code ThreadLocalMap}
-   * probe per {@code quotRem}/{@code divMod} direct pair.
-   */
-  private static final QuotRemReuse SINGLE_CAP_QUOTREM_REUSE = new QuotRemReuse();
-
-  /** W34AT: single-capability view of the direct quotRem/divMod reuse. */
-  private static QuotRemReuse quotRemReuseSlot() {
-    return RtsSwitchPoints.isSingleCapability() ? SINGLE_CAP_QUOTREM_REUSE : QUOTREM_REUSE.get();
-  }
+  // Note [QuotRemReuse thread confinement]: the direct reuse pair is
+  // likewise this ThreadLocal only, never a bare single-capability
+  // static slot (see Note [QuotRemPair thread confinement]). Bare
+  // isSingleCapability() admits a second OS thread, so a plain-field
+  // static pair could be observed torn or served as a hidden
+  // cross-thread hit. Thread confinement makes publication and reads
+  // single-threaded; a stale entry only misses.
 
   private static void storeQuotRemReuse(Con a, Con b, Con q, Con r) {
-    QuotRemReuse re = quotRemReuseSlot();
+    QuotRemReuse re = QUOTREM_REUSE.get();
     re.a = a;
     re.b = b;
     re.q = q;
@@ -20205,7 +20226,7 @@ public final class BigNatOps {
    */
   private static UnboxedRet.RetRR divModFromQuotRem(
       Fiber f, Con ca, Con cb) {
-    QuotRemReuse re = quotRemReuseSlot();
+    QuotRemReuse re = QUOTREM_REUSE.get();
     if (re.q == null || re.r == null || re.a != ca || re.b != cb) {
       return null;
     }

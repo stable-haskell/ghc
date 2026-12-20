@@ -314,14 +314,16 @@ public final class IntegerFastOps {
   // quotRem cache derive, any {@code limbsDirect} fetch, division, charge,
   // or register write. One validation pass per operand, exactly as the
   // unbounded entry pays; the bounded leg adds none. Hazards downstream of
-  // the pre-checks are inherited unchanged on canonical operands: in
-  // particular {@code BigNatOps.deriveDivModFromQuotRem}'s opposite-sign
-  // fallback charges {@code q - 1} through {@code integerSub} before
-  // {@code integerAdd} runs, so a decline there would leak that charge and
-  // {@code f.r[0]} -- unreachable for a validated canonical pair with valid
-  // cached outputs, and outside this entry's power to preclude without
-  // duplicating the derive; every decline this entry itself introduces
-  // happens before any charge or register write.
+  // the pre-checks are inherited unchanged on canonical operands, with one
+  // derive-side exception: {@code BigNatOps.deriveDivModFromQuotRem} declines
+  // pre-charge on a cached pair built by a different constructor family
+  // and, in its opposite-sign fallback, probes q/r/divisor/unit before
+  // {@code integerSub} can charge or write {@code f.r[0]} -- the decline
+  // a mixed non-standard family (standard IS with alt-tag IP/IN, which
+  // the identity checks accept but the tag probes refuse) previously
+  // reached after that charge. Every decline on these entries therefore
+  // happens before any charge or register write; a derive miss simply
+  // re-derives the pair on the caller's normal leg.
 
   /**
    * Evaluated {@code Integer} binary operator, or {@code null} to run the
