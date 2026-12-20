@@ -304,6 +304,25 @@ public final class IntegerFastOps {
   // Even a padded operand must decline before a trim walk, a backing
   // copy, or a large arithmetic kernel can delay the next guest poll.
 
+  // Note [Bounded pair entry]
+  //
+  // <p>{@link #evalPairBoundedToScratch} shares the {@link
+  // #evalPairToScratch} worker with {@code rawCap =
+  // EVAL_BINARY_RAW_LIMB_CAP} and {@code requireCanonical}: {@link #obsOf}
+  // judges the raw cap before its trim walk, and the packed (raw, eff)
+  // observation then refuses padded wide operands (raw != eff) before the
+  // quotRem cache derive, any {@code limbsDirect} fetch, division, charge,
+  // or register write. One validation pass per operand, exactly as the
+  // unbounded entry pays; the bounded leg adds none. Hazards downstream of
+  // the pre-checks are inherited unchanged on canonical operands: in
+  // particular {@code BigNatOps.deriveDivModFromQuotRem}'s opposite-sign
+  // fallback charges {@code q - 1} through {@code integerSub} before
+  // {@code integerAdd} runs, so a decline there would leak that charge and
+  // {@code f.r[0]} -- unreachable for a validated canonical pair with valid
+  // cached outputs, and outside this entry's power to preclude without
+  // duplicating the derive; every decline this entry itself introduces
+  // happens before any charge or register write.
+
   /**
    * Evaluated {@code Integer} binary operator, or {@code null} to run the
    * normal imported call. {@code QUOT}/{@code REM} truncate toward zero;
@@ -1000,14 +1019,55 @@ public final class IntegerFastOps {
    */
   public static boolean evalPairToScratch(
       Fiber f, int pairOp, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalPairToScratchWorker(
+        f, pairOp, a, b, isInfo, ipInfo, inInfo, Integer.MAX_VALUE, false);
+  }
+
+  /**
+   * Bounded twin of {@link #evalPairToScratch} with the identical descriptor
+   * for generated code that must not synchronously enter an expensive pair
+   * division. A wide operand whose raw backing exceeds
+   * {@link #EVAL_BINARY_RAW_LIMB_CAP} limbs declines inside {@link #obsOf}
+   * before any trim walk (raw judged first, See Note [Bounded synchronous
+   * binary entry]), and a padded wide operand (raw != effective limbs)
+   * declines on the packed observation immediately after -- both before the
+   * quotRem cache derive, any magnitude fetch, division, allocation charge,
+   * or register write, so a decline leaves {@code f.r[0]}/{@code f.r[1]} and
+   * the allocation counter untouched and the ordinary fallback runs instead.
+   * Zero, unsupported, malformed, and inconsistent carriers decline exactly
+   * as the unbounded entry. Canonical operands at or under the cap take the
+   * identical worker, outputs, charges, and aliasing as
+   * {@link #evalPairToScratch}; the packed observation is the only scan, so
+   * the bounded leg adds no validation pass. See Note [Bounded pair entry].
+   */
+  public static boolean evalPairBoundedToScratch(
+      Fiber f, int pairOp, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo) {
+    return evalPairToScratchWorker(
+        f, pairOp, a, b, isInfo, ipInfo, inInfo, EVAL_BINARY_RAW_LIMB_CAP, true);
+  }
+
+  /** True when a validated wide operand is padded (raw limbs != effective limbs). */
+  private static boolean paddedWide(Con c, long obs, Info isInfo) {
+    return c.info != isInfo && (int) (obs >>> 32) != (int) obs;
+  }
+
+  private static boolean evalPairToScratchWorker(
+      Fiber f, int pairOp, Object a, Object b, Info isInfo, Info ipInfo, Info inInfo,
+      int rawCap, boolean requireCanonical) {
     if (pairOp != QUOT_REM && pairOp != DIV_MOD) {
       return false;
     }
     Con ca = BigNatOps.unwrapEvaluatedCon(a);
-    long oa = obsOf(ca, isInfo, ipInfo, inInfo, Integer.MAX_VALUE);
+    long oa = obsOf(ca, isInfo, ipInfo, inInfo, rawCap);
     Con cb = BigNatOps.unwrapEvaluatedCon(b);
-    long ob = obsOf(cb, isInfo, ipInfo, inInfo, Integer.MAX_VALUE);
+    long ob = obsOf(cb, isInfo, ipInfo, inInfo, rawCap);
     if (oa < 0L || ob < 0L) {
+      return false;
+    }
+    // Bounded leg only: refuse padded wide operands on the packed
+    // observation, before the cache derive below and every charging or
+    // register-writing leg (See Note [Bounded pair entry]).
+    if (requireCanonical && (paddedWide(ca, oa, isInfo) || paddedWide(cb, ob, isInfo))) {
       return false;
     }
     // W34Y: derive a DIV_MOD from the just-computed QUOT_REM on this exact

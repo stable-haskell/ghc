@@ -2702,11 +2702,13 @@ integerBootCtors =
 
 -- | Whether any analyzed bind applies a pinned binary @Integer@
 -- worker (exact unit\/module\/namespace\/parent\/ordinal identity via
--- 'integerBinaryFastOp'), the trigger for 'integerBootCtors'.
+-- 'integerBinaryFastOp') or a pinned pair worker (via
+-- 'integerPairFastOp'), the trigger for 'integerBootCtors'.
 needsIntegerCtor :: [CodeBind] -> Bool
-needsIntegerCtor = any (any isBinary . freeCallees . cbRhs)
+needsIntegerCtor = any (any isFast . freeCallees . cbRhs)
   where
-    isBinary callee = integerBinaryFastOp callee /= Nothing
+    isFast callee = integerBinaryFastOp callee /= Nothing
+      || integerPairFastOp callee /= Nothing
 
 -- Note [Top-level lifted CAF definition]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -26403,6 +26405,38 @@ lowerMaskTransfer ctx env op args reps = case op of
 --   scan or unbounded synchronous work. The fallback handles unevaluated
 --   arguments and zero divisors. Debit only on a hit, then use deliverR
 --   for the normal tail or continuation return.
+--
+-- The pair workers @integerQuotRem#@ (@QUOT_REM@=0) and
+-- @integerDivMod#@ (@DIV_MOD@=1) share this trial in the unboxed
+-- two-reference result shape (@ResTuple [RL,RL]@, the pinned
+-- @(# Integer, Integer #)@): admission ('integerPairFastPlan') is
+-- the same exact proof ('integerFastPlanFor') with import result
+-- reps @Just ["lifted","lifted"]@ and one tighter operand proof:
+-- both speculative loads must be nonallocating
+-- ('pairSpeculativeOk': an @LRParam@\/@LRJava@ slot load, or a
+-- statics-slot load whose ops are a plain array load plus
+-- @checkcast@ with no invoke). An @LFun@ operand or an unlocated
+-- top-level code target would materialise a fresh @Pap@ through
+-- 'lowerRArg'\/@papOf@ before the trial, and a miss would then pay
+-- a second allocation on the general call; those shapes decline
+-- at plan time instead, so the general call allocates at most
+-- once. On a hit
+-- @IntegerFastOps.evalPairBoundedToScratch(Fiber,int,Object,Object,Info,
+-- Info,Info)Z@ has already written both scratch lanes
+-- (@f.r[0]@ quotient\/div, @f.r[1]@ remainder\/mod, canonically
+-- packed and charged inside the RTS) and the hit path returns the
+-- canonical @RETURN@ (2) (@CPushInt 2, CIReturn@) leaving them for
+-- the consumer's single @takeR@ of each lane, exactly once. The
+-- bounded entry rejects an oversized raw backing (more than
+-- @EVAL_BINARY_RAW_LIMB_CAP@ limbs, judged on the raw backing of
+-- either signed @IP@\\/@IN@ carrier, signed four-limb-and-up
+-- included) and a padded carrier (raw length exceeding the
+-- effective length) before touching registers, charge, or any
+-- derive step, so no unbounded synchronous limb scan or division
+-- runs past the @integerTrialGate@ poll without a second poll. A
+-- @false@ result leaves the registers untouched, so every decline
+-- reaches the generic-carrier fallback in 'lowerAppTailGeneral'
+-- with the original operands and no fuel debit.
 
 -- | Binary @Integer@ worker opcode for an exact pinned identity, or
 -- 'Nothing' (mirrors the retired @IntegerCallSiteIntrinsic.binaryOp@
@@ -26429,27 +26463,39 @@ integerBinaryOps =
   , ("integerDiv", 8), ("integerMod", 9)
   , ("integerGcd", 13) ]
 
--- | Admission for Note [Integer fast calls]: @(opcode, IS index, IP
--- index, IN index)@ exactly when every compile-time condition there
--- holds; 'Nothing' declines to the general call.
-integerFastPlan :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape
-                -> Maybe (Int, Int, Int, Int, MstgArg, MstgArg)
-integerFastPlan ctx env callee args res = do
-  opcode <- integerBinaryFastOp callee
-  _ <- if res == ResR then Just () else Nothing
+-- | Shared admission proof for Note [Integer fast calls], shared
+-- verbatim by the binary and pair legs: exact opcode identity
+-- (supplied by the caller), exact result shape and import result
+-- reps, exactly two actuals admitted by @operandOk@, callee
+-- unshadowed, a genuine import row (arity 2, physical args
+-- @[lifted,lifted]@), no same-run linked bind and no statics slot
+-- for the callee identity, and singleton @IS@\/@IP@\/@IN@
+-- constructor rows. 'Nothing' declines to the general call. The
+-- legs differ only in the opcode\/shape\/reps supplied and in
+-- @operandOk@: the binary leg admits any two variable actuals
+-- (its historical proof, unchanged), while the pair leg admits
+-- only nonallocating speculative loads ('pairSpeculativeOk'), so
+-- a trial miss can never have allocated before the general call
+-- reloads the operand.
+integerFastPlanFor :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape
+                   -> Maybe Int -> ResShape -> Maybe [String]
+                   -> (MstgArg -> Bool)
+                   -> Maybe (Int, Int, Int, Int, MstgArg, MstgArg)
+integerFastPlanFor ctx env callee args res mOpcode wantRes wantResReps
+    operandOk = do
+  opcode <- mOpcode
+  _ <- if res == wantRes then Just () else Nothing
   (aArg, bArg) <- case args of
          [aArg, bArg] -> Just (aArg, bArg)
          _ -> Nothing
-  _ <- case (aArg, bArg) of
-         (MVarArg _, MVarArg _) -> Just ()
-         _ -> Nothing
+  _ <- if operandOk aArg && operandOk bArg then Just () else Nothing
   _ <- case lookup (locKey callee) (leLocs env) of
          Nothing -> Just ()
          Just _ -> Nothing
   (_, row) <- matchImportIdx ctx callee
   _ <- if irArity row == 2
           && filter (not . isVoidRep) (irArgReps row) == ["lifted", "lifted"]
-          && irResReps row == Just ["lifted"]
+          && irResReps row == wantResReps
           && Map.notMember (locKey callee) (mcTops ctx)
           && Map.notMember (locKey callee) (mcOthers ctx)
           && not (Map.member (LM.identityKey (manifestIdent callee))
@@ -26459,13 +26505,95 @@ integerFastPlan ctx env callee args res = do
   (isIx, ipIx, inIx) <- integerCtorIndices ctx
   Just (opcode, isIx, ipIx, inIx, aArg, bArg)
 
--- | Saturated pinned binary @Integer@ application: the fast leg of
--- Note [Integer fast calls] over the untouched general call. Every
--- decline (compile-time 'integerFastPlan', a set runtime gate leg,
--- or a @null@ RTS result) reaches 'lowerAppTailGeneral' exactly on
--- the original operands.
+-- | Admission for Note [Integer fast calls]: @(opcode, IS index, IP
+-- index, IN index)@ exactly when every compile-time condition there
+-- holds; 'Nothing' declines to the general call.
+integerFastPlan :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape
+                -> Maybe (Int, Int, Int, Int, MstgArg, MstgArg)
+integerFastPlan ctx env callee args res =
+  integerFastPlanFor ctx env callee args res (integerBinaryFastOp callee)
+    ResR (Just ["lifted"]) isVarArg
+  where
+    isVarArg (MVarArg _) = True
+    isVarArg _ = False
+
+-- | Nonallocating speculative-load admission for the pair leg of
+-- Note [Integer fast calls]. 'lowerRArg' on an @LRParam@ or
+-- @LRJava@ location is a bare @CLoadRef@, and on an unlocated
+-- statics-slot identity it is 'staticSlotLoad' (array load plus
+-- @checkcast@, no invoke): both reload identically and
+-- allocation-free on the general call after a trial miss. An
+-- @LFun@ location or an unlocated code target instead reaches
+-- @papOf@ and allocates a fresh @Pap@ per load, so those operands
+-- (and every non-variable actual) decline the pair leg at plan
+-- time; the untouched general call then allocates at most once.
+pairSpeculativeOk :: MCtx -> LEnv -> MstgArg -> Bool
+pairSpeculativeOk ctx env arg = case arg of
+  MVarArg ident -> case lookup (locKey ident) (leLocs env) of
+    Just (LRParam _) -> True
+    Just (LRJava _) -> True
+    Just _ -> False
+    Nothing -> case lookupStaticSlot ctx ident of
+      Just _ -> True
+      Nothing -> False
+  _ -> False
+
+-- | Pair @Integer@ worker opcode for an exact pinned identity, or
+-- 'Nothing' (@QUOT_REM@=0 for @integerQuotRem#@, @DIV_MOD@=1 for
+-- @integerDivMod#@, mirroring @IntegerFastOps.QUOT_REM@\/@DIV_MOD@).
+integerPairFastOp :: MstgIdent -> Maybe Int
+integerPairFastOp ident
+  | miUnit ident == Just "ghc-internal"
+  , miModule ident == Just "GHC.Internal.Bignum.Integer"
+  , miNamespace ident == "v"
+  , miParent ident == Nothing
+  , miOrdinal ident == Nothing
+  = lookup (miName ident) [("integerQuotRem#", 0), ("integerDivMod#", 1)]
+  | otherwise = Nothing
+
+-- | Admission for the pair leg of Note [Integer fast calls]:
+-- @(pairOp, IS index, IP index, IN index)@ exactly when every
+-- compile-time condition there holds with the unboxed two-reference
+-- result and nonallocating speculative operands
+-- ('pairSpeculativeOk'); 'Nothing' declines to the general call.
+integerPairFastPlan :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape
+                    -> Maybe (Int, Int, Int, Int, MstgArg, MstgArg)
+integerPairFastPlan ctx env callee args res =
+  integerFastPlanFor ctx env callee args res (integerPairFastOp callee)
+    (ResTuple [RL, RL]) (Just ["lifted", "lifted"])
+    (pairSpeculativeOk ctx env)
+
+-- | Saturated pinned @Integer@ application: the pair leg of
+-- Note [Integer fast calls] in the unboxed two-reference shape,
+-- else the single-reference binary leg ('lowerIntegerBinaryTail'),
+-- each over the untouched general call. Every decline reaches
+-- 'lowerAppTailGeneral' exactly on the original operands.
 lowerAppTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
 lowerAppTail ctx env callee args res =
+  case integerPairFastPlan ctx env callee args res of
+    Just (pairOp, isIx, ipIx, inIx, aArg, bArg) -> do
+      aSlot <- freshSlot SRef
+      bSlot <- freshSlot SRef
+      lSlow <- freshLabel "intpairslow"
+      aOps <- lowerRArg ctx env aArg
+      bOps <- lowerRArg ctx env bArg
+      slowOps <- lowerAppTailGeneral ctx env callee args res
+      let call =
+            [ CLoadRef 1, CPushInt pairOp, CLoadRef aSlot, CLoadRef bSlot ]
+            ++ loadCons ctx isIx ++ loadCons ctx ipIx ++ loadCons ctx inIx
+            ++ [ CInvokeStatic "ghcjvm/rts/IntegerFastOps" "evalPairBoundedToScratch"
+                   "(Lghcjvm/rts/Fiber;ILjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Z"
+               , CIfEq lSlow ]
+      pure (aOps ++ [CStoreRef aSlot] ++ bOps ++ [CStoreRef bSlot]
+        ++ integerTrialGate lSlow ++ call ++ integerTrialHit
+        ++ [CPushInt 2, CIReturn, CLabel lSlow] ++ slowOps)
+    Nothing -> lowerIntegerBinaryTail ctx env callee args res
+
+-- | The single-reference binary leg of Note [Integer fast calls],
+-- split from 'lowerAppTail' so the pair leg above dispatches first
+-- without re-indenting this body.
+lowerIntegerBinaryTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
+lowerIntegerBinaryTail ctx env callee args res =
   case integerFastPlan ctx env callee args res of
     Nothing -> lowerAppTailGeneral ctx env callee args res
     Just (opcode, isIx, ipIx, inIx, aArg, bArg) -> do
