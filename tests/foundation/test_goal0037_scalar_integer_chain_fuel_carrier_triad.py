@@ -39,11 +39,16 @@ import System.Environment (getArgs)
 {-# NOINLINE chainBF #-}
 chainBF :: Int -> Integer -> Integer -> Integer
 chainBF n s acc =
-  let !box = fromIntegral n; !r1 = box `xor` s; !r2 = r1 + acc in r2
+  let !box = fromIntegral n; !r1 = box `xor` s; !r2 = r1 + acc in keepResult r2
 {-# NOINLINE chainOvf #-}
 chainOvf :: Int -> Integer -> Integer -> Integer
 chainOvf n s acc =
-  let !box = fromIntegral n; !r1 = box + s; !r2 = r1 - acc in r2
+  let !box = fromIntegral n; !r1 = box + s; !r2 = r1 - acc in keepResult r2
+-- A direct return makes -O1 turn the second strict case into a tail
+-- call. Keep both cases live, including in the refusal probes.
+{-# OPAQUE keepResult #-}
+keepResult :: Integer -> Integer
+keepResult r = r
 main :: IO ()
 main = do
   (mode : ns : ss : accs : _) <- getArgs
@@ -62,7 +67,12 @@ import System.Environment (getArgs)
 {-# NOINLINE chainBF #-}
 chainBF :: Int -> Integer -> Integer -> Integer
 chainBF n s acc =
-  let !box = fromIntegral n; !r1 = box `xor` box; !r2 = r1 + acc in r2
+  let !box = fromIntegral n; !r1 = box `xor` box; !r2 = r1 + acc in keepResult r2
+-- A direct return makes -O1 turn the second strict case into a tail
+-- call. Keep both cases live, including in the refusal probes.
+{-# OPAQUE keepResult #-}
+keepResult :: Integer -> Integer
+keepResult r = r
 main :: IO ()
 main = do
   (_mode : ns : ss : accs : _) <- getArgs
@@ -75,7 +85,12 @@ import System.Environment (getArgs)
 {-# NOINLINE quotChain #-}
 quotChain :: Int -> Integer -> Integer -> Integer
 quotChain n s acc =
-  let !box = fromIntegral n; !r1 = box `quot` s; !r2 = r1 + acc in r2
+  let !box = fromIntegral n; !r1 = box `quot` s; !r2 = r1 + acc in keepResult r2
+-- A direct return makes -O1 turn the second strict case into a tail
+-- call. Keep both cases live, including in the refusal probes.
+{-# OPAQUE keepResult #-}
+keepResult :: Integer -> Integer
+keepResult r = r
 main :: IO ()
 main = do
   (ns : ss : accs : _) <- getArgs
@@ -169,18 +184,29 @@ class ScalarIntegerChainFuelCarrierTriad(InstalledCompilerFixture):
         self.assertTrue(any(BOXIS_LINK in ln for ln in lines), "chain pack absent")
         self.assertTrue(any(BINARY_LINK in ln for ln in lines),
                         "boxed fallback absent")
-        gates = guarded = 0
-        for i, ln in enumerate(lines):
-            if "getfield" in ln and "Fiber.fuel:J" in ln:
-                w = lines[i:i + 4]
-                if any("long 1l" in x for x in w) and any("lcmp" in x for x in w) \
-                        and not any("lsub" in x for x in w[:3]):
+        # Require both guards in each packed method. Unrelated calls
+        # elsewhere in Main must never satisfy the check.
+        methods = "\n".join(lines).split("Code:")
+        packed = [method for method in methods if BOXIS_LINK in method]
+        self.assertGreaterEqual(len(packed), 2, "missing xor/add or add/sub chain")
+        for method in packed:
+            self.assertIn(BINARY_LINK, method)
+            prefix = method.split(BOXIS_LINK, 1)[0].splitlines()
+            gates = guarded = 0
+            for i, ln in enumerate(prefix):
+                window = prefix[i:i + 4]
+                if len(window) < 4:
+                    continue
+                if ("getfield" in ln and "Fiber.fuel:J" in ln
+                        and "long 1l" in window[1] and "lcmp" in window[2]
+                        and "ifle" in window[3]):
                     gates += 1
-            if "instanceof" in ln and "Con$W1" in ln and any(
-                    "checkcast" in x and "Con$W1" in x for x in lines[i:i + 4]):
-                guarded += 1
-        self.assertGreaterEqual(gates, 2, f"two fuel>=2 gates, got {gates}")
-        self.assertGreaterEqual(guarded, 2, f"two W1 carrier proofs, got {guarded}")
+                if ("instanceof" in ln and "Con$W1" in ln and "ifeq" in window[1]
+                        and "checkcast" in window[3] and "Con$W1" in window[3]):
+                    guarded += 1
+            self.assertGreaterEqual(gates, 2, f"two fuel>=2 gates, got {gates}")
+            self.assertGreaterEqual(guarded, 2, f"two W1 carrier proofs, got {guarded}")
+
     def test_positive_chain_corners_and_tiny_fuel(self):
         rows = [(("bf", "5", "3", "4"), (5 ^ 3) + 4),
                 (("bf", str(MIN_INT), str(MAX_INT), "-1"), (MIN_INT ^ MAX_INT) - 1),

@@ -58,41 +58,46 @@ import System.Environment (getArgs)
 {-# NOINLINE chainBF #-}
 chainBF :: Int -> Integer -> Integer -> Integer
 chainBF n s acc =
-  let !box = fromIntegral n; !r1 = box `xor` s; !r2 = r1 + acc in r2
+  let !box = fromIntegral n; !r1 = box `xor` s; !r2 = r1 + acc in keepResult r2
 {-# NOINLINE chainSF #-}
 chainSF :: Int -> Integer -> Integer -> Integer
 chainSF n s acc =
-  let !box = fromIntegral n; !r1 = s `xor` box; !r2 = r1 + acc in r2
+  let !box = fromIntegral n; !r1 = s `xor` box; !r2 = r1 + acc in keepResult r2
 {-# NOINLINE chainSub #-}
 chainSub :: Int -> Integer -> Integer -> Integer
 chainSub n s acc =
-  let !box = fromIntegral n; !r1 = box - s; !r2 = r1 `xor` acc in r2
+  let !box = fromIntegral n; !r1 = box - s; !r2 = r1 `xor` acc in keepResult r2
 {-# NOINLINE chainS1Sub #-}
 chainS1Sub :: Int -> Integer -> Integer -> Integer
 chainS1Sub n s acc =
-  let !box = fromIntegral n; !r1 = s - box; !r2 = r1 `xor` acc in r2
+  let !box = fromIntegral n; !r1 = s - box; !r2 = r1 `xor` acc in keepResult r2
 {-# NOINLINE chainRSub #-}
 chainRSub :: Int -> Integer -> Integer -> Integer
 chainRSub n s acc =
-  let !box = fromIntegral n; !r1 = box `xor` s; !r2 = acc - r1 in r2
+  let !box = fromIntegral n; !r1 = box `xor` s; !r2 = acc - r1 in keepResult r2
 {-# NOINLINE chainAndOr #-}
 chainAndOr :: Int -> Integer -> Integer -> Integer
 chainAndOr n s acc =
-  let !box = fromIntegral n; !r1 = box .&. s; !r2 = r1 .|. acc in r2
+  let !box = fromIntegral n; !r1 = box .&. s; !r2 = r1 .|. acc in keepResult r2
 {-# NOINLINE chainSwappedAndOr #-}
 chainSwappedAndOr :: Int -> Integer -> Integer -> Integer
 chainSwappedAndOr n s acc =
-  let !box = fromIntegral n; !r1 = s .&. box; !r2 = acc .|. r1 in r2
+  let !box = fromIntegral n; !r1 = s .&. box; !r2 = acc .|. r1 in keepResult r2
 {-# NOINLINE chainOvf #-}
 chainOvf :: Int -> Integer -> Integer -> Integer
 chainOvf n s acc =
-  let !box = fromIntegral n; !r1 = box + s; !r2 = r1 - acc in r2
+  let !box = fromIntegral n; !r1 = box + s; !r2 = r1 - acc in keepResult r2
 {-# NOINLINE go #-}
 go :: Int -> Integer -> Integer -> Integer
 go 0 _ acc = acc
 go k s acc =
   let !box = fromIntegral k; !r1 = box `xor` s; !r2 = r1 + acc
   in go (k - 1) s r2
+-- A direct return makes -O1 turn the second strict case into a tail
+-- call. Keep both cases live, including in the refusal probes.
+{-# OPAQUE keepResult #-}
+keepResult :: Integer -> Integer
+keepResult r = r
 main :: IO ()
 main = do
   args <- getArgs
@@ -169,9 +174,15 @@ import System.Environment (getArgs)
 nestChain :: Int -> Integer -> Integer -> Int -> Integer -> Integer
 nestChain n s acc m t =
   let !box = fromIntegral n; !r1 = box `xor` s; !r2 = r1 + acc
-  in case r2 + t of r3 ->
+  in case r2 + t of
+     !r3 ->
        let !box2 = fromIntegral m; !u1 = box2 `xor` r3; !u2 = u1 + acc
-       in u2
+       in keepResult u2
+-- A direct return makes -O1 turn the second strict case into a tail
+-- call. Keep both cases live, including in the refusal probes.
+{-# OPAQUE keepResult #-}
+keepResult :: Integer -> Integer
+keepResult r = r
 main :: IO ()
 main = do
   args <- getArgs
@@ -309,8 +320,8 @@ class ScalarIntegerChainLiveTriad(InstalledCompilerFixture):
                 for m, n, s, a in CHAIN_CASES[:3]]
         jar, land = self._check("chain", CHAIN_SRC, rows)
         lines = self._main_lines(jar, land)
-        self.assertTrue(any(BOXIS_LINK in ln for ln in lines),
-                        "no register boxIS link in Main")
+        self.assertGreaterEqual(sum(BOXIS_LINK in ln for ln in lines), 8,
+                                "missing register packs in the eight chain workers")
         # The boxed trial must remain linked: it is the mandatory
         # slow path every decline (gate, wide, overflow) falls back to.
         self.assertTrue(any(BINARY_LINK in ln for ln in lines),
@@ -366,7 +377,7 @@ class ScalarIntegerChainLiveTriad(InstalledCompilerFixture):
                     # Rename only the boxIS endpoint (same length):
                     # the fallback/show uses of BigNatOps stay valid,
                     # so refusal discriminates the register hit pack.
-                    self.assertIn(b"boxIS", data)
+                    self.assertTrue(b"boxIS" in data, "missing scalar pack endpoint")
                     data = data.replace(b"boxIS", b"boxIQ")
                 zout.writestr(item, data)
         for java in self.vms:
