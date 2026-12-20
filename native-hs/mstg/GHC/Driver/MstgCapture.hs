@@ -13,7 +13,7 @@ module GHC.Driver.MstgCapture
   , bmstgAbsentNamespace
   ) where
 
-import Control.Exception (Exception, IOException, SomeException, bracket, fromException, throwIO, try)
+import Control.Exception (AsyncException (HeapOverflow), Exception, IOException, SomeException, bracket, fromException, throwIO, try)
 import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
@@ -1067,6 +1067,9 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
   -- See Note [Flag-parse GhcExceptions are reported, not refused].
   case outcome of
+    -- See Note [Capture heap limits].
+    Left ex | Just HeapOverflow <- fromException ex ->
+      onLoadFailure (Just "heap overflow: use +RTS -M<size> to increase maximum heap size")
     -- See Note [One-shot diagnostics before ghcExit].
     Left ex | Just ReportedOneShotFailure <- fromException ex ->
       onLoadFailure Nothing
@@ -1084,6 +1087,15 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources mStaging 
     Right (G.Failed, _, [], _) -> onLoadFailure Nothing
     Right _ -> pure ()
   pure (finishCapture outcome)
+
+-- Note [Capture heap limits]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The outer try around runGhc also catches a real RTS heap limit.
+-- Mirror the HeapOverflow arm of GHC.defaultErrorHandler through
+-- the CLI failure callback before finishCapture renders the exception
+-- as a generic refusal. Library callers keep their original Left.
+-- Match the exception constructor so a source diagnostic containing
+-- the same words keeps its location, severity and error code.
 
 -- Note [Pinned executable unlit]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
