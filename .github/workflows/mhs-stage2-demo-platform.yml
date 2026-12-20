@@ -1159,7 +1159,8 @@ jobs:
   # Job 3b (Phase 7b1): Fast Stage 2 tools + first slice of lib:ghc.
   # Single-threaded MicroHs Stage 1 ghc takes >6h for ~720 lib:ghc
   # modules; stopping cleanly at 4.5h preserves compiled .o/.hi files
-  # so Phase 7b2-8 resumes incrementally and finishes well under 6h.
+  # so Phase 7b2 resumes incrementally, and Phase 7b3-8 finishes
+  # lib:ghc (if needed) + executables + bindist well under 6h.
   # ------------------------------------------------------------------
   phase-7b1:
     name: 'Phase 7b1 Stage 2 tools + lib:ghc (part 1) / ${{ inputs.platform }}'
@@ -1327,6 +1328,9 @@ jobs:
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
             exit "$rc"
           fi
+          if [ "$rc" -eq 0 ]; then
+            touch _build/stage2/.lib-ghc-done
+          fi
           find "$BDIR" -type f \( -name '*.hi' -o -name '*.o' \) -size 0 -delete || true
           echo "Checkpointed ghc-9.14 objects: $(find "$BDIR" -path '*/ghc-9.14/*' -name '*.o' | wc -l) .o files (rc=$rc)"
 
@@ -1365,10 +1369,14 @@ jobs:
           retention-days: 3
 
   # ------------------------------------------------------------------
-  # Job 3c (Phase 7b2-8): Resume lib:ghc + exe:ghc/haddock + bindist.
+  # Job 3c (Phase 7b2): Second slice of lib:ghc, checkpointed at 4.5h.
+  # Darwin lib:ghc needs >9h total (7b1 reached [272/897] in 4.5h), so
+  # a single resume in the final job still hit the 6h job limit. This
+  # job gets its own 4.5h checkpoint; fast platforms that finished
+  # lib:ghc in 7b1 (marker present) skip cabal-mhs and pass through.
   # ------------------------------------------------------------------
-  phase-7b2-8:
-    name: 'Phase 7b2-8 Stage 2 GHC + bindist / ${{ inputs.platform }}'
+  phase-7b2:
+    name: 'Phase 7b2 Stage 2 lib:ghc (part 2) / ${{ inputs.platform }}'
     needs: [phases-4-5, phase-6b2, phase-7b1]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
     runs-on: ${{ inputs.runner }}
@@ -1460,8 +1468,217 @@ jobs:
           _build/cabal-mhs --version
           _build/mhs-stage1/bin/ghc --version
 
-      # --- Phase 7b2: Resume lib:ghc + build exe:ghc & exe:haddock -----
-      - name: Phase 7b2 — Finish Stage 2 lib:ghc + exe:ghc + exe:haddock
+      - name: Phase 7b2 — Build Stage 2 lib:ghc (part 2)
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = Linux ]; then
+            ulimit -s 65536 || true
+          fi
+          export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$PATH"
+          S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
+          CABAL="$GITHUB_WORKSPACE/_build/cabal-mhs"
+          CABAL_HOME="$GITHUB_WORKSPACE/_build/cabal-stage2-home"
+          STORE="$GITHUB_WORKSPACE/_build/stage2-store"
+          BDIR="$GITHUB_WORKSPACE/_build/stage2"
+          LDIR="$GITHUB_WORKSPACE/_build/stage2-logs"
+          mkdir -p "$CABAL_HOME" "$STORE" "$BDIR" "$LDIR"
+          : > "$CABAL_HOME/config"
+          export CABAL_DIR="$CABAL_HOME"
+          : > _build/timing-phase7b2.tsv
+          T() { bootstrap/mhs/ci-time.sh run _build/timing-phase7b2.tsv "$@"; }
+
+          if [ -f "_build/stage2/.lib-ghc-done" ]; then
+            echo "lib:ghc already finished in Phase 7b1; skipping cabal-mhs in Phase 7b2."
+            printf 'phase7-ghc-lib-2\tPhase 7b2 — Stage 2 lib:ghc (part 2, skipped — already done in 7b1)\t%s\t%s\t0\t0\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              >> _build/timing-phase7b2.tsv
+          else
+            CABAL_BASE=(
+              env
+              GENPRIMOPCODE="$S1/bin/genprimopcode"
+              DERIVE_CONSTANTS="$S1/bin/deriveConstants"
+              GENAPPLY="$S1/bin/genapply"
+              "$CABAL"
+              --config-file "$CABAL_HOME/config"
+              --store-dir "$STORE"
+              --logs-dir "$LDIR"
+              --ghc
+              build
+              --project-file cabal.project.stage2.mhs
+              --builddir "$BDIR"
+              --with-compiler="$S1/bin/ghc"
+              --with-hc-pkg="$S1/bin/ghc-pkg"
+              --with-happy="$S1/bin/happy"
+              --with-alex="$S1/bin/alex"
+              --with-hsc2hs="$S1/bin/hsc2hs"
+              --ghc-options "-ghcversion-file=$GITHUB_WORKSPACE/rts/include/ghcversion.h"
+            )
+
+            # Same portable Python 16200s (4.5h) SIGINT+kill wrapper as 7b1.
+            # rc=0 touches the done marker; rc=124 is a clean checkpoint;
+            # any other non-zero is a real failure.
+            set +e
+            T phase7-ghc-lib-2 "Phase 7b2 — Stage 2 lib:ghc (part 2, max 4.5h)" -- \
+              python3 -c '
+          import os, signal, subprocess, sys
+          budget = int(sys.argv[1])
+          p = subprocess.Popen(sys.argv[2:], start_new_session=True)
+          try:
+              sys.exit(p.wait(timeout=budget))
+          except subprocess.TimeoutExpired:
+              os.killpg(p.pid, signal.SIGINT)
+              try:
+                  p.wait(timeout=30)
+              except subprocess.TimeoutExpired:
+                  os.killpg(p.pid, signal.SIGKILL)
+                  p.wait()
+              sys.exit(124)
+          ' 16200 "${CABAL_BASE[@]}" -j1 lib:ghc
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+              exit "$rc"
+            fi
+            if [ "$rc" -eq 0 ]; then
+              touch _build/stage2/.lib-ghc-done
+            fi
+            find "$BDIR" -type f \( -name '*.hi' -o -name '*.o' \) -size 0 -delete || true
+            echo "Checkpointed ghc-9.14 objects: $(find "$BDIR" -path '*/ghc-9.14/*' -name '*.o' | wc -l) .o files (rc=$rc)"
+          fi
+
+          bootstrap/mhs/ci-time.sh summary "Phase 7b2 timings (${{ inputs.platform }})" \
+            _build/timing-phase7b2.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+
+          tar -czf "ghc-stage2-mid2-${{ inputs.platform }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE" \
+            _build/stage2-store \
+            _build/stage2 \
+            _build/timing-phase7a.tsv \
+            _build/timing-phase7b1.tsv \
+            _build/timing-phase7b2.tsv \
+            ghc/ghc-bin.cabal \
+            compiler/GHC/CmmToLlvm/Version/Bounds.hs \
+            compiler/ghc.cabal \
+            libraries/ghc-boot/ghc-boot.cabal \
+            libraries/ghc-boot-th/ghc-boot-th.cabal \
+            libraries/ghc-heap/ghc-heap.cabal \
+            libraries/template-haskell/template-haskell.cabal \
+            libraries/ghci/ghci.cabal \
+            utils/ghc-pkg/ghc-pkg.cabal \
+            utils/ghc-iserv/ghc-iserv.cabal \
+            utils/runghc/runghc.cabal \
+            libraries/ghc-internal/ghc-internal.cabal \
+            libraries/ghc-experimental/ghc-experimental.cabal \
+            libraries/base/base.cabal \
+            rts/include/ghcversion.h \
+            libraries/ghc-boot-th-next
+          ls -lh "ghc-stage2-mid2-${{ inputs.platform }}.tar.gz"
+
+      - name: Upload Stage 2 mid2 checkpoint
+        uses: actions/upload-artifact@v5
+        with:
+          name: ghc-stage2-mid2-${{ inputs.platform }}
+          path: ghc-stage2-mid2-${{ inputs.platform }}.tar.gz
+          retention-days: 3
+
+  # ------------------------------------------------------------------
+  # Job 3d (Phase 7b3-8): Resume lib:ghc + exe:ghc/haddock + bindist.
+  # ------------------------------------------------------------------
+  phase-7b3-8:
+    name: 'Phase 7b3-8 Stage 2 GHC + bindist / ${{ inputs.platform }}'
+    needs: [phases-4-5, phase-6b2, phase-7b2]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    steps:
+      - name: Checkout GHC tree
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: System dependencies & zero-GHC assertion
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = "Darwin" ]; then
+            brew install autoconf automake gmp || true
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              build-essential autoconf automake git curl xz-utils \
+              libgmp-dev zlib1g-dev libffi-dev libncurses-dev \
+              pkg-config patchelf python3
+          fi
+          new_path=
+          IFS=:
+          for d in $PATH; do
+            if [ -n "$d" ] && { [ -x "$d/ghc" ] || [ -x "$d/happy" ] || [ -x "$d/alex" ]; }; then
+              continue
+            fi
+            new_path="${new_path:+$new_path:}$d"
+          done
+          unset IFS
+          PATH="$new_path"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+          rm -rf "$HOME/.ghcup" 2>/dev/null || true
+          if command -v ghc >/dev/null || command -v happy >/dev/null || command -v alex >/dev/null; then
+            echo "preinstalled bootstrap tool still on PATH: ghc=$(command -v ghc || true) happy=$(command -v happy || true) alex=$(command -v alex || true)" >&2
+            exit 1
+          fi
+
+      - name: Download toolchain + tools (timings)
+        uses: actions/download-artifact@v5
+        with:
+          name: mhs-toolchain-and-tools-${{ inputs.platform }}
+          path: _build/inputs/tools
+
+      - name: Download cabal-mhs
+        uses: actions/download-artifact@v5
+        with:
+          name: cabal-mhs-${{ inputs.platform }}
+          path: _build/inputs/cabal-mhs
+
+      - name: Download Stage 1 GHC
+        uses: actions/download-artifact@v5
+        with:
+          name: ghc-stage1-mhs-${{ inputs.platform }}
+          path: _build/inputs/stage1
+
+      - name: Download Stage 2 mid2 checkpoint
+        uses: actions/download-artifact@v5
+        with:
+          name: ghc-stage2-mid2-${{ inputs.platform }}
+          path: _build/inputs/stage2-mid2
+
+      - name: Unpack Stage 1 GHC, cabal-mhs, and Stage 2 mid2 checkpoint
+        run: |
+          set -euo pipefail
+          tar -xzf "_build/inputs/tools/mhs-stage1-tools-${{ inputs.platform }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE" _build/timing-phase1-3.tsv
+          tar -xzf "_build/inputs/stage1/ghc-stage1-mhs-${{ inputs.platform }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE"
+          tar -xzf "_build/inputs/stage2-mid2/ghc-stage2-mid2-${{ inputs.platform }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE"
+          find _build/inputs/cabal-mhs -type f -name cabal -exec cp -fp {} _build/cabal-mhs \; -quit
+          cp -fp _build/inputs/cabal-mhs/timing-phase4-5.tsv _build/timing-phase4-5.tsv
+          chmod +x _build/cabal-mhs
+          if [ -f _build/mhs-stage1/lib/package.conf.d/rts-1.0.conf ]; then
+            sed -i.bak 's|^include-dirs:.*|include-dirs: ${pkgroot}/rts/include|' _build/mhs-stage1/lib/package.conf.d/rts-1.0.conf
+            rm -f _build/mhs-stage1/lib/package.conf.d/rts-1.0.conf.bak
+          fi
+          if [ "$(uname -s)" = Linux ]; then
+            ulimit -s 65536 || true
+          fi
+          _build/mhs-stage1/bin/ghc-pkg --global-package-db=_build/mhs-stage1/lib/package.conf.d recache
+          echo "$GITHUB_WORKSPACE/_build/mhs-stage1/bin" >> "$GITHUB_PATH"
+          export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$PATH"
+          test "$(command -v ghc)" = "$GITHUB_WORKSPACE/_build/mhs-stage1/bin/ghc"
+          test "$(command -v happy)" = "$GITHUB_WORKSPACE/_build/mhs-stage1/bin/happy"
+          test "$(command -v alex)" = "$GITHUB_WORKSPACE/_build/mhs-stage1/bin/alex"
+          _build/cabal-mhs --version
+          _build/mhs-stage1/bin/ghc --version
+
+      # --- Phase 7b3-8: Resume lib:ghc (if needed) + exe:ghc/haddock ---
+      - name: Phase 7b3 — Finish Stage 2 lib:ghc + exe:ghc + exe:haddock
         run: |
           set -euo pipefail
           if [ "$(uname -s)" = Linux ]; then
@@ -1480,8 +1697,8 @@ jobs:
           mkdir -p "$CABAL_HOME" "$STORE" "$BDIR" "$LDIR"
           : > "$CABAL_HOME/config"
           export CABAL_DIR="$CABAL_HOME"
-          : > _build/timing-phase7b2-8.tsv
-          T() { bootstrap/mhs/ci-time.sh run _build/timing-phase7b2-8.tsv "$@"; }
+          : > _build/timing-phase7b3-8.tsv
+          T() { bootstrap/mhs/ci-time.sh run _build/timing-phase7b3-8.tsv "$@"; }
 
           CABAL_BASE=(
             env
@@ -1504,9 +1721,13 @@ jobs:
             --ghc-options "-ghcversion-file=$GITHUB_WORKSPACE/rts/include/ghcversion.h"
           )
 
-          T phase7-ghc-lib-2 "Phase 7b2 — Stage 2 lib:ghc (part 2, resume)" -- \
-            "${CABAL_BASE[@]}" -j1 lib:ghc
-          T phase7-ghc-exes "Phase 7b2 — Stage 2 exe:ghc + exe:haddock" -- \
+          if [ -f "_build/stage2/.lib-ghc-done" ]; then
+            echo "lib:ghc already finished (Phase 7b1/7b2 marker present); skipping lib:ghc resume."
+          else
+            T phase7-ghc-lib-3 "Phase 7b3 — Stage 2 lib:ghc (resume)" -- \
+              "${CABAL_BASE[@]}" -j1 lib:ghc
+          fi
+          T phase7-ghc-exes "Phase 7b3 — Stage 2 exe:ghc + exe:haddock" -- \
             "${CABAL_BASE[@]}" "$CABAL_JOBS" exe:ghc exe:haddock
 
       # --- Phase 8: relocatable bindist + full timing summary ---------
@@ -1518,7 +1739,7 @@ jobs:
           HOST_PLAT="$("$S1/bin/ghc" --print-host-platform)"
           S2_STORE="$STORE/host/$HOST_PLAT"
           DIST="$GITHUB_WORKSPACE/_build/dist-stage2"
-          bootstrap/mhs/ci-time.sh run _build/timing-phase7b2-8.tsv \
+          bootstrap/mhs/ci-time.sh run _build/timing-phase7b3-8.tsv \
             phase8 "Phase 8 — Package relocatable Stage 2 bindist" -- \
             bash -c "set -euo pipefail
               rm -rf '$DIST'
@@ -1563,7 +1784,8 @@ jobs:
           bootstrap/mhs/ci-time.sh summary "MicroHs -> Stage 1 -> Stage 2 timings (${{ inputs.platform }})" \
             _build/timing-phase1-3.tsv _build/timing-phase4-5.tsv \
             _build/timing-phase6.tsv _build/timing-phase7a.tsv \
-            _build/timing-phase7b1.tsv _build/timing-phase7b2-8.tsv \
+            _build/timing-phase7b1.tsv _build/timing-phase7b2.tsv \
+            _build/timing-phase7b3-8.tsv \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Stage 2 bindist
@@ -1581,7 +1803,7 @@ jobs:
   # ------------------------------------------------------------------
   stage3:
     name: 'Phase 9 Stage 3 (-O1) GHC + bindist / ${{ inputs.platform }}'
-    needs: [phases-4-5, phase-7b2-8]
+    needs: [phases-4-5, phase-7b3-8]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 240
