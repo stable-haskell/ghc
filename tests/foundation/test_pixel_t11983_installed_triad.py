@@ -191,7 +191,7 @@ class OneShotInstalledTest(InstalledCompilerFixture):
         self._assert_jar(land / "Prog")
         run = self.run_jar(land / "Prog")
         self.assertEqual((run.returncode, run.stdout, run.stderr),
-                         (0, b"ok", b""), run.stderr[-1000:])
+                         (0, b"ok\n", b""), run.stderr[-1000:])
     def test_negative_installed_refusals_write_no_jar(self):
         cases = []
         land = self._stage("oneshot-makec")
