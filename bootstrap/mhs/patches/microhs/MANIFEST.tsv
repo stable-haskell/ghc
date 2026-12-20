@@ -40,7 +40,6 @@
 0040-cache-append-only-.code-sidecar-with-immediate-fno-c.patch	cache	cache: append-only .code sidecar with immediate -fno-code eviction
 0041-typecheck-avoid-repeated-global-table-work-per-modul.patch	-	typecheck: avoid repeated global-table work per module
 0042-tests-regression-coverage-for-B2-freshening-and-B3-z.patch	-	tests: regression coverage for B2 freshening and B3 zonking
-0043-Compile-scope-XNoImplicitPrelude-to-top-modules-only.patch	-	Compile: scope -XNoImplicitPrelude to top modules only
 0044-TypeCheck-make-conHeadApart-symmetric-for-rigid-vari.patch	-	TypeCheck: make conHeadApart symmetric for rigid variables
 0045-Deriving-restrict-via-Generically-routing-to-Semigro.patch	-	Deriving: restrict via Generically routing to Semigroup/Monoid
 0046-Lib-restore-primitive-Generic-instances.patch	-	Lib: restore primitive Generic instances
