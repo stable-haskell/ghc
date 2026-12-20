@@ -3706,12 +3706,53 @@ public final class Scheduler implements Waker {
       }
       target.state = FiberState.READY;
       enqueueLocked(target);
+      if (failure == null) {
+        // See Note [Safe I/O completion and the running fiber].
+        boundTurnForSafeIoWakeLocked(target);
+      }
       if (blocker instanceof Blocker b2) {
         b2.afterWake(target, token);
       }
       if (recordTrace) {
         trace.add("safeio-" + (failure != null ? "failed" : msg.result()) + " " + target.id);
       }
+    }
+  }
+
+  /**
+   * Note [Safe I/O completion and the running fiber]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Draining an inbox makes a waiter runnable, but a CPU-bound peer
+   * can still spend an entire quantum before giving it a turn. After
+   * validating the wait token and enqueueing the waiter, let the owner
+   * expire the peer's fuel. Dispatcher will yield on the usual explicit
+   * stack boundary. This neither transfers control here nor delivers an
+   * asynchronous exception. Never write another carrier's plain fuel
+   * field, or interfere with a bound or nested dispatch protocol.
+   * Called with RtsLock.LOCK held.
+   */
+  private void boundTurnForSafeIoWakeLocked(Fiber woken) {
+    int capId = woken.capId;
+    if (capId < 0 || capId >= caps.size()) {
+      return;
+    }
+    Capability c = caps.get(capId);
+    if (c.carrier != Thread.currentThread()) {
+      return;
+    }
+    Fiber running = c.dispatchingFiber;
+    if (running == null || running == woken) {
+      return;
+    }
+    if (running.scheduler != this
+        || running.capId != capId
+        || running.state != FiberState.RUNNING
+        || running.osBound
+        || !running.yieldToScheduler) {
+      return;
+    }
+    if (running.fuel > 0) {
+      running.fuel = 0;
     }
   }
 
