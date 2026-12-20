@@ -138,38 +138,8 @@ mhs_tool_waitpid(int pid, int *code)
   return 0;
 }
 
-/* MicroHs runtime handle layout (see src/runtime/bfile.c in MicroHs
- * 0.16.12.0): the method table starts the BFILE struct. A text-mode
- * handle carries the UTF-8 transducer layer on top of the raw file
- * layer; unwrapping one level reaches the FILE * holding the OS fd.
- */
-struct mhs_tool_bfile_mets {
-  int (*getb)(void *);
-  void (*ungetb)(int, void *);
-  void (*putb)(int, void *);
-  void (*flushb)(void *);
-  void (*closeb)(void *);
-  size_t (*readb)(uint8_t *, size_t, void *);
-  size_t (*writeb)(const uint8_t *, size_t, void *);
-  int (*isattyb)(void *);
-  int64_t (*filesizeb)(void *);
-};
-
-struct mhs_tool_bfile_file {
-  struct mhs_tool_bfile_mets mets;
-  FILE *file;
-};
-
-struct mhs_tool_bfile_utf8 {
-  struct mhs_tool_bfile_mets mets;
-  struct mhs_tool_bfile_mets *bfile;
-  int unget;
-  uint8_t pend[3];
-  int npend;
-};
-
-extern int getb_utf8(void *);
-extern int getb_file(void *);
+/* MicroHs >= 0.18.3.0 exports representation-independent bfile_fd(BFILE *). */
+extern int bfile_fd(void *p);
 
 /* Return the OS file descriptor for a MicroHs handle's BFILE pointer
  * (as passed to `withHandleAny`), or -1 when it cannot be determined.
@@ -177,27 +147,16 @@ extern int getb_file(void *);
 int
 mhs_tool_handle_fd(void *p)
 {
-  struct mhs_tool_bfile_mets *bp = (struct mhs_tool_bfile_mets *) p;
-  FILE *f;
-
-  if (bp == NULL) {
+  if (p == NULL) {
     errno = EINVAL;
     return -1;
   }
-  if (bp->getb == getb_utf8) {
-    struct mhs_tool_bfile_utf8 *u = (struct mhs_tool_bfile_utf8 *) bp;
-    bp = u->bfile;
-  }
-  if (bp == NULL || bp->getb != getb_file) {
+  int fd = bfile_fd(p);
+  if (fd < 0) {
     errno = ENOTSUP;
     return -1;
   }
-  f = ((struct mhs_tool_bfile_file *) bp)->file;
-  if (f == NULL) {
-    errno = EBADF;
-    return -1;
-  }
-  return fileno(f);
+  return fd;
 }
 
 /* Change the working directory. Returns 0 on success, -1 with errno
