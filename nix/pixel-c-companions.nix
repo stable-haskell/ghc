@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# sixteen, in this order: the T23034 ccall companion first, then the
+# seventeen, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
 # all.T order, then the two w314 headerful/headerless void->void
@@ -10,7 +10,8 @@
 # companion T16650a_c, then its sibling typed-pointer companion
 # UnliftedNewtypesByteArrayOffset_c, then the three headerless
 # anonymous pointer-identity companions T16650b_c, T16650c_c and
-# T16650d_c).  Inputs are only the flake-pinned
+# T16650d_c, then the headerless signed-void companion T1288_c).
+# Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -359,6 +360,38 @@ let
       };
       symbols = {
         "is_doubleton_homogenous" = "void**->uint8";
+      };
+    }
+    # w275: exact pinned input for ffi:T1288 (foreign import ccall
+    # "test" :: CInt -> IO (), the default-safe shape; the C definition
+    # is void test(int arg) over <stdio.h> only, headerless, Allman
+    # brace style).  Its shape is the existing legacy signed grammar
+    # (1..8 int8/int16/int32/int64 parameters, void result):
+    # ``int32->void`` -- no grammar widening and no new trust; the Abi
+    # probe for this headerless legacy shape includes the staged .c
+    # itself and binds the definition to ``void (*)(signed int)``.
+    # The runner's dynamic provisioner (run_upstream_runtests.py,
+    # checked_c_signature_for_c_source) derives no signature for the
+    # Allman spelling (its prototype regex admits ``;``/``{`` only on
+    # the same line), which is why this fixture needs the pinned row;
+    # pinned basenames win there, so the dynamic lane can never emit
+    # a duplicate for this .c.  The symbol name ``test`` also occurs
+    # in T22012_c above (``void->void``): selection is by plain .c
+    # basename, staged-byte hash and image sha256 -- never by symbol
+    # alone -- and stem/image/.c/digest are all distinct, so the
+    # shared name stays unambiguous (uniqueImages/uniqueCSources/
+    # uniqueSha256 contain no symbol-uniqueness rule).
+    # T1288_ghci_c.c (byte-identical pinned bytes under another
+    # basename, staged as a .o by the ghci way) is deliberately not
+    # declared: only the compile_and_run .c positional is provisioned.
+    {
+      imageStem = "T1288_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "T1288_c.c" = "d410f79d67f6b5fd8825427891e92f532a754c5588641873d9a95cd179083dc4";
+      };
+      symbols = {
+        "test" = "int32->void";
       };
     }
   ];

@@ -65,6 +65,9 @@ IDENTITY = [
 ]
 IDENTITY_SYMBOLS = {"is_doubleton_homogenous": "void**->uint8"}
 IDENTITY_DIR = "testsuite/tests/ffi/should_run"
+T1288_SOURCES = {"T1288_c.c": "d410f79d67f6b5fd8825427891e92f532a754c5588641873d9a95cd179083dc4"}
+T1288_SYMBOLS = {"test": "int32->void"}
+T1288_DIR = "testsuite/tests/ffi/should_run"
 SUFFIX = "-ghc-jvm-pixel-c-companions"
 
 
@@ -94,6 +97,7 @@ def validate(data: object, base: Path | None) -> dict:
     pins.append((T16650A_SOURCES, T16650A_SYMBOLS))
     pins.append((UNLIFTED_SOURCES, UNLIFTED_SYMBOLS))
     pins.extend((sources, IDENTITY_SYMBOLS) for _, sources in IDENTITY)
+    pins.append((T1288_SOURCES, T1288_SYMBOLS))
     for lib, (sources, symbols) in zip(data["libraries"], pins[:len(data["libraries"])], strict=True):
         if lib.get("sources") != sources or lib.get("symbols") != symbols:
             raise ValueError("changed pinned inputs")
@@ -294,11 +298,11 @@ class ManifestTest(unittest.TestCase):
     def test_positive_manifest_at_actual_nix_path(self):
         self.assertRegex(self.manifest.parent.name, r"^[0-9a-z]{32}-ghc-jvm-pixel-c-companions$")
         data = validate(json.loads(self.manifest.read_text()), self.manifest.parent)
-        self.assertEqual(len(data["libraries"]), 16)
-        # Regression (+): all 16 real image digests are distinct (a
+        self.assertEqual(len(data["libraries"]), 17)
+        # Regression (+): all 17 real image digests are distinct (a
         # Linux soname collapse of the pointer pair / identity trio
         # would fail here and at runtime duplicate-sha256 refusal).
-        self.assertEqual(len({lib["sha256"] for lib in data["libraries"]}), 16)
+        self.assertEqual(len({lib["sha256"] for lib in data["libraries"]}), 17)
         expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [
             (stem, {s: d}, {y: ",".join([t] * 10) + "->" + t}) for stem, s, d, y, t in PRIMFFI]
         expected.extend((stem, sources, symbols) for stem, _, sources, symbols in NULLARY)
@@ -306,6 +310,7 @@ class ManifestTest(unittest.TestCase):
         expected.append(("T16650a_c", T16650A_SOURCES, T16650A_SYMBOLS))
         expected.append(("UnliftedNewtypesByteArrayOffset_c", UNLIFTED_SOURCES, UNLIFTED_SYMBOLS))
         expected.extend((stem, sources, IDENTITY_SYMBOLS) for stem, sources in IDENTITY)
+        expected.append(("T1288_c", T1288_SOURCES, T1288_SYMBOLS))
         for lib, (stem, sources, symbols) in zip(data["libraries"], expected, strict=True):
             self.assertEqual(lib["sources"], sources)
             self.assertEqual(lib["symbols"], symbols)
@@ -325,6 +330,9 @@ class ManifestTest(unittest.TestCase):
             for name, digest in UNLIFTED_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / UNLIFTED_DIR / name), digest, name)
             for _, sources in IDENTITY:
                 for name, digest in sources.items(): self.assertEqual(sha256(Path(src_root) / IDENTITY_DIR / name), digest, name)
+
+            for name, digest in T1288_SOURCES.items():
+                self.assertEqual(sha256(Path(src_root) / T1288_DIR / name), digest, name)
 
     def test_negative_tampered_manifests_refused(self):
         good = json.loads(self.manifest.read_text())
@@ -394,6 +402,12 @@ class ManifestTest(unittest.TestCase):
         data = copy.deepcopy(good)  # duplicate image sha256 across the pair
         data["libraries"][12]["sha256"] = data["libraries"][11]["sha256"]
         cases.append(data)
+        # The same C symbol occurs in T22012 with a different arity.
+        for field, value in (("sources", {"T1288_c.c": "0" * 64}),
+                             ("symbols", {"test": "void->void"})):
+            data = copy.deepcopy(good)
+            data["libraries"][16][field] = value
+            cases.append(data)
         for index, (_, sources) in enumerate(IDENTITY, start=13):
             for filename in sources:
                 data = copy.deepcopy(good)

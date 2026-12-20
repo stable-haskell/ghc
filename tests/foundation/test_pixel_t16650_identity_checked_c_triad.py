@@ -120,9 +120,9 @@ class T16650IdentityTest(unittest.TestCase):
             with self.subTest(sig=sig):
                 self.assertEqual(CC.validate_signature(sig), sig)
         stems = re.findall(r'imageStem = "([^"]+)"', NIX)
-        self.assertEqual(stems[-3:], ["T16650b_c", "T16650c_c", "T16650d_c"])
+        self.assertEqual(stems[-4:-1], ["T16650b_c", "T16650c_c", "T16650d_c"])
         libs, _ = _libraries(stems)
-        self.assertEqual(len(libs), 16)
+        self.assertEqual(len(libs), 17)
         self.assertEqual(NIX.count('"%s" = "%s"' % (SYM, SIG)), 3)
     def test_negative_pointer_spellings_refused(self):
         for sig in ("void*->uint8", "void***->uint8", "uint8**->uint8",
