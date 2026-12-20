@@ -65,32 +65,36 @@ def wrap64(n):
     return ((n + 2**63) % 2**64) - 2**63
 
 
+# A pure Int result lets -O1 turn the loop parameter into Int# before
+# JVM lowering. Force the fold at the IO boundary, as in the Suite
+# client. This leaves the boxed accumulator and the strict exit join
+# that the optimization recognizes, without any extra compiler flags.
 CHAR_SRC = """{-# LANGUAGE BangPatterns #-}
 module Main where
 import Data.Char (ord)
 import Data.List (foldl')
 import System.Environment (getArgs)
 {-# NOINLINE digitFold #-}
-digitFold :: String -> Int
-digitFold xs = foldl' (\\acc c -> acc + (ord c - ord '0')) 0 xs
+digitFold :: String -> IO Int
+digitFold xs = pure $! foldl' (\\acc c -> acc + (ord c - ord '0')) 0 xs
 {-# NOINLINE revFold #-}
-revFold :: String -> Int
-revFold xs = foldl' (\\acc c -> (ord c - ord '0') + acc) 0 xs
+revFold :: String -> IO Int
+revFold xs = pure $! foldl' (\\acc c -> (ord c - ord '0') + acc) 0 xs
 {-# NOINLINE hashFold #-}
-hashFold :: String -> Int
-hashFold xs = foldl' (\\acc c -> acc * 31 + ord c) 0 xs
+hashFold :: String -> IO Int
+hashFold xs = pure $! foldl' (\\acc c -> acc * 31 + ord c) 0 xs
 {-# NOINLINE subFold #-}
-subFold :: String -> Int
-subFold xs = foldl' (\\acc c -> acc - ord c + 65) 0 xs
+subFold :: String -> IO Int
+subFold xs = pure $! foldl' (\\acc c -> acc - ord c + 65) 0 xs
 main :: IO ()
 main = do
   args <- getArgs
   case args of
     (mode : xs : _) -> case mode of
-      "digit" -> print (digitFold xs)
-      "rev" -> print (revFold xs)
-      "hash" -> print (hashFold xs)
-      "sub" -> print (subFold xs)
+      "digit" -> digitFold xs >>= print
+      "rev" -> revFold xs >>= print
+      "hash" -> hashFold xs >>= print
+      "sub" -> subFold xs >>= print
       _ -> putStrLn "usage-char"
     _ -> putStrLn "usage-char"
 """
@@ -100,23 +104,23 @@ module Main where
 import Data.List (foldl')
 import System.Environment (getArgs)
 {-# NOINLINE stepFold #-}
-stepFold :: [Int] -> Int
-stepFold xs = foldl' (\\acc x -> acc + x * 3 - 7) 0 xs
+stepFold :: [Int] -> IO Int
+stepFold xs = pure $! foldl' (\\acc x -> acc + x * 3 - 7) 0 xs
 {-# NOINLINE mulFold #-}
-mulFold :: [Int] -> Int
-mulFold xs = foldl' (\\acc x -> acc * 3 - x + 11) 0 xs
+mulFold :: [Int] -> IO Int
+mulFold xs = pure $! foldl' (\\acc x -> acc * 3 - x + 11) 0 xs
 {-# NOINLINE shareFold #-}
-shareFold :: [Int] -> Int
-shareFold xs = let ys = xs in stepFold ys + mulFold ys
+shareFold :: [Int] -> IO Int
+shareFold xs = (+) <$> stepFold xs <*> mulFold xs
 main :: IO ()
 main = do
   args <- getArgs
   case args of
     (mode : vs : _) -> case mode of
-      "step" -> print (stepFold (read vs))
-      "mul" -> print (mulFold (read vs))
-      "range" -> print (stepFold [1 .. read vs :: Int])
-      "shared" -> print (shareFold (read vs))
+      "step" -> stepFold (read vs) >>= print
+      "mul" -> mulFold (read vs) >>= print
+      "range" -> stepFold [1 .. read vs :: Int] >>= print
+      "shared" -> shareFold (read vs) >>= print
       _ -> putStrLn "usage-int"
     _ -> putStrLn "usage-int"
 """
