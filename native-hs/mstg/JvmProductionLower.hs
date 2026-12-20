@@ -6783,6 +6783,51 @@ showFastTrialOps operands = do
 -- case there is no LJoin entry. Resolve both applications in the same
 -- module and require the entire call shape again. Never rely on the
 -- generated names, or admit an imported or shadowed application.
+--
+-- The captured-invariant shape (the measured fused fold): the
+-- cons arm cases the accumulator, then one lifted prefix capture,
+-- then the element, each as a single @I#@ field, before pure
+-- @Int@ arithmetic.  Admission requires the scrutinized variable
+-- to be a prefix formal itself, every prefix formal to be that
+-- invariant or the exit callee, the exit to be that formal or the
+-- exact join proved above, and an @I#@ element.  Leaf fields
+-- (accumulator, invariant, element) may repeat in the arithmetic;
+-- every primop intermediate is consumed exactly once, so
+-- emission stays linear in the tree.  The invariant is read once
+-- on entry through the non-forcing 'Thunk.unwrapIfCon' and
+-- declines untouched unless it settles on the exact @I#@
+-- constructor: neither check forces, stores to a parameter, or
+-- reorders a demanded evaluation, because no demanded thunk is
+-- ever entered and the eager body still demands every value in
+-- its own order on every decline.  Spine, element and tail are
+-- likewise read only through 'unwrapIfCon', so a settled thunk
+-- spine or an updated tail thunk advances with no direct-Con
+-- requirement, while the original tail object -- never its
+-- unwrapped constructor -- is carried into the list slot,
+-- preserving the eager default rebinding's sharing.
+--
+-- The same invariant also arrives as a leading formal of a
+-- module worker once lambda lifting has run to a fixed point
+-- (@[invariant, list, accumulator]@, the self call passing the
+-- invariant formal back unchanged as its first actual and the
+-- @[]@ arm calling a one-argument module exit with the
+-- accumulator alone).  That shape is admitted only through the
+-- exact @mcTops@ row for the three-argument worker (and the
+-- exact one-argument exit row), with the invariant scrutinized
+-- variable a prefix formal itself and the recursive actual the
+-- very same @MVarArg@ of that formal -- never an alias, a field
+-- binder or a changed value -- so the entry-time read above
+-- stays the value every iteration would have reloaded, and the
+-- eager resume path (which never stores to the invariant slot)
+-- re-derives it identically.
+--
+-- The exit proof stays exact.  For a module worker the exit is
+-- the exact one-argument @mcTops@ row.  For a recursive worker
+-- the exit is either a prefix formal itself (the captured-local
+-- shape, where exit and invariant are the worker's saved
+-- captures) or a genuine @LJoin@ at a distinct label whose
+-- stored captures are precisely the worker's saved prefix
+-- captures.  No transitive capture resolution is admitted.
 strictFoldPlan :: MCtx -> LEnv -> WorkerOrigin -> CodeBind -> MstgExpr
                -> Maybe (GenM [COp])
 strictFoldPlan ctx env origin cb body = do
@@ -6800,64 +6845,136 @@ strictFoldPlan ctx env origin cb body = do
             && cbArity worker == length reps && cbWords worker == 0
             && cbRefs worker == length reps && cbRes worker == cbRes cb)
         pure (cbLabel worker)
-  (lab, savedCaps) <- case origin of
+  (lab, savedCaps, modInv) <- case origin of
     RecursiveLne -> do
       LJoin _ label caps ["lifted", "lifted"] <- lookup (locKey self) (cbJoinLocs cb)
-      pure (label, caps)
-    ModuleWorker -> do
-      label <- moduleLabel self ["lifted", "lifted"]
-      pure (label, [])
+      pure (label, caps, False)
+    ModuleWorker -> case moduleLabel self ["lifted", "lifted", "lifted"] of
+      -- Module worker whose leading formal is the captured
+      -- invariant itself (see the Note above): the prefix is
+      -- that one genuine formal, never a saved capture.
+      Just label -> pure (label, [], True)
+      Nothing -> do
+        label <- moduleLabel self ["lifted", "lifted"]
+        pure (label, [], False)
     LocalWorker -> Nothing
-  let (prefix, formals) = splitAt (length savedCaps) args
+  let (prefix, formals) = splitAt
+        (length savedCaps + (if modInv then 1 else 0)) args
   [xs, acc] <- pure formals
-  Monad.guard (lab == cbLabel cb && cbArity cb == 2 && cbWords cb == 0
-      && length prefix <= 1 && cbRefs cb == 2 + length prefix
+  Monad.guard (lab == cbLabel cb
+      && cbArity cb == length formals + (if modInv then length prefix else 0)
+      && cbWords cb == 0
+      && length prefix <= 2 && cbRefs cb == 2 + length prefix
       && all lifted prefix
-      && savedCaps == [(locKey (binderIdent b), "lifted") | b <- prefix])
+      && (modInv
+          || savedCaps == [(locKey (binderIdent b), "lifted") | b <- prefix]))
   LRParam listSlot <- param xs
   LRParam accSlot <- param acc
   MCase (MVar listId) listB (MAlgAlt listTy)
     [ MstgAlt (MDataAlt nil) [] (MApp exit [MVarArg saved])
-    , MstgAlt (MDataAlt cell) [hd, tl]
-        (MCase (MVar accId) accB (MAlgAlt intTy)
-          [MstgAlt (MDataAlt box) [a]
-            (MCase (MVar headId) headB (MAlgAlt elemTy)
-              [MstgAlt (MDataAlt elemCon) [x] step])])
+    , MstgAlt (MDataAlt cell) [hd, tl] consBody
     ] <- pure body
-  Monad.guard (all lifted [xs, acc, listB, hd, tl, accB, headB]
-      && listId == binderIdent xs && accId == binderIdent acc
-      && saved == accId && exit /= self && headId == binderIdent hd
-      && listTy == ty "List" && intTy == ty "Int"
-      && nil == showConsIdent { miName = "[]" } && cell == showConsIdent
-      && box == intBoxIdent && binderRepString a == Just "int")
-  exitLabel <- case origin of
-    RecursiveLne -> do
-      LJoin _ label caps ["lifted"] <- lookup (locKey exit) (cbJoinLocs cb)
-      Monad.guard (caps == savedCaps)
-      pure label
-    ModuleWorker -> moduleLabel exit ["lifted"]
-    LocalWorker -> Nothing
-  Monad.guard (exitLabel /= lab)
+  Monad.guard (all lifted [xs, acc, listB, hd, tl]
+      && listId == binderIdent xs && saved == binderIdent acc
+      && exit /= self && listTy == ty "List"
+      && nil == showConsIdent { miName = "[]" } && cell == showConsIdent)
+  -- Exact exit proof shared by both paths (see the Note above):
+  -- a same-module join whose stored captures are precisely this
+  -- worker's prefix captures, at a label distinct from the
+  -- worker's own; for a module worker, the exact one-argument
+  -- @mcTops@ row.  The invariant path additionally admits the
+  -- exit as a prefix formal itself.
+  let exitJoinOk = case origin of
+        RecursiveLne -> case lookup (locKey exit) (cbJoinLocs cb) of
+          Just (LJoin _ elabel ecaps ["lifted"]) ->
+            elabel /= lab && ecaps == savedCaps
+          _ -> False
+        ModuleWorker -> case moduleLabel exit ["lifted"] of
+          Just elabel -> elabel /= lab
+          Nothing -> False
+        LocalWorker -> False
   consIx <- exactCtorIndex ctx cell 2 ["lifted", "lifted"]
-  intIx <- exactCtorIndex ctx box 1 ["int"]
-  elemRep <- binderRepString x
-  Monad.guard ((elemCon == charBoxIdent && elemRep == "word" && elemTy == ty "Char")
-      || (elemCon == intBoxIdent && elemRep == "int" && elemTy == intTy))
-  elemIx <- exactCtorIndex ctx elemCon 1 [elemRep]
-  let scope = map fst savedCaps ++ map locKey (self : exit : map binderIdent [xs, acc, listB, hd, tl, accB, a, headB, x])
-  Monad.guard (length scope == Set.size (Set.fromList scope))
-  makeStep <- foldArithmetic self (binderIdent tl) listTy scope
-    [(binderIdent a, "int", \s _ -> [CLoadLong s]),
-     (binderIdent x, elemRep, \_ s -> [CLoadLong s])] step
-  pure (strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep)
+  case consBody of
+    -- Captured-invariant path: accumulator, invariant capture,
+    -- then element, each a single I# field (see the Note above).
+    MCase (MVar accId) accB (MAlgAlt accTy)
+      [MstgAlt (MDataAlt box) [a]
+        (MCase (MVar invId) invB (MAlgAlt invTy)
+          [MstgAlt (MDataAlt invBox) [i]
+            (MCase (MVar headId) headB (MAlgAlt elemTy)
+              [MstgAlt (MDataAlt elemCon) [x] step])])]
+      | accTy == ty "Int" && invTy == ty "Int" && elemTy == ty "Int"
+      , box == intBoxIdent && invBox == intBoxIdent
+      , elemCon == intBoxIdent
+      , all lifted [accB, invB, headB]
+      , accId == binderIdent acc && headId == binderIdent hd
+      , binderRepString a == Just "int"
+      , binderRepString i == Just "int"
+      , binderRepString x == Just "int" -> do
+        [invBinder] <- pure [b | b <- prefix, binderIdent b == invId]
+        Monad.guard (invId /= exit && locKey invId /= locKey exit
+          && (exitJoinOk
+              || locKey exit `elem` map (locKey . binderIdent) prefix)
+          && all (\b -> binderIdent b == invId
+                        || binderIdent b == exit) prefix)
+        LRParam invSlot <- param invBinder
+        intIx <- exactCtorIndex ctx box 1 ["int"]
+        elemIx <- exactCtorIndex ctx elemCon 1 ["int"]
+        let scope = map fst savedCaps
+              ++ [locKey (binderIdent invBinder) | modInv]
+              ++ [locKey self | locKey self `notElem` map fst savedCaps]
+              ++ [locKey exit | locKey exit `notElem` map fst savedCaps]
+              ++ map locKey (map binderIdent
+                   [xs, acc, listB, hd, tl, accB, a, invB, i, headB, x])
+        Monad.guard (length scope == Set.size (Set.fromList scope))
+        makeStep <- foldArithmetic self (binderIdent tl) listTy
+          (if modInv then [invId] else []) scope
+          [(binderIdent a, "int", True, \s _ _ -> [CLoadLong s]),
+           (binderIdent i, "int", True, \_ _ t -> [CLoadLong t]),
+           (binderIdent x, "int", True, \_ s _ -> [CLoadLong s])] step
+        pure (strictFoldLoopInv ctx lab listSlot accSlot invSlot
+                consIx intIx elemIx makeStep)
+    -- Original no-invariant path, exact previous admission: at
+    -- most one prefix capture (@cbRefs@ <= 3), a two-formal module
+    -- worker only (never the lifted invariant row), the exact
+    -- exit proof above, and every leaf consumed exactly once.
+    _ -> do
+      Monad.guard (not modInv && length prefix <= 1 && exitJoinOk)
+      MCase (MVar accId) accB (MAlgAlt intTy)
+        [MstgAlt (MDataAlt box) [a]
+          (MCase (MVar headId) headB (MAlgAlt elemTy)
+            [MstgAlt (MDataAlt elemCon) [x] step])] <- pure consBody
+      Monad.guard (all lifted [accB, headB]
+          && accId == binderIdent acc && intTy == ty "Int"
+          && headId == binderIdent hd && box == intBoxIdent
+          && binderRepString a == Just "int")
+      intIx <- exactCtorIndex ctx box 1 ["int"]
+      elemRep <- binderRepString x
+      Monad.guard ((elemCon == charBoxIdent && elemRep == "word" && elemTy == ty "Char")
+          || (elemCon == intBoxIdent && elemRep == "int" && elemTy == intTy))
+      elemIx <- exactCtorIndex ctx elemCon 1 [elemRep]
+      let scope = map fst savedCaps ++ map locKey (self : exit : map binderIdent [xs, acc, listB, hd, tl, accB, a, headB, x])
+      Monad.guard (length scope == Set.size (Set.fromList scope))
+      makeStep <- foldArithmetic self (binderIdent tl) listTy [] scope
+        [(binderIdent a, "int", False, \s _ _ -> [CLoadLong s]),
+         (binderIdent x, elemRep, False, \_ s _ -> [CLoadLong s])] step
+      pure (strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep)
 
--- | Consume each scalar and intermediate once. No boxed references or
--- captures enter the step, and expression size stays linear. Ordinary
--- lowering independently checks the complete worker, including its exit.
-foldArithmetic :: MstgIdent -> MstgIdent -> MstgIdent -> [LocKey]
-               -> [(MstgIdent, String, Int -> Int -> [COp])]
-               -> MstgExpr -> Maybe (Int -> Int -> [COp])
-foldArithmetic self tl listTy = walkArithmetic
+-- | Consume each primop intermediate once; leaf fields (the
+-- flagged repeatable terms: accumulator, captured invariant,
+-- element) may repeat, so no intermediate is ever inlined twice
+-- and expression size stays linear.  No boxed references enter
+-- the step.  Ordinary lowering independently checks the complete
+-- worker, including its exit.
+foldArithmetic :: MstgIdent -> MstgIdent -> MstgIdent -> [MstgIdent]
+               -> [LocKey]
+               -> [(MstgIdent, String, Bool, Int -> Int -> Int -> [COp])]
+               -> MstgExpr -> Maybe (Int -> Int -> Int -> [COp])
+-- The @[MstgIdent]@ is the exact leading actuals of the recursive
+-- tail call before the tail and reboxed accumulator: empty for a
+-- capture-carried invariant, or the one invariant formal itself
+-- for a module worker, which must recur as that very @MVarArg@.
+foldArithmetic self tl listTy selfPrefix = walkArithmetic
   where
     walkArithmetic scope terms expr = case expr of
       MCase (MOp (MPrimOp op) args [MstgRep "int"] Nothing) b
@@ -6872,32 +6989,45 @@ foldArithmetic self tl listTy = walkArithmetic
                                   ("andI#", CLAnd), ("orI#", CLOr), ("xorI#", CLXor)]
               (lhs, ts) <- takeOperand "int" left terms
               (rhs, ts') <- takeOperand "int" right ts
-              pure (\s t -> lhs s t ++ rhs s t ++ [instr], ts')
+              pure (\s t u -> lhs s t u ++ rhs s t u ++ [instr], ts')
             _ -> Nothing
           walkArithmetic (locKey (binderIdent b) : scope)
-            ((binderIdent b, "int", exprOps) : remaining) rest
+            ((binderIdent b, "int", False, exprOps) : remaining) rest
       MLet False [MstgBind tmp (MConRhs "current" con [arg] Nothing)]
           (MCase (MVar tailId) next (MAlgAlt nextTy)
-            [MstgAlt MDefaultAlt [] (MApp callee [MVarArg ys, MVarArg val])])
+            [MstgAlt MDefaultAlt [] (MApp callee callArgs)])
         | con == intBoxIdent && nextTy == listTy && tailId == tl
         , binderRepString tmp == Just "lifted" && binderRepString next == Just "lifted"
-        , callee == self && ys == binderIdent next && val == binderIdent tmp
-        , notElem (locKey ys) scope && notElem (locKey val) scope
-        , locKey ys /= locKey val -> do
-          (result, []) <- takeOperand "int" arg terms
+        , callee == self -> do
+          -- Exact recursive actuals: the proven leading prefix
+          -- (the invariant formal itself, unchanged, for a
+          -- module worker), then the tail binder and the reboxed
+          -- accumulator binder, in that order and nothing else.
+          (ys, val) <- case (selfPrefix, callArgs) of
+            ([], [MVarArg yv, MVarArg vv]) -> Just (yv, vv)
+            ([inv0], [MVarArg av, MVarArg yv, MVarArg vv])
+              | av == inv0 -> Just (yv, vv)
+            _ -> Nothing
+          Monad.guard (ys == binderIdent next && val == binderIdent tmp
+            && notElem (locKey ys) scope && notElem (locKey val) scope
+            && locKey ys /= locKey val)
+          (result, remaining) <- takeOperand "int" arg terms
+          -- Every primop intermediate must be consumed; only
+          -- repeatable leaf fields may remain.
+          Monad.guard (all (\(_, _, repeatable, _) -> repeatable) remaining)
           pure result
       _ -> Nothing
-    takeOperand rep (MVarArg v) terms = case break (\(k, _, _) -> k == v) terms of
-      (before, (_, actual, ops) : after) | rep == actual ->
-        Just (ops, before ++ after)
+    takeOperand rep (MVarArg v) terms = case break (\(k, _, _, _) -> k == v) terms of
+      (before, (_, actual, repeatable, ops) : after) | rep == actual ->
+        Just (ops, if repeatable then terms else before ++ after)
       _ -> Nothing
     takeOperand "int" (MLitArg lit@(NumberLit "int" _)) terms = do
       n <- prLitValue lit
-      pure (\_ _ -> [CPushLong n], terms)
+      pure (\_ _ _ -> [CPushLong n], terms)
     takeOperand _ (MLitArg _) _ = Nothing
 
 strictFoldLoop :: MCtx -> Int -> Int -> Int -> Int -> Int -> Int
-               -> (Int -> Int -> [COp]) -> GenM [COp]
+               -> (Int -> Int -> Int -> [COp]) -> GenM [COp]
 strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep = do
   eager <- freshLabel "sfEager"
   resume <- freshLabel "sfResume"
@@ -6926,7 +7056,73 @@ strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep = do
     ++ inspect listSlot "R2" consIx resume
     ++ listRef 0 ++ [CStoreRef hd] ++ inspect hd "W1" elemIx resume
     ++ listRef 1 ++ [CStoreRef tl, CLoadRef tl, CInstanceOf "ghcjvm/rts/Con", CIfEq resume]
-    ++ unbox hd ++ [CStoreLong val] ++ makeStep acc val
+    ++ unbox hd ++ [CStoreLong val] ++ makeStep acc val 0
+    ++ [ CStoreLong acc, CLoadRef 1 ] ++ loadCons ctx intIx
+    ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+       , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
+       , CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+       , CPushLong 1, CLSub, CPutField "ghcjvm/rts/Fiber" "fuel" "J"
+       , CLoadRef tl, CStoreRef listSlot, CPushInt 1, CStoreInt changed, CGoTo loop
+       , CLabel resume, CLoadInt changed, CIfEq eager ]
+    ++ loadCons ctx intIx
+    ++ [ CLoadLong acc, CInvokeStatic "ghcjvm/rts/Con" "boxIntW1"
+           "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Con$W1;"
+       , CStoreRef accSlot, CLabel eager ])
+
+-- | Captured-invariant sibling of 'strictFoldLoop' (see Note
+-- [Strict list-fold fast loop at join workers]): the invariant
+-- word is read once on entry, and spine, element and tail are
+-- read through the non-forcing 'Thunk.unwrapIfCon' into fresh
+-- locals (the original parameter and field objects are never
+-- stored to, and the original tail object is carried into the
+-- list slot).  Per-iteration @strictFoldReady@, charge and fuel
+-- semantics and the resume/eager exits match 'strictFoldLoop'.
+strictFoldLoopInv :: MCtx -> Int -> Int -> Int -> Int -> Int -> Int -> Int
+                  -> (Int -> Int -> Int -> [COp]) -> GenM [COp]
+strictFoldLoopInv ctx lab listSlot accSlot invSlot consIx intIx elemIx makeStep = do
+  eager <- freshLabel "sfEager"
+  resume <- freshLabel "sfResume"
+  entry <- freshLabel "bent"
+  loop <- if entry == selfEntryLabel lab then freshLabel "bent" else pure entry
+  acc <- freshSlot SLong
+  invV <- freshSlot SLong
+  val <- freshSlot SLong
+  changed <- freshSlot SInt
+  accCon <- freshSlot SRef
+  invCon <- freshSlot SRef
+  spineCon <- freshSlot SRef
+  elemCon <- freshSlot SRef
+  tailCon <- freshSlot SRef
+  hd <- freshSlot SRef
+  tl <- freshSlot SRef
+  let unwrapTo src dst =
+        [ CLoadRef src, CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
+            "(Ljava/lang/Object;)Ljava/lang/Object;"
+        , CStoreRef dst ]
+      inspectCon obj cls ix miss =
+        [ CLoadRef obj, CInstanceOf ("ghcjvm/rts/Con$" ++ cls), CIfEq miss
+        , CLoadRef obj, CCheckCast "ghcjvm/rts/Con"
+        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;" ]
+        ++ loadCons ctx ix ++ [CIfAcmpNe miss]
+      field obj i method desc =
+        [ CLoadRef obj, CCheckCast "ghcjvm/rts/Con", CPushInt i
+        , CInvokeVirtual "ghcjvm/rts/Con" method desc ]
+      listRef i = field spineCon i "ref" "(I)Ljava/lang/Object;"
+      unbox obj = field obj 0 "word" "(I)J"
+  pure (unwrapTo accSlot accCon ++ inspectCon accCon "W1" intIx eager
+    ++ unbox accCon ++ [CStoreLong acc]
+    ++ unwrapTo invSlot invCon ++ inspectCon invCon "W1" intIx eager
+    ++ unbox invCon ++ [CStoreLong invV, CPushInt 0, CStoreInt changed
+       , CLabel loop, CLoadRef 1
+       , CInvokeStatic "ghcjvm/rts/Thunk" "strictFoldReady" "(Lghcjvm/rts/Fiber;)Z"
+       , CIfEq resume]
+    ++ unwrapTo listSlot spineCon ++ inspectCon spineCon "R2" consIx resume
+    ++ listRef 0 ++ [CStoreRef hd]
+    ++ unwrapTo hd elemCon ++ inspectCon elemCon "W1" elemIx resume
+    ++ listRef 1 ++ [CStoreRef tl]
+    ++ unwrapTo tl tailCon
+    ++ [ CLoadRef tailCon, CInstanceOf "ghcjvm/rts/Con", CIfEq resume]
+    ++ unbox elemCon ++ [CStoreLong val] ++ makeStep acc val invV
     ++ [ CStoreLong acc, CLoadRef 1 ] ++ loadCons ctx intIx
     ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
        , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
