@@ -5935,6 +5935,18 @@ gbNameOf ctx cb = mcMod ctx ++ "." ++ Closure.escapeBase (miName (cbIdent cb))
 -- never quadratic re-speculation.  The sibling allocates
 -- nothing and touches no fiber bank, so an abort discards only
 -- Java-local speculation (INV-STACK-002\/003).
+--
+-- A nested self-call first tests one trivial returning arm of
+-- the top-level primitive case ('prBaseShape': a shallow
+-- scrutinee over formals\/captures\/literals and a literal or
+-- formal\/capture\/scrutinee result, classified from the
+-- binders alone).  The depth decline still precedes the test,
+-- and a hit executes exactly the one tick the child activation
+-- would have charged before returning its result inline; a
+-- miss takes the exact nested call above (which ticks in the
+-- child), so step, poll, fuel and abort accounting are
+-- unchanged on every path and no invocation is elided for a
+-- would-be base hit at exhausted depth.
 
 -- | Int\/word rep spellings admitted on the @$pureRec@ lanes:
 -- the word lane minus the FP bit patterns and @addr@ (a raw
@@ -6133,6 +6145,7 @@ data PrCfg = PrCfg
   , prFuelTmpC :: Int
   , prAbortLabC :: String
   , prLoopLabC :: String
+  , prBaseC :: Maybe PrBaseInfo
   } deriving (Eq, Show)
 
 -- | One word argument in a @$pureRec@ body: a parameter-slot
@@ -6149,6 +6162,161 @@ prArgOps _cfg env arg = case arg of
   MLitArg lit -> case prLitValue lit of
     Just n -> pure [CPushLong n]
     Nothing -> refuseGen "pureRec non-numeric word argument"
+
+-- | One word value of a shallow @$pureRec@ base arm, classified
+-- against the worker binders alone (never a spelling, constant
+-- or fixed position): a literal, the @i@-th formal (supplied by
+-- the call actual), a capture lane (its invariant word slot), or
+-- the case scrutinee value itself.
+data PrBaseVal
+  = PrBVLit Integer
+  | PrBVFormal Int
+  | PrBVCapture Int
+  | PrBVScrut
+  deriving (Eq, Show)
+
+-- | Shallow base scrutinee: one classified value, or a
+-- whitelisted primop over classified arguments (evaluated with
+-- the production 'primopOps' semantics at the call site).
+data PrBaseScrutE
+  = PrBESimple PrBaseVal
+  | PrBEPrim String [PrBaseVal]
+  deriving (Eq, Show)
+
+-- | Base-arm polarity: a literal arm fires on equality; the
+-- default arm fires exactly when no literal arm matches.
+data PrBaseCondE
+  = PrBCEq Integer
+  | PrBCNeAll [Integer]
+  deriving (Eq, Show)
+
+-- | A trivial returning base arm eligible for call-site
+-- inlining: its scrutinee, its condition, and its result value.
+data PrBaseInfo = PrBaseInfo PrBaseScrutE PrBaseCondE PrBaseVal
+  deriving (Eq, Show)
+
+prStripTicks :: MstgExpr -> MstgExpr
+prStripTicks (MTick _ inner) = prStripTicks inner
+prStripTicks (MChargeBytes _ inner) = prStripTicks inner
+prStripTicks expr = expr
+
+-- | Detect one trivial returning arm of the worker's top-level
+-- primitive case (see the note at 'prBaseShape' below).  The
+-- scrutinee must be a formal\/capture\/literal or a whitelisted
+-- primop over them; the arm body must be a literal or a variable
+-- resolving (alt binders, then the case binder, then the worker
+-- binders -- the 'prTailOps' shadowing order) to one of those
+-- sources or the scrutinee value.  Anything else is 'Nothing':
+-- the nested call keeps its exact current lowering.
+prBaseShape :: CodeBind -> MstgExpr -> Maybe PrBaseInfo
+prBaseShape cb body = case cbRhs cb of
+  MClosure _ _ccs _free args _rhsBody _treps _dead ->
+    let selfKey = locKey (cbIdent cb)
+        formalArity = cbArity cb
+        prefixLen = length args - formalArity
+        reps = cbArgReps cb
+        scopeVal i (binder, rep)
+          | locKey (binderIdent binder) == selfKey = Nothing
+          | i < prefixLen =
+              if prIntWordRep rep
+                then Just (PrBVCapture
+                      (length [() | r <- take i reps
+                                   , prIntWordRep r]))
+                else Nothing
+          | prIntWordRep rep = Just (PrBVFormal (i - prefixLen))
+          | otherwise = Nothing
+        argsScope =
+          [ (locKey (binderIdent binder), val)
+          | (i, binderRep) <- zip [0 ..] (zip args reps)
+          , let (binder, _) = binderRep
+          , Just val <- [scopeVal i binderRep] ]
+        scrutArg (MVarArg v) = lookup (locKey v) argsScope
+        scrutArg (MLitArg lit) = PrBVLit <$> prLitValue lit
+        scrutExp expr = case prStripTicks expr of
+          MVar v -> PrBESimple <$> lookup (locKey v) argsScope
+          MLit lit -> PrBESimple . PrBVLit <$> prLitValue lit
+          MOp (MPrimOp name) sargs sreps _
+            | name `elem` prPrimops
+            , prSingleIntRep (map repSpelling sreps)
+            , primopArity name == Just (length sargs)
+            -> PrBEPrim name <$> mapM scrutArg sargs
+          _ -> Nothing
+    in if prefixLen < 0 || length reps /= length args
+       then Nothing
+       else case prStripTicks body of
+         MCase scrut binder (MPrimAlt trep) alts
+           | prIntWordRep (repSpelling trep)
+           , prBinderIntRep binder -> do
+               se <- scrutExp scrut
+               (lits, mdef) <- prAltsShape alts
+               let trivialResult bs bd =
+                     case prStripTicks bd of
+                       MLit lit -> PrBVLit <$> prLitValue lit
+                       MVar v ->
+                         let scoped =
+                               [ (locKey (binderIdent b), PrBVScrut)
+                               | b <- bs ]
+                               ++ [ (locKey (binderIdent binder)
+                                   , PrBVScrut) ]
+                               ++ argsScope
+                         in lookup (locKey v) scoped
+                       _ -> Nothing
+                   -- First occurrence wins, exactly as the
+                   -- sibling's sequential arm tests dispatch:
+                   -- a later duplicate literal never fires, so
+                   -- it cannot supply the inlined arm even when
+                   -- an earlier arm with the same value is not
+                   -- trivial.
+                   litTriv = [ (n, res)
+                             | (n, bs, bd) <-
+                                 nubOnKey (\(n, _, _) -> n) lits
+                             , Just res <- [trivialResult bs bd] ]
+               case litTriv of
+                 ((n, res) : _) ->
+                   Just (PrBaseInfo se (PrBCEq n) res)
+                 [] -> case mdef of
+                   Just (bs, bd) ->
+                     (\res -> PrBaseInfo se
+                       (PrBCNeAll [n | (n, _, _) <- lits]) res)
+                       <$> trivialResult bs bd
+                   Nothing -> Nothing
+         _ -> Nothing
+  _ -> Nothing
+
+-- | One classified base value at a call site: formal actuals
+-- ride the caller's own word arguments (pure loads), captures
+-- reload their invariant slots (never the caller's environment,
+-- so a shadowing local cannot be read), literals push.
+prBaseArgOps :: PrCfg -> LEnv -> [MstgArg] -> PrBaseVal -> GenM [COp]
+prBaseArgOps cfg env args val = case val of
+  PrBVLit n -> pure [CPushLong n]
+  PrBVFormal i
+    | i < 0 -> refuseGen "pureRec base formal index out of range"
+    | otherwise -> case drop i args of
+        (actual : _) -> prArgOps cfg env actual
+        [] -> refuseGen "pureRec base formal index out of range"
+  PrBVCapture lane -> pure [CLoadLong (wParamSlot lane)]
+  PrBVScrut -> refuseGen "pureRec base scrutinee value"
+
+-- | A classified base value, additionally admitting the
+-- scrutinee temporary for an arm returning the case value.
+prBaseValOps :: PrCfg -> LEnv -> [MstgArg] -> Int -> PrBaseVal
+             -> GenM [COp]
+prBaseValOps cfg env args scrutTmp val = case val of
+  PrBVScrut -> pure [CLoadLong scrutTmp]
+  _ -> prBaseArgOps cfg env args val
+
+-- | The base scrutinee at a call site, under the exact
+-- production primop semantics ('lowerClosurePrimop' core:
+-- operand postfixes, then 'primopOps').
+prBaseScrutOps :: PrCfg -> LEnv -> [MstgArg] -> PrBaseScrutE
+               -> GenM [COp]
+prBaseScrutOps cfg env args scrut = case scrut of
+  PrBESimple val -> prBaseArgOps cfg env args val
+  PrBEPrim name vals -> do
+    argOps <- mapM (prBaseArgOps cfg env args) vals
+    primopOps name
+      (concat (zipWith (operandPostfix name) [0 ..] argOps))
 
 -- | A nested (value-position) saturated self-call: depth check,
 -- invoke with @depth - 1@ over the shared abort cell, abort
@@ -6167,15 +6335,52 @@ prNestedOps _ctx cfg env args
       rtemp <- freshSlot SLong
       let capOps = concatMap (\i -> [CLoadLong (wParamSlot i)])
                      [0 .. prPrefixC cfg - 1]
-      pure ([ CLoadInt (prDepthC cfg), CIfLe (prAbortLabC cfg)
-            , CLoadRef 0, CLoadRef 1 ]
-          ++ capOps ++ concat argOps
-          ++ [ CLoadInt (prDepthC cfg), CI2L, CPushLong 1, CLSub, CL2I
-             , CLoadRef (prAbortC cfg)
-             , CInvokeVirtual (prOwnerC cfg) (prNameC cfg) (prDescC cfg)
-             , CStoreLong rtemp
-             , CLoadRef (prAbortC cfg), CPushInt 0, CALoadI
-             , CIfNe (prAbortLabC cfg), CLoadLong rtemp ])
+          depthOps = [CLoadInt (prDepthC cfg), CIfLe (prAbortLabC cfg)]
+          callRest = capOps ++ concat argOps
+            ++ [ CLoadInt (prDepthC cfg), CI2L, CPushLong 1, CLSub, CL2I
+               , CLoadRef (prAbortC cfg)
+               , CInvokeVirtual (prOwnerC cfg) (prNameC cfg) (prDescC cfg)
+               , CStoreLong rtemp
+               , CLoadRef (prAbortC cfg), CPushInt 0, CALoadI
+               , CIfNe (prAbortLabC cfg) ]
+      case prBaseC cfg of
+        Nothing -> pure (depthOps ++ [CLoadRef 0, CLoadRef 1] ++ callRest
+          ++ [CLoadLong rtemp])
+        -- A trivial base hit avoids the child invocation only:
+        -- the depth decline still precedes any trial (even a
+        -- would-be base hit), the hit path executes exactly the
+        -- one tick the child activation would have charged
+        -- (step cap, 4096 polls, fuel, abort/cooldown -- no
+        -- elided or extra charge, no second tick on a miss,
+        -- whose exact nested call below ticks in the child),
+        -- Note [pureRec base rejoin stack discipline]: both
+        -- rejoin edges reach @lJoin@ at an EMPTY stack, because
+        -- @enterLabel@ refuses any label entered with a nonempty
+        -- stack ("nonempty stack at label").  The hit edge stores
+        -- its result into @rtemp@ before the goto; the miss edge
+        -- keeps the call result already stored in @rtemp@ by
+        -- 'callRest' and falls through the abort check with
+        -- nothing pushed.  The single @CLoadLong rtemp@ after
+        -- @CLabel lJoin@ materializes the one long result.  (The
+        -- 'Nothing' path above has no label, so it reloads from
+        -- @rtemp@ immediately after the abort check.)
+        Just (PrBaseInfo scrutE cond resVal) -> do
+          scrutTmp <- freshSlot SLong
+          lMiss <- freshLabel "prbm"
+          lJoin <- freshLabel "prbj"
+          scrutOps <- prBaseScrutOps cfg env args scrutE
+          tick <- prTickOps cfg
+          resOps <- prBaseValOps cfg env args scrutTmp resVal
+          let condOps = case cond of
+                PrBCEq n ->
+                  [CLoadLong scrutTmp, CPushLong n, CLCmp, CIfNe lMiss]
+                PrBCNeAll ns -> concatMap
+                  (\n -> [CLoadLong scrutTmp, CPushLong n, CLCmp
+                         , CIfEq lMiss]) ns
+          pure (depthOps ++ scrutOps ++ [CStoreLong scrutTmp]
+            ++ condOps ++ tick ++ resOps
+            ++ [CStoreLong rtemp, CGoTo lJoin, CLabel lMiss, CLoadRef 0, CLoadRef 1]
+            ++ callRest ++ [CLabel lJoin, CLoadLong rtemp])
 
 -- | A self-tail call in a @$pureRec@ body: snapshot the actuals
 -- into temporaries, commit them to the formal parameter slots
@@ -6322,6 +6527,7 @@ genPureRec ctx cb body
             , prFuelTmpC = -1
             , prAbortLabC = abortLab
             , prLoopLabC = loopLab
+            , prBaseC = prBaseShape cb body
             }
           env0 = paramEnv ctx cb
       (rawOps, kinds) <- withBodyGen (pureRecBase nw) (do
