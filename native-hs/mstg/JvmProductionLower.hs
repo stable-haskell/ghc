@@ -15940,9 +15940,26 @@ lowerConValue ctx env con args = do
         _ -> do
           wordsArr <- buildArray wordOps True
           refsArr <- buildArray refOps False
-          pure (loadCons ctx idx ++ wordsArr ++ refsArr
-            ++ [CInvokeStatic "ghcjvm/rts/Con" "make"
-                  "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;"])
+          -- Note [Trusted ConN lane adoption]: 'buildArray' arrays are
+          -- fresh, filled exactly once, held only in their monotonic
+          -- fresh slots, and their sole escape is this call, so for
+          -- shapes 'Con.make' would dispatch to @ConN@ anyway the
+          -- defensive @ConN@ clones are dead copies (profiled
+          -- @Object.clone@ at @Con$ConN.<init>@ from generated
+          -- @Con.make@ callers on Temurin and Graal). Those shapes
+          -- ride @Con.ofTrustedArrays@, which adopts the arrays and
+          -- keeps @make@'s post-construction registration; every
+          -- flat shape (incl. the registering two-word @StaticPtr@)
+          -- keeps @Con.make@ unchanged. The lane counts are static
+          -- here, so the @Shape.N@ predicate is exact.
+          let trustedFactory
+                | connShape nw nr =
+                    [CInvokeStatic "ghcjvm/rts/Con" "ofTrustedArrays"
+                      "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con$ConN;"]
+                | otherwise =
+                    [CInvokeStatic "ghcjvm/rts/Con" "make"
+                      "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;"]
+          pure (loadCons ctx idx ++ wordsArr ++ refsArr ++ trustedFactory)
   case (nw, nr) of
     (0, 0) -> rawOps
     _ -> do
@@ -15978,6 +15995,19 @@ lowerConValue ctx env con args = do
       GenM (\st -> Right
         (newArr ++ concatMap storeOne (zip [0..] elemOps)
           ++ [CLoadRef arrSlot], st))
+    -- Exact @Con.Shape.N@ predicate (see Note [Trusted ConN lane
+    -- adoption]): every flat shape in @Con.shape@ is excluded, so
+    -- only counts 'Con.make' would build as @ConN@ adopt fresh lanes.
+    connShape :: Int -> Int -> Bool
+    connShape nw nr = not (flatShape nw nr)
+    flatShape :: Int -> Int -> Bool
+    flatShape nw nr =
+      (nw == 0 && nr == 0)
+        || (nr == 0 && nw >= 1 && nw <= 4)
+        || (nw == 0 && nr >= 1 && nr <= 8)
+        || (nw == 1 && nr >= 1 && nr <= 4)
+        || (nw == 2 && nr >= 1 && nr <= 3)
+        || (nw == 3 && nr == 1)
     -- Canonical @I#@\/@C#@ box seam (mirrors the Java compiler's
     -- @canonicalBoxSeam@: exact @ghc-internal:GHC.Internal.Types@
     -- identity, namespace @d@, and exactly the pinned single field
