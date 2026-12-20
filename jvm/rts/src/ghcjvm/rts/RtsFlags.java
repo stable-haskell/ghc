@@ -269,6 +269,14 @@ public final class RtsFlags {
       super("REFUSED: RtsFlags bad size in " + tok);
       diagnostic = allocRangeDiagnostic(tok);
     }
+
+    /** Range refusal with the caller's enforced bounds (pinned
+     *  {@code decodeSize} {@code size outside allowed range} line). */
+    BadSize(String tok, long min, long max) {
+      super("REFUSED: RtsFlags bad size in " + tok);
+      diagnostic = "error in RTS option " + tok
+          + ": size outside allowed range (" + min + " - " + max + ")";
+    }
   }
 
   /*
@@ -1285,21 +1293,47 @@ public final class RtsFlags {
     }
   }
 
+  /*
+   * Note [Explicit initial stack size range]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Pinned case 'k' decodes -k/-ki via decodeSize(flag, offset,
+   * sizeof(W_), HS_WORD_MAX): an explicit size below one word (8
+   * bytes, including a bare -k/-ki whose decodeSize value is 0)
+   * refuses with the pinned outside-range diagnostic. This JVM
+   * additionally caps the explicit request at 16 MiB, bounding the
+   * per-fiber eager dual-array allocation that consumes
+   * initialStkBytes(). The guard fires before assignment, so a
+   * refusal leaves the prior value (0 = absent) untouched. -K, -kc
+   * and -kb are not guarded here and keep their prior behaviour.
+   */
+  private static final long INITIAL_STK_MIN_BYTES = 8L;
+  private static final long INITIAL_STK_MAX_BYTES = 16_777_216L;
+
+  private static long decodeInitialStkSize(String s, String tok) {
+    if (s.isEmpty()) {
+      throw new BadSize(tok, INITIAL_STK_MIN_BYTES, INITIAL_STK_MAX_BYTES);
+    }
+    long size = decodeSize(s, tok);
+    if (size < INITIAL_STK_MIN_BYTES || size > INITIAL_STK_MAX_BYTES) {
+      throw new BadSize(tok, INITIAL_STK_MIN_BYTES, INITIAL_STK_MAX_BYTES);
+    }
+    return size;
+  }
+
   /** W299: pinned stack-size family {@code -k/-ki/-kc/-kb<size>}. */
   private static void applyStkSize(String tok) {
     String rest = tok.substring(2);
     if (!rest.isEmpty() && (rest.charAt(0) == 'c' || rest.charAt(0) == 'b'
         || rest.charAt(0) == 'i')) {
-      long size = decodeSize(rest.substring(1), tok);
       if (rest.charAt(0) == 'c') {
-        stkChunkBytes = size;
+        stkChunkBytes = decodeSize(rest.substring(1), tok);
       } else if (rest.charAt(0) == 'b') {
-        stkChunkBufferBytes = size;
+        stkChunkBufferBytes = decodeSize(rest.substring(1), tok);
       } else {
-        initialStkBytes = size;
+        initialStkBytes = decodeInitialStkSize(rest.substring(1), tok);
       }
     } else {
-      initialStkBytes = decodeSize(rest, tok);
+      initialStkBytes = decodeInitialStkSize(rest, tok);
     }
   }
 

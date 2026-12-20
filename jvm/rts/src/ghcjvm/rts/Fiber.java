@@ -801,7 +801,7 @@ public final class Fiber implements Stack {
   void installTrustedBanks(long[] banksW, Object[] banksR) {
     this.ws = banksW;
     this.rs = banksR;
-    this.allocatedStackSlots = 2L * INITIAL_BANK_SLOTS;
+    this.allocatedStackSlots = (long) banksW.length + (long) banksR.length;
     if (limitDisabledForTest) {
       maxW = banksW.length;
       maxR = banksR.length;
@@ -811,19 +811,8 @@ public final class Fiber implements Stack {
     }
   }
 
-  /**
-   * W289: allocate fresh default banks on a bankless scheduled fiber
-   * (pool-miss leg of {@link #newPooledScheduledFiber}). Sizing is exactly
-   * the {@link #newScheduledFiber} shape — {@code min(max(64,
-   * INITIAL_BANK_SLOTS), stackLimit)} slots per lane, JVM-zeroed — so a
-   * miss allocates the same banks the pre-W289 factory allocated, and a
-   * hit allocates none.
-   */
-  private void mountFreshDefaultBanks() {
-    // W290: the pre-W289 shape was min(max(64, 64), stackLimit); the
-    // inner max is the identity on INITIAL_BANK_SLOTS, so the pool-miss
-    // leg computes the same clamped size with one less operation.
-    int init = Math.min(INITIAL_BANK_SLOTS, stackLimit);
+  /** Install fresh initial banks on a bankless scheduled fiber or carrier. */
+  void mountFreshInitialBanks(int init) {
     this.ws = new long[init];
     this.rs = new Object[init];
     this.allocatedStackSlots = 2L * init;
@@ -1766,6 +1755,22 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Note [Initial stack banks on scheduled fibers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * RtsFlags validates the eager byte request before starting the scheduler.
+   * Divide the requested 64-bit words over the two equally sized banks.
+   * Round an odd word up to a complete pair so the reservation covers the
+   * request. The default 128 words fit exactly in our 64-slot minimum.
+   * The hard limit wins even when smaller. The flag reports the requested
+   * size, independently of the physical banks and their later growth.
+   */
+  static int scheduledInitialSlots(int stackLimit) {
+    long words = RtsFlags.initialStkBytes() / Long.BYTES;
+    int slots = (int) ((words + 1) / 2);
+    return Math.min(stackLimit, Math.max(INITIAL_BANK_SLOTS, slots));
+  }
+
+  /**
    * Scheduled-fiber allocator (W14-2): the fiber starts <em>unmounted</em>
    * ({@code w}/{@code r} are the shared zero-length {@link #UNMOUNTED_W} /
    * {@link #UNMOUNTED_R}) with zero call-scratch bytes allocated. The
@@ -1773,10 +1778,11 @@ public final class Fiber implements Stack {
    * the overflow banks); {@link Dispatcher#run} mounts the owning
    * capability's scratch and restores the live prefix before executing.
    * Used by {@link Scheduler} fork/root/finalizer paths; never by direct
-   * unit tests.
+   * unit tests. Initial banks carry the {@code -k}/{@code -ki}
+   * reservation from {@link #scheduledInitialSlots(int)}.
    */
   static Fiber newScheduledFiber(long fuel, int stackLimit, boolean checking) {
-    return new Fiber(fuel, stackLimit, checking, INITIAL_BANK_SLOTS, true);
+    return new Fiber(fuel, stackLimit, checking, scheduledInitialSlots(stackLimit), true);
   }
 
   /**
@@ -1791,16 +1797,22 @@ public final class Fiber implements Stack {
     // W289 (See Note [W289 Spawn Bookkeeping Budget] in StackBankPool):
     // build bankless, then let the pool install a scrubbed pair in place.
     // A hit allocates zero bank arrays and no BankPair record; a miss
-    // allocates the same fresh default banks newScheduledFiber allocated.
+    // allocates banks sized as in newScheduledFiber.
     Fiber f = new Fiber(fuel, stackLimit, checking, true);
+    // The bank pool retains only INITIAL_BANK_SLOTS pairs, so it backs
+    // exactly the default-sized scheduled shape. An explicit -k/-ki
+    // reservation above that size (or a limit below it) allocates fresh
+    // sized banks instead of silently shrinking to the pooled shape;
+    // with no flag the pool leg is identical to before.
+    int initialSlots = scheduledInitialSlots(stackLimit);
     if (owner != null
-        && stackLimit >= INITIAL_BANK_SLOTS
+        && initialSlots == INITIAL_BANK_SLOTS
         && cap >= 0
         && cap < owner.caps.size()
         && owner.caps.get(cap).bankPool.acquireInto(f)) {
       return f;
     }
-    f.mountFreshDefaultBanks();
+    f.mountFreshInitialBanks(initialSlots);
     return f;
   }
 
@@ -1811,7 +1823,7 @@ public final class Fiber implements Stack {
    * from the pool (or freshly, on a miss) before publication. Never
    * escapes unmounted-bankless: the factory mounts banks on both legs
    * before returning, and {@link #installPooledBanks} /
-   * {@link #mountFreshDefaultBanks} are the only installs. Fuel/stack
+   * {@link #mountFreshInitialBanks(int)} are the only installs. Fuel/stack
    * validation is identical to every other constructor.
    */
   private Fiber(long fuel, int stackLimit, boolean checking, boolean bankless) {

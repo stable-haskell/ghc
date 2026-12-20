@@ -2035,12 +2035,21 @@ public final class Scheduler implements Waker {
         Fiber shell = caps.get(cap).carrierPool.acquire(parent.stackLimit());
         if (shell != null) {
           shell.resetForCarrierReuse();
-          StackBankPool.BankPair banks = caps.get(cap).bankPool.acquire();
-          if (banks != null) {
-            shell.mountPooledBanks(banks.ws(), banks.rs());
+          // See Note [Initial stack banks on scheduled fibers] in Fiber.
+          int initialSlots = Fiber.scheduledInitialSlots(parent.stackLimit());
+          if (initialSlots == Fiber.INITIAL_BANK_SLOTS) {
+            StackBankPool.BankPair banks = caps.get(cap).bankPool.acquire();
+            if (banks != null) {
+              shell.mountPooledBanks(banks.ws(), banks.rs());
+            } else {
+              shell.mountPooledBanks(
+                  new long[Fiber.INITIAL_BANK_SLOTS], new Object[Fiber.INITIAL_BANK_SLOTS]);
+            }
           } else {
-            shell.mountPooledBanks(
-                new long[Fiber.INITIAL_BANK_SLOTS], new Object[Fiber.INITIAL_BANK_SLOTS]);
+            // The bank pool retains only default-sized pairs, so a larger
+            // explicit reservation (or a sub-default limit) mounts fresh
+            // sized banks on the recycled shell instead of shrinking it.
+            shell.mountFreshInitialBanks(initialSlots);
           }
           f = shell;
           recycledCarrier = true;

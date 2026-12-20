@@ -70,6 +70,10 @@ counter reset in the dispatcher on each allocation-limit trip;
 pinned ``decodeSize`` attached form only, bytes in
 ``[BLOCK_SIZE, HS_INT_MAX]`` rounded down to a 4096-byte block);
 repeated ``-B`` tokens set ``-Dghcjvm.rts.ringBell=true`` once.
+On the production packaged route only, a well-shaped
+``-k<size>``/``-ki<size>`` initial-stack token is forwarded to
+JarMain as a real flag (see ``_INITIAL_STACK_RE``); every other
+route keeps refusing it.
 ``-N2`` is
 acknowledged (SMP is inherent to the scheduler) and dropped, as are
 the GC tuning hints
@@ -78,8 +82,8 @@ owns collection, so they carry no observable semantics here. The consumed bracke
 reaches the program, so ``getArgs`` parity with the oracle holds. Every
 other effective RTS control -- heap-census flags (no ``.hp`` writer on
 this target), heap limits (``-M``), statistics (``-t``/``-s``/``-S``/
-``-T``), scheduler hints (``-C``), chunk requests (``-k``), malformed
-``-K``, unknown ``-p...`` tokens, other ``-N`` shapes, stray
+``-T``), scheduler hints (``-C``), chunk controls (``-kc``/``-kb``),
+malformed ``-K``, unknown ``-p...`` tokens, other ``-N`` shapes, stray
 tokens, and eventlog controls (``-l<styles>``, no ``.eventlog``
 writer) -- are refused, never silently removed or presented to
 getArgs as if they had taken effect. GHCRTS tokens translate
@@ -878,9 +882,11 @@ HEAP_CENSUS_RTS = frozenset({
 # these shapes are acknowledged and dropped exactly like ``-N2``.
 # Anything the test could observe stays refused: RTS statistics
 # (``-T``/``-t``/``-s``/``-S``), heap census (no ``.hp`` writer),
-# caps (``-M``), scheduler hints (``-C``), and chunk requests
-# (``-k``). The one observable stack control, ``-K<size>``, is
-# honored via ``-Dghcjvm.rts.stackLimit`` (see ``_K_SIZE_RE``).
+# caps (``-M``), scheduler hints (``-C``), and chunk controls
+# (``-kc``/``-kb``). The observable stack controls are ``-K<size>``
+# via ``-Dghcjvm.rts.stackLimit`` (see ``_K_SIZE_RE``) and, on the
+# production packaged route only, ``-k``/``-ki`` forwarded verbatim
+# to JarMain (see ``_INITIAL_STACK_RE``).
 _GC_GENERATIONS_RE = re.compile(r"-G[0-9]+")
 _GC_ALLOC_AREA_RE = re.compile(r"-A[0-9]+[tTgGmMkKwWbB]?")
 
@@ -899,6 +905,24 @@ _K_MULT = {None: 1, "B": 1, "b": 1, "K": 1024, "k": 1024,
            "G": 1024 ** 3, "g": 1024 ** 3,
            "T": 1024 ** 4, "t": 1024 ** 4}
 _K_MAX_SLOTS = 2 ** 31 - 1
+
+
+# Initial-stack grammar forwarded to JarMain on the production
+# packaged route only (``keep_rts_terminator``): pinned
+# ``-k<size>``/``-ki<size>`` with the JarMain ``RtsFlags.decodeSize``
+# shape -- decimal digits plus one optional ``w/W/k/K/m/M/g/G``
+# unit. The wrapper converts nothing (no int(), no range check):
+# the token rides verbatim as its own closed ``+RTS ... -RTS``
+# bracket, and JarMain's parser owns both the digit grammar and
+# the [8, 16 MiB] initial-byte range, refusing out-of-range or
+# overflowing sizes fail-closed there. Non-matching ``-k*`` shapes
+# (bare ``-k``/``-ki``, chunk controls ``-kc``/``-kb``, junk
+# suffixes, negatives, fractions) never match and keep the refusal
+# below on every route, production included. GHCRTS ``-k``/``-ki``
+# on production is acknowledged and dropped here instead: the
+# variable reaches JarMain untouched in the child env and is parsed
+# env-before-argv there, so a command-line ``-k`` still wins.
+_INITIAL_STACK_RE = re.compile(r"-k(?:i)?[0-9]+[wWkKmMgG]?")
 
 
 def _k_flag_slots(flag: str) -> int:
@@ -1096,6 +1120,7 @@ def _h_usage_error(flag: str) -> RtsUsageError | None:
 
 def translate_rts_args(args: Sequence[str], *,
                        keep_rts_terminator: bool = False,
+                       initial_stack_env_lane: bool = False,
                        ) -> tuple[list[str], list[str]]:
     """Map ``+RTS ... -RTS`` profiling controls onto JVM launch options.
 
@@ -1109,7 +1134,14 @@ def translate_rts_args(args: Sequence[str], *,
     (``_XQ_SIZE_RE``; decoded bytes in ``[4096, 2**63 - 1]`` rounded
     down to a 4096-byte block, exactly the pinned
     ``decodeSize(..., BLOCK_SIZE, HS_INT_MAX) / BLOCK_SIZE`` grace;
-    at most one ``-xq`` per invocation). Repeated ``-B`` tokens set
+    at most one ``-xq`` per invocation). On the production route
+    (``keep_rts_terminator``) a well-shaped ``-k<size>``/
+    ``-ki<size>`` token is instead re-emitted verbatim as its own
+    closed bracket for JarMain's parser (see ``_INITIAL_STACK_RE``);
+    repeated tokens forward in order and JarMain applies the last.
+    With ``initial_stack_env_lane`` (production GHCRTS) a matching
+    token is acknowledged and dropped, because JarMain parses the
+    inherited variable itself. Repeated ``-B`` tokens set
     the GC bell once. ``-N2``
     is acknowledged-and-dropped (SMP is inherent to the scheduler), as
     are the GC tuning hints ``-G<n>``/``-A<size>`` (HotSpot owns
@@ -1118,7 +1150,8 @@ def translate_rts_args(args: Sequence[str], *,
     ``getArgs`` parity with the oracle (which strips ``+RTS``) holds.
     Anything else effective inside a bracket -- heap-census flags,
     heap limits (``-M``), statistics (``-t``/``-s``/``-S``/``-T``),
-    scheduler hints (``-C``), chunk requests (``-k``), malformed
+    scheduler hints (``-C``), chunk controls (``-kc``/``-kb``), any
+    ``-k``/``-ki`` off the production packaged route, malformed
     ``-K`` (``-K-1``, ``-Kfoo``, duplicate ``-K``), legacy ``-K0``,
     unknown ``-p...`` tokens, other ``-N`` shapes, or stray tokens,
     and eventlog controls (``-l``/``-l<styles>`` such as ``-ls``: no
@@ -1243,6 +1276,23 @@ def translate_rts_args(args: Sequence[str], *,
                     raise usage
                 raise Refused(f"effective {r} control is unsupported "
                               "by the packaged runtime")
+            elif _INITIAL_STACK_RE.fullmatch(r) is not None \
+                    and keep_rts_terminator:
+                # Production packaged route only: forward the real
+                # flag, closed, at this token's position, so JarMain
+                # parses it in pinned order (launch properties, then
+                # GHCRTS, then argv) and a retained --RTS later in
+                # prog_args still terminates parsing for good. The
+                # synthetic close keeps EOF/`--`-terminated brackets
+                # safe. No size conversion happens here.
+                prog_args.extend(("+RTS", r, "-RTS"))
+            elif _INITIAL_STACK_RE.fullmatch(r) is not None \
+                    and initial_stack_env_lane:
+                # Production GHCRTS: JarMain parses the inherited
+                # variable itself (env before argv), so acknowledge
+                # the token here and emit nothing -- no property, no
+                # escaped bracket, env untouched.
+                continue
             elif (r == "-k" or r.startswith("-k")
                     or r == "-C" or r.startswith("-C")
                     or r.startswith("-M")
@@ -1299,8 +1349,15 @@ def translate_rts_args(args: Sequence[str], *,
 # oracle the guest still observes it via ``getEnvironment``.
 
 
-def translate_ghcrts_args(env: Mapping[str, str]) -> list[str]:
-    """Map GHCRTS tokens onto JVM launch options (see Note above)."""
+def translate_ghcrts_args(env: Mapping[str, str], *,
+                          production: bool = False) -> list[str]:
+    """Map GHCRTS tokens onto JVM launch options (see Note above).
+
+    On production, a well-shaped ``-k``/``-ki`` token is acknowledged
+    without an option: the variable itself reaches JarMain, whose
+    parser owns it (see ``_INITIAL_STACK_RE``). Malformed shapes
+    still refuse here, and every ``-k`` shape refuses off production.
+    """
     raw = env.get("GHCRTS", "")
     if not isinstance(raw, str) or not raw.strip():
         return []
@@ -1308,7 +1365,8 @@ def translate_ghcrts_args(env: Mapping[str, str]) -> list[str]:
     if any(tok in ("+RTS", "-RTS", "--RTS", "--") for tok in tokens):
         raise Refused("GHCRTS bracket markers are unsupported "
                       "by the packaged runtime; refusing")
-    opts, prog_args = translate_rts_args(["+RTS", *tokens, "-RTS"])
+    opts, prog_args = translate_rts_args(
+        ["+RTS", *tokens, "-RTS"], initial_stack_env_lane=production)
     if prog_args:
         raise Refused("GHCRTS tokens escaped their bracket; refusing")
     return opts
@@ -1353,11 +1411,10 @@ def _rts_opts_for_invocation(env: Mapping[str, str],
         return [], list(program_args)
     if baked_policy not in (None, "all"):
         raise Refused(f"unknown baked rtsopts policy {baked_policy!r}; refusing")
-    ghcrts_opts = translate_ghcrts_args(env)
+    production = env.get(BACKEND_DRIVER_ENV, "") == BACKEND_DRIVER_EXE_GHC
+    ghcrts_opts = translate_ghcrts_args(env, production=production)
     cmdline_opts, rest = translate_rts_args(
-        program_args,
-        keep_rts_terminator=(
-            env.get(BACKEND_DRIVER_ENV, "") == BACKEND_DRIVER_EXE_GHC))
+        program_args, keep_rts_terminator=production)
     return _merge_rts_opts(ghcrts_opts, cmdline_opts), rest
 
 
