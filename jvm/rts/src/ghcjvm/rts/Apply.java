@@ -55,6 +55,28 @@ public final class Apply {
   }
 
   /**
+   * Non-parking twin of {@link #drainGateOpen} for callers inside a
+   * {@code ByteArray} fast epoch, whose region must never block (the
+   * epoch lifecycle drains it before taking the pin monitor; a lock
+   * taken inside could strand the region). Identical field legs; the
+   * lock-backed pending-async probe ({@code mayHavePendingAsync},
+   * which synchronizes on {@code RtsLock.LOCK} via
+   * {@code Fiber.hasPendingAsync}) is replaced by the raw
+   * {@code noAsyncThrow} flag: {@code true} proves the queue empty
+   * without the lock, {@code false} fails closed so the exact eager
+   * body rechecks with the lock outside the epoch.
+   */
+  static boolean drainGateOpenNoLock(Fiber f) {
+    return FAST_RUNTIME
+        && !f.checking
+        && !f.deliveringAsync
+        && !f.allocLimitEnabled
+        && !f.skipAsyncPoll
+        && f.deferredAsync == null
+        && RtsSwitchPoints.noAsyncThrowRaw();
+  }
+
+  /**
    * Wave 34AJ: gates for the speculative compiled-{@code $direct} entry
    * probes ({@link #directGuard} and its seven {@code tryDirect*} callers),
    * minus the {@code FAST_RUNTIME} packaging flag. The same

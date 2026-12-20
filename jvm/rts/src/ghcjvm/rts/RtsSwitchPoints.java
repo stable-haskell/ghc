@@ -562,6 +562,18 @@ public final class RtsSwitchPoints {
   }
 
   /**
+   * Raw-volatile {@code noAsyncThrow} read for non-parking probes
+   * (see {@link Apply#drainGateOpenNoLock}): {@code true} proves no
+   * async request can be queued (the flag flips before every queue
+   * mutation), so the lock-backed probe can be skipped entirely;
+   * {@code false} means that probe would be owed and a non-parking
+   * caller must fail closed instead of taking {@code RtsLock.LOCK}.
+   */
+  static boolean noAsyncThrowRaw() {
+    return noAsyncThrow;
+  }
+
+  /**
    * True while the single-fiber unbounded fast path holds: the dedicated
    * flag is still set <em>and</em> both composed speculations still hold.
    * The flag itself is invalidated eagerly at every composing transition

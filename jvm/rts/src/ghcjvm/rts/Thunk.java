@@ -5917,6 +5917,26 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * Non-parking twin of {@link #directForceGateClosed} for callers
+   * inside a {@code ByteArray} fast epoch (see
+   * {@link Apply#drainGateOpenNoLock}): the full gate is hoisted
+   * before the epoch is entered, and inside only lock-free legs are
+   * re-read per element -- the causal-tracking and direct-force
+   * call-site flags (mutable-call-site reads; the direct-force leg
+   * short-circuits on {@code !FAST_RUNTIME} before its
+   * property-backed lane, which the hoisted full gate has already
+   * declined on) and the fuel leg, which the bounded-tail debits
+   * move. Closing here fails closed exactly like the full gate.
+   */
+  static boolean directForceGateClosedNoLock(Fiber f) {
+    return CausalJfrTelemetry.isEnabledFast()
+        || !FAST_RUNTIME
+        || !directThunkForceEnabled()
+        || !Apply.drainGateOpenNoLock(f)
+        || f.fuel <= 2;
+  }
+
+  /**
    * Note [Strict Fold Ready Gate]: per-iteration gate for the generated
    * strict-list-fold loop (see the peer emission site in the compiler).
    * The caller re-checks this predicate before every iteration and

@@ -5791,13 +5791,30 @@ emitBody ctx origin cb = do
                    Just trialOps -> trialOps
                    Nothing -> pure []
             else pure []
+          -- See Note [Finite guarded counted byte-store strip]:
+          -- the @byteStoreStripPlan@ gate prepends the same
+          -- speculative trial prefix (one
+          -- @ByteArrayOps.writeWord8Strip@ call; the index slot is
+          -- committed on any non-decline status, a post-store refusal
+          -- bails through the exact wide-self @applyWordVoid@ handoff,
+          -- and a pre-store/cap stop resumes the eager body) to the
+          -- untouched eager ops.  Admission requires the wide-self
+          -- configuration (the measured fill worker is a recursive
+          -- localPap worker, so no origin exclusion applies here).
+          -- The size-fallback replay clears @prOk@, which disables
+          -- this prefix exactly like the other trials.
+          bsTrial <- if prOk
+            then case byteStoreStripPlan ctx env cb body of
+                   Just trialOps -> trialOps
+                   Nothing -> pure []
+            else pure []
           eager <- if elig
             then withCurrentBlock (label, nw, nr, True)
                    (withWideSelf (wideSelfCfg cb)
                      (lowerBodyTail ctx env cb body))
             else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
-          pure (((trial ++ showTrial) ++ sfTrial) ++ eager, (mpr0, loopCons0)))
+          pure ((((trial ++ showTrial) ++ sfTrial) ++ bsTrial) ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
         -- re-zeroes the same slots except for proven invariant
@@ -5848,11 +5865,16 @@ emitBody ctx origin cb = do
                 isStrictFoldInvoke (CInvokeStatic o n _)
                   = o == "ghcjvm/rts/Thunk" && n == "strictFoldReady"
                 isStrictFoldInvoke _ = False
+            hasByteStrip = any isByteStripInvoke ops0
+              where
+                isByteStripInvoke (CInvokeStatic o n _)
+                  = o == "ghcjvm/rts/ByteArrayOps" && n == "writeWord8Strip"
+                isByteStripInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
                     else ops0
         pure (ops, kinds
-          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold, mpr)
+          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold || hasByteStrip, mpr)
   (ops, kinds, mpr) <- GenM (\st0 ->
     case runGenM (lowerOnce eligible prEligible) st0 of
     Left why -> Left why
@@ -6898,6 +6920,212 @@ strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx makeStep = do
     ++ [ CLoadLong acc, CInvokeStatic "ghcjvm/rts/Con" "boxIntW1"
            "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Con$W1;"
        , CStoreRef accSlot, CLabel eager ])
+
+-- Note [Finite guarded counted byte-store strip]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One counted fill worker shape (the verified production capture:
+-- bound case @>=# i bound@ with exit at literal 1, boxed seed case
+-- on @I#@, then the post-exit-join term of Note [Inlining an exit
+-- join in an evaluated-Con arm] -- @t = i + seed@,
+-- @r = t `remInt#` d@, @ds = r == 0 ? 0 : r + (t < 0 ? -(t<0) &amp; d : 0)@,
+-- one @writeWord8Array#@ at @i@, tail back to the same worker at
+-- @i + 1@ -- with the divisor read from the tree, never a named
+-- constant) additionally prepends one speculative
+-- @ByteArrayOps.writeWord8Strip@ trial to its exact eager
+-- @$direct@ ops.  The trial runs a finite chunk of the span inside
+-- one RTS epoch with the exact per-element eager gates (pre-store
+-- evaluated-Con legs and post-store bounded-tail legs, the final
+-- element included; see 'ByteArrayOps.writeWord8Strip'): status 0
+-- declines before any store or gate and falls through untouched;
+-- status 1 (span complete) and status 3 (pre-store refusal or
+-- chunk cap before the next store) commit the returned next index
+-- to the index parameter slot and fall through, so the eager body
+-- resumes at exactly the first unstored element (or at its bound
+-- check when the span completed); status 2 (a post-store gate
+-- refused) commits the index and bails through the exact wide-self
+-- handoff the eager tail emits (@applyWordVoid@ on the self Pap
+-- lane with the committed index), never resuming the loop head.
+-- Admission is the whole worker tree: every primop, literal
+-- (positive divisor, mask, zero, one), binder rep, variable
+-- identity, the exact ordered recursive arguments, the wide-self
+-- configuration and slot kind above are matched, no binder on
+-- either arm path shadows the index, bound, array, seed, self,
+-- seed-field or token keys, the outer bound-case and seed-case
+-- binders likewise carry no live key, and any deviation keeps the exact
+-- pre-existing block.  Generation is speculative in the
+-- same way as the strict-fold prefix, and the @emitBody@
+-- size-fallback replay (which clears the trial gate) reproduces
+-- the exact guest body when the widened method would exceed a
+-- @u2@ limit.
+
+-- | Exact-shape gate and trial emission for the byte-store strip
+-- (see the Note above).  The seed arm is matched both verbatim and
+-- after 'inlineExitJoinBody', the same post-join term the
+-- evaluated-Con hit lowers.
+byteStoreStripPlan :: MCtx -> LEnv -> CodeBind -> MstgExpr
+                   -> Maybe (GenM [COp])
+byteStoreStripPlan _ctx env cb body = do
+  let intTy = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
+                "t" "Int" Nothing Nothing
+      tupCon = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
+                "d" "(##)" Nothing Nothing
+      voidId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim")
+                "v" "void#" Nothing Nothing
+      selfId = cbIdent cb
+  MCase (MOp (MPrimOp ">=#") [MVarArg idxId, MVarArg boundId]
+              [MstgRep "int"] Nothing)
+      lwB (MPrimAlt (MstgRep "int"))
+      [ MstgAlt MDefaultAlt [] seedCase
+      , MstgAlt (MLitAlt oneLit) [] _exitBody ] <- pure body
+  Monad.guard (prLitValue oneLit == Just 1
+    && binderRepString lwB == Just "int")
+  MCase (MVar seedId) wildB (MAlgAlt ty)
+      [MstgAlt (MDataAlt con) [yB] armBody] <- pure seedCase
+  Monad.guard (ty == intTy && con == intBoxIdent
+    && binderRepString yB == Just "int")
+  let yId = binderIdent yB
+  hitBody <- case inlineExitJoinBody armBody of
+    Just inlined -> Just inlined
+    Nothing -> Just armBody
+  (divisor, arrId) <- byteStripHit idxId boundId seedId yId selfId tupCon voidId
+    [locKey (binderIdent lwB), locKey (binderIdent wildB)] hitBody
+  LWParam idxSlot <- lookup (locKey idxId) (leLocs env)
+  LWParam boundSlot <- lookup (locKey boundId) (leLocs env)
+  LRParam arrSlot <- lookup (locKey arrId) (leLocs env)
+  LRParam seedSlot <- lookup (locKey seedId) (leLocs env)
+  -- Capture guard over both outer scopes: the bound-case binder
+  -- (@lwB@) scopes over the whole seed arm and the seed-case binder
+  -- (@wildB@) scopes over the field arm, so either one carrying a
+  -- live key (index, bound, seed, array, self, seed field or token)
+  -- would capture the matched uses the trial replays from the outer
+  -- slots; the live keys themselves must also be pairwise distinct.
+  let liveKeys = map locKey [idxId, boundId, arrId, seedId, selfId, yId, voidId]
+  Monad.guard (length liveKeys == Set.size (Set.fromList liveKeys)
+    && locKey (binderIdent lwB) `notElem` liveKeys
+    && locKey (binderIdent wildB) `notElem` liveKeys)
+  -- The post-store bail needs the exact wide-self lane: the proved
+  -- self Pap slot, formal lanes exactly [word, void], and the word
+  -- formal slot exactly the loop index slot the trial commits.
+  cfg <- wideSelfCfg cb
+  Monad.guard (wsFormalLanesC cfg == [HoW, HoV]
+    && wsFormalWordSlotsC cfg == [idxSlot])
+  pure (byteStripTrialOps idxSlot boundSlot arrSlot seedSlot
+    (wsSelfSlotC cfg) divisor)
+
+-- | Emit the speculative strip trial (see the Note above): allocate
+-- the one-cell out array, call the strip over the parameter slots,
+-- then dispatch on its status exactly: 0 declines (fall through
+-- untouched), 1/3 commit the next index and fall through to the
+-- eager body at the first unstored element, and 2 (post-store gate
+-- refused) commits the index and bails through the exact wide-self
+-- @applyWordVoid@ handoff on the self Pap lane.
+byteStripTrialOps :: Int -> Int -> Int -> Int -> Int -> Integer -> GenM [COp]
+byteStripTrialOps idxSlot boundSlot arrSlot seedSlot selfSlot divisor = do
+  outSlot <- freshSlot SRef
+  statusSlot <- freshSlot SLong
+  done <- freshLabel "bsdone"
+  post <- freshLabel "bspost"
+  let commitIdx = [CLoadRef outSlot, CCheckCast "[J", CPushInt 0, CALoadW, CStoreLong idxSlot]
+  pure ([ CPushInt 1, CNewLongArray, CStoreRef outSlot
+        , CLoadRef 1, CLoadRef arrSlot, CLoadRef seedSlot
+        , CLoadLong idxSlot, CLoadLong boundSlot
+        , CPushLong divisor, CLoadRef outSlot
+        , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "writeWord8Strip"
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;JJJ[J)J"
+        , CStoreLong statusSlot
+        , CLoadLong statusSlot, CPushLong 0, CLCmp, CIfEq done
+        , CLoadLong statusSlot, CPushLong 2, CLCmp, CIfEq post
+        ]
+        ++ commitIdx ++ [CGoTo done, CLabel post]
+        ++ commitIdx
+        ++ [ CLoadRef 1, CLoadRef selfSlot, CLoadLong idxSlot
+           , CInvokeStatic "ghcjvm/rts/Apply" "applyWordVoid"
+               "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+           , CIReturn, CLabel done ])
+
+-- | Match the post-join per-element term (see the Note above),
+-- returning the divisor and the array carrier identity.  Every
+-- variable use is by exact key; every literal is by value.
+byteStripHit :: MstgIdent -> MstgIdent -> MstgIdent -> MstgIdent
+             -> MstgIdent -> MstgIdent -> MstgIdent -> [LocKey] -> MstgExpr
+             -> Maybe (Integer, MstgIdent)
+byteStripHit idxId boundId seedId yId selfId tupCon voidId outerKeys expr = do
+  let intB b = binderRepString b == Just "int"
+      litVal = prLitValue
+      convArm vId e = do
+        MCase (MOp (MPrimOp "int2Word#") [MVarArg v1] [MstgRep "word"] Nothing)
+            wB (MPrimAlt (MstgRep "word")) [MstgAlt MDefaultAlt [] w8E] <- pure e
+        Monad.guard (v1 == vId && binderRepString wB == Just "word")
+        MCase (MOp (MPrimOp "wordToWord8#") [MVarArg v2] [MstgRep "word8"] Nothing)
+            b8B (MPrimAlt (MstgRep "word8")) [MstgAlt MDefaultAlt [] wrE] <- pure w8E
+        Monad.guard (v2 == binderIdent wB && binderRepString b8B == Just "word8")
+        MCase (MOp (MPrimOp "writeWord8Array#")
+              [MVarArg arr1, MVarArg ix1, MVarArg val1, MVarArg vd1] [] Nothing)
+            sB (MMultiAlt 0) [MstgAlt (MDataAlt con) [] nxtE] <- pure wrE
+        Monad.guard (con == tupCon && ix1 == idxId && val1 == binderIdent b8B
+          && vd1 == voidId && null (binderReps sB))
+        MCase (MOp (MPrimOp "+#") [MVarArg i2, MLitArg one] [MstgRep "int"] Nothing)
+            nxtB (MPrimAlt (MstgRep "int"))
+            [MstgAlt MDefaultAlt [] (MApp callee args)] <- pure nxtE
+        -- Exact ordered recursive arguments [next, void#] on the exact
+        -- self identity: membership would also admit swapped, surplus
+        -- or shadowed actuals the committed-index bail cannot replay.
+        Monad.guard (i2 == idxId && litVal one == Just 1 && intB nxtB
+          && callee == selfId
+          && args == [MVarArg (binderIdent nxtB), MVarArg vd1])
+        pure (arr1, map (locKey . binderIdent) [wB, b8B, sB, nxtB])
+  MCase (MOp (MPrimOp "+#") [MVarArg a1, MVarArg a2] [MstgRep "int"] Nothing)
+      xB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] remE] <- pure expr
+  Monad.guard (a1 == idxId && a2 == yId && intB xB)
+  let xId = binderIdent xB
+  MCase (MOp (MPrimOp "remInt#") [MVarArg r1, MLitArg dLit] [MstgRep "int"] Nothing)
+      rB (MPrimAlt (MstgRep "int"))
+      [ MstgAlt MDefaultAlt [] negE
+      , MstgAlt (MLitAlt zLit) [] zeroE ] <- pure remE
+  Monad.guard (r1 == xId && intB rB && litVal zLit == Just 0)
+  divisor <- litVal dLit
+  -- Positive divisors only: the matched adjust shape is the Euclidean
+  -- mod term for a positive literal divisor.
+  Monad.guard (divisor > 0)
+  MCase (MOp (MPrimOp "<#") [MVarArg l1, MLitArg l2] [MstgRep "int"] Nothing)
+      aB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] and1E] <- pure negE
+  Monad.guard (l1 == xId && litVal l2 == Just 0 && intB aB)
+  MCase (MOp (MPrimOp "andI#") [MVarArg l3, MLitArg l4] [MstgRep "int"] Nothing)
+      bB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] minusE] <- pure and1E
+  Monad.guard (l3 == binderIdent aB && litVal l4 == Just 1 && intB bB)
+  MCase (MOp (MPrimOp "-#") [MLitArg l5, MVarArg l6] [MstgRep "int"] Nothing)
+      cB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] andDE] <- pure minusE
+  Monad.guard (litVal l5 == Just 0 && l6 == binderIdent bB && intB cB)
+  MCase (MOp (MPrimOp "andI#") [MVarArg l7, MLitArg l8] [MstgRep "int"] Nothing)
+      dB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] addE] <- pure andDE
+  Monad.guard (l7 == binderIdent cB && litVal l8 == Just divisor && intB dB)
+  MCase (MOp (MPrimOp "+#") [MVarArg l9, MVarArg l10] [MstgRep "int"] Nothing)
+      eB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] dsE] <- pure addE
+  Monad.guard (l9 == binderIdent rB && l10 == binderIdent dB && intB eB)
+  MCase (MVar eId) dsB (MPrimAlt (MstgRep "int"))
+      [MstgAlt MDefaultAlt [] convE] <- pure dsE
+  Monad.guard (eId == binderIdent eB && intB dsB)
+  (arrId, convKeys) <- convArm (binderIdent dsB) convE
+  MCase (MLit z2) ds2B (MPrimAlt (MstgRep "int"))
+      [MstgAlt MDefaultAlt [] conv2E] <- pure zeroE
+  Monad.guard (litVal z2 == Just 0 && intB ds2B)
+  (arrId2, conv2Keys) <- convArm (binderIdent ds2B) conv2E
+  Monad.guard (arrId == arrId2)
+  -- No lexical shadow on either arm path: no intermediate binder may
+  -- carry the index, bound, seed, seed-field, array, self or token
+  -- key, nor either outer case-binder key (@outerKeys@, threaded from
+  -- 'byteStoreStripPlan'), and the binders along one path are pairwise
+  -- distinct (the join body is copied into both arms, so cross-arm
+  -- duplicates are disjoint).
+  let mainKeys = map (locKey . binderIdent) [xB, rB, aB, bB, cB, dB, eB, dsB]
+        ++ convKeys
+      zeroKeys = map (locKey . binderIdent) [xB, rB, ds2B] ++ conv2Keys
+      forbidden = map locKey [idxId, boundId, seedId, yId, selfId, voidId, arrId]
+        ++ outerKeys
+      pathOk ks = length ks == Set.size (Set.fromList ks)
+        && all (`notElem` forbidden) ks
+  Monad.guard (pathOk mainKeys && pathOk zeroKeys)
+  pure (divisor, arrId)
 
 -- | Syntactic free variables (by key), with bound keys removed.
 --

@@ -622,6 +622,82 @@ public final class ByteArrayOps {
     asBA(ba).writeInt8(checkSize(i), (byte) v);
   }
 
+  /**
+   * Finite guarded counted byte-store strip: the per-element body
+   * {@code writeWord8Array#(ba, i, wordToWord8#(int2Word#(ds)))} with
+   * {@code t = i + seed}, {@code r = t `remInt#` divisor} (truncated) and
+   * {@code ds = r == 0 ? 0 : r + (t < 0 ? (-1 &amp; divisor) : 0)}, for
+   * {@code i} in {@code [lo, hi)}, run as one epoch-bracketed loop instead
+   * of one dispatcher bounce per element.
+   *
+   * <p>Returns 0 (decline: no store, no gate consumed, {@code out}
+   * untouched; the caller falls through to the untouched eager body),
+   * 1 (completed every store through {@code hi - 1}, every gate granted;
+   * {@code out[0] = hi}), 2 (a post-store bounded-tail gate refused
+   * after a store; {@code out[0]} is the next index after the last
+   * completed store, so the caller commits it and bails exactly like
+   * the eager wide-self bail -- {@code applyWordVoid(self, next)} --
+   * never resuming the loop head, whose prefix lacks the post-store
+   * legs), or 3 (stopped before storing {@code out[0]}: a pre-store
+   * evaluated-Con leg refused at {@code out[0] > lo}, or the finite
+   * chunk cap was reached with every granted store complete; the
+   * caller commits it and resumes the eager body there, which re-pays
+   * the read-only pre-store legs for that element and owns its exact
+   * force/bounce -- no element is stored twice or skipped, and no
+   * charged grant is paid twice). Every element pays the exact eager
+   * gates: the pre-store evaluated-Con legs (raised, debug stepping,
+   * poll word, direct-force gate) and, after its store, the bounded-tail
+   * legs (fuel &gt; 1, checking, poll word, raised, delivering, alloc
+   * limit, debug stepping, then {@code tryEnterBoundedTail}), including
+   * the final element -- no grant is skipped or minted. Stores are
+   * exact-width single-byte segment stores inside one fast epoch
+   * (released in {@code finally} on every path, including gate refusal
+   * and decline); no whole-word {@code words[]} read-modify-write is
+   * used, and nothing inside the epoch blocks: the section itself
+   * lives in {@code ByteArray.writeWord8StripChunk} (the segment view
+   * never escapes that class), the full direct-force gate is hoisted
+   * before entry, the per-element pre-store recheck is the lock-free
+   * {@code directForceGateClosedNoLock} twin (fail-closed when the
+   * lock-backed pending-async probe would be owed), the length is the
+   * owner's in-epoch-immutable length word, and the chunk cap bounds
+   * the section even against a concurrent pin/shrink drain.
+   * Only a positive divisor is admitted: the adjust formula is the
+   * Euclidean {@code mod} shape only for {@code divisor > 0}. Any
+   * other doubt -- null arguments, non-positive divisor, empty or
+   * inverted span, span outside the logical length, frozen or pinned
+   * storage, a dead epoch guard, or a seed carrier that is not already
+   * an evaluated {@code I#} Con (never forced here) -- declines with
+   * status 0 before any store or gate, so the eager body reproduces
+   * its exact fault, force, or bounce. The span is finite by
+   * construction ({@code hi}, the chunk cap) and by fuel/tail-budget
+   * consumption, so no Java frame ever recurses (INV-STACK-001/004).
+   */
+  public static long writeWord8Strip(
+      Fiber f, Object ba, Object seedCarrier, long lo, long hi, long divisor,
+      long[] out) {
+    if (f == null || !(ba instanceof ByteArray a) || seedCarrier == null
+        || out == null || out.length < 1 || divisor <= 0L
+        || lo < 0L || hi <= lo || a.isFrozen()) {
+      return 0L;
+    }
+    Object seedRaw = Thunk.unwrapIfCon(seedCarrier);
+    if (!(seedRaw instanceof Con.W1 seed) || seed.info == null
+        || !seed.info.isIntLikeCon) {
+      return 0L;
+    }
+    long seedWord = seed.word(0);
+    // The full direct-force gate (including its lock-backed
+    // pending-async probe) is hoisted before the epoch: nothing that
+    // can park runs inside the epoch section, which re-reads only
+    // lock-free legs per element (ByteArray.writeWord8StripChunk).
+    // A closed gate here declines exactly like the first element's
+    // pre-store leg did (status 0, untouched).
+    if (Thunk.directForceGateClosed(f)) {
+      return 0L;
+    }
+    return a.writeWord8StripChunk(f, lo, hi, divisor, seedWord, out);
+  }
+
   public static void writeInt8(Object ba, long i, long v) {
     writeInt8(asBA(ba), i, v);
   }

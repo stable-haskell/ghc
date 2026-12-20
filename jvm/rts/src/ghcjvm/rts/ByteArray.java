@@ -815,6 +815,92 @@ public final class ByteArray {
     return view;
   }
 
+  /** Finite chunk cap for {@link #writeWord8StripChunk}: one epoch section
+   * stores at most this many elements, then returns status 3 so the
+   * eager body resumes (and a later $direct entry strips the next
+   * chunk), bounding the section against concurrent drains. */
+  private static final long WRITE_WORD8_STRIP_CAP = 4096L;
+
+  /**
+   * Counted byte-store strip section: stores the per-element body
+   * {@code ds = euclideanMod(i + seedWord, divisor)} (positive divisor
+   * only) for {@code i} in {@code [lo, min(hi, lo + cap))} inside one
+   * fast epoch, paying the exact eager gates per element (see
+   * {@link ByteArrayOps#writeWord8Strip} for the status contract; this
+   * method returns the same 0/1/2/3 statuses). Package-private solely
+   * for that entrypoint: the raw segment view never leaves this class.
+   *
+   * <p>The caller has already validated the span shape, the evaluated
+   * {@code I#} seed and the full {@code directForceGateClosed} gate
+   * before entry. Inside the epoch nothing parks: the length is the
+   * owner's volatile {@code inlineLength} read directly (immutable
+   * for in-epoch readers; {@link #length()} would take the pin monitor
+   * on its fallback lane), the pre-store gate re-reads only lock-free
+   * legs ({@link Thunk#directForceGateClosedNoLock}, failing closed
+   * whenever the lock-backed pending-async probe would be owed), and
+   * the post-store grant asks {@code tryEnterBoundedTail} last, after
+   * every read-only leg, so a refusal debits nothing and hands off
+   * with status 2 at the next index exactly like the eager bail. The
+   * loop is a plain iteration (no added Java stack depth) and the
+   * epoch is released in {@code finally} on every path.
+   */
+  long writeWord8StripChunk(Fiber f, long lo, long hi, long divisor,
+      long seedWord, long[] out) {
+    int slot = enterFastEpoch();
+    if (slot < 0) {
+      return 0L;
+    }
+    try {
+      MemorySegment seg = heapViewFast();
+      // The whole span must fit the logical length up front; a span past
+      // the end declines untouched so the eager per-element body owns the
+      // partial stores and the exact bounds fault.
+      if (seg == null || hi > (long) lengthOwner.inlineLength) {
+        return 0L;
+      }
+      // One epoch section stores at most WRITE_WORD8_STRIP_CAP elements;
+      // hi <= length (an int) here, so lo + cap cannot overflow.
+      long end = Math.min(hi, lo + WRITE_WORD8_STRIP_CAP);
+      for (long i = lo; i < end; i++) {
+        // Pre-store evaluated-Con gate legs, in the emitted order. A
+        // refusal before the first store declines untouched (status 0);
+        // a refusal after completed stores stops before storing i
+        // (status 3) so the eager body owns this element's exact
+        // force/bounce -- distinct from a failed post-store gate.
+        if (f.raised != null || f.debugStepping || f.pollFlags != 0
+            || Thunk.directForceGateClosedNoLock(f)) {
+          if (i == lo) {
+            return 0L;
+          }
+          out[0] = i;
+          return 3L;
+        }
+        long t = i + seedWord;
+        long r = t % divisor;
+        long ds = r == 0L ? 0L : r + (t < 0L ? (-1L & divisor) : 0L);
+        seg.set(ValueLayout.JAVA_BYTE, i, (byte) ds);
+        // Post-store bounded-tail legs, in the emitted order; the grant
+        // is asked only when every read-only leg is clear.
+        if (!(f.fuel > 1L && !f.checking && f.pollFlags == 0 && f.raised == null
+            && !f.deliveringAsync && !f.allocLimitEnabled && !f.debugStepping
+            && f.tryEnterBoundedTail())) {
+          out[0] = i + 1L;
+          return 2L;
+        }
+      }
+      if (end < hi) {
+        // Chunk cap reached with every store granted: resume the eager
+        // body at the first unstored element (status 3).
+        out[0] = end;
+        return 3L;
+      }
+      out[0] = hi;
+      return 1L;
+    } finally {
+      exitFastEpoch(slot);
+    }
+  }
+
   /** Checked {@code ceil(byteCapacity/8)} element count (ADR 0022 D1). */
   private static int ceilWords(int byteCapacity) {
     return (int) (((long) byteCapacity + 7) / 8);
