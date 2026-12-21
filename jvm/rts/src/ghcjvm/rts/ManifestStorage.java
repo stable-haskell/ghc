@@ -24,7 +24,56 @@ import java.util.Set;
  * with one parser, so linking another archive cannot retain the previous one.
  */
 final class ManifestStorage {
-  private final Map<String, String> strings = new HashMap<>();
+  /**
+   * Note [Manifest plain slices]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A plain string is a slice of the decoded document. {@link #shareSlice}
+   * hashes and matches that slice in place, so a repeated value costs no
+   * substring copy; the one hash serves lookup and insertion. Escaped
+   * strings enter the same mechanism through {@link #share} (both delegate
+   * to {@code intern}). The front open-addressing table is probed for at
+   * most {@code SLICE_PROBE_BUDGET} slots: hash-colliding short strings
+   * therefore cannot force a scan of the whole table on every miss. Only
+   * after that budget is exhausted does lookup consult a lazily created
+   * {@link HashMap} overflow, with its usual collision behaviour; a miss
+   * there is inserted into the overflow. There are no deletions or
+   * replacements, so every front entry stays reachable within the budget
+   * and every overflow entry's budget window, full at insertion, stays
+   * full — an empty slot within the budget proves a front miss, and a
+   * full window is exactly when the overflow must be consulted. The first
+   * 8192 distinct strings of at most 128 chars are canonical across front
+   * and overflow together, and hits canonicalize even at the cap; a miss
+   * at the cap, and every too-long string, is returned unshared and
+   * uninserted. The front table is sized from the known input length (see
+   * {@code ManifestStorage(int)}), so a tiny manifest does not pay for the
+   * maximum table.
+   */
+  private static final int SLICE_MAX = 128;
+  private static final int SLICE_CAP = 8192;
+  private static final int SLICE_PROBE_BUDGET = 6;
+  private static final int SLICE_MIN_SLOTS = 64;
+  private static final int SLICE_MAX_SLOTS = 2 * SLICE_CAP;
+  private final String[] slices;
+  private Map<String, String> overflow;
+  private int sliceCount;
+
+  ManifestStorage() {
+    this(SLICE_MAX_SLOTS * 2);
+  }
+
+  /**
+   * Size the front table at roughly one slot per two input bytes, rounded
+   * up to a power of two and clamped to [{@code SLICE_MIN_SLOTS},
+   * {@code SLICE_MAX_SLOTS}]; entries beyond the probe budget spill to the
+   * overflow map, so a small front table stays correct at any input size.
+   */
+  ManifestStorage(int inputLength) {
+    int slots = SLICE_MIN_SLOTS;
+    while (slots < SLICE_MAX_SLOTS && slots * 2 <= inputLength) {
+      slots <<= 1;
+    }
+    slices = new String[slots];
+  }
 
   /**
    * Note [Manifest row scratch]
@@ -54,14 +103,69 @@ final class ManifestStorage {
 
   String share(String value) {
     Objects.requireNonNull(value, "ManifestStorage.share: value must not be null");
-    if (value.length() > 128) {
+    if (value.length() > SLICE_MAX) {
       return value;
     }
-    if (strings.size() >= 8192) {
-      return strings.getOrDefault(value, value);
+    return intern(value.hashCode(), value, null, 0, value.length());
+  }
+
+  /** Canonical instance for the plain slice {@code s[start:end]}, or a fresh copy on a miss. */
+  String shareSlice(String s, int start, int end) {
+    int len = end - start;
+    if (len > SLICE_MAX) {
+      return s.substring(start, end);
     }
-    String prior = strings.putIfAbsent(value, value);
-    return prior == null ? value : prior;
+    int hash = 0;
+    for (int i = start; i < end; i++) {
+      hash = 31 * hash + s.charAt(i);
+    }
+    return intern(hash, null, s, start, len);
+  }
+
+  /**
+   * The one sharing mechanism (See Note [Manifest plain slices]). Exactly
+   * one of {@code value} (a materialized string) and {@code slice} (a plain
+   * slice of the document at {@code start}, length {@code len}) is non-null;
+   * a slice is materialized only on a front miss or an overflow consultation.
+   */
+  private String intern(int hash, String value, String slice, int start, int len) {
+    int mask = slices.length - 1;
+    int idx = (hash ^ (hash >>> 16)) & mask;
+    for (int probe = 0; probe < SLICE_PROBE_BUDGET; probe++) {
+      String prior = slices[idx];
+      if (prior == null) {
+        if (sliceCount >= SLICE_CAP) {
+          return value != null ? value : slice.substring(start, start + len);
+        }
+        String fresh = value != null ? value : slice.substring(start, start + len);
+        slices[idx] = fresh;
+        sliceCount++;
+        return fresh;
+      }
+      if (value != null ? prior.equals(value)
+          : prior.length() == len && prior.regionMatches(0, slice, start, len)) {
+        return prior;
+      }
+      idx = (idx + 1) & mask;
+    }
+    String fresh = value != null ? value : slice.substring(start, start + len);
+    if (overflow != null) {
+      String prior = overflow.get(fresh);
+      if (prior != null) {
+        return prior;
+      }
+      if (sliceCount >= SLICE_CAP) {
+        return fresh;
+      }
+    } else if (sliceCount >= SLICE_CAP) {
+      return fresh;
+    }
+    if (overflow == null) {
+      overflow = new HashMap<>();
+    }
+    overflow.put(fresh, fresh);
+    sliceCount++;
+    return fresh;
   }
 
   Map<String, Object> freeze(Map<String, Object> fields) {

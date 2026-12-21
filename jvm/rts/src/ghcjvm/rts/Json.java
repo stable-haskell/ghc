@@ -105,7 +105,7 @@ public final class Json {
     if (bytes == null) {
       throw new Refused("V1.1: null input");
     }
-    return parse(bytes, bytes.length, MAX_MANIFEST_DEPTH, new ManifestStorage());
+    return parse(bytes, bytes.length, MAX_MANIFEST_DEPTH, new ManifestStorage(bytes.length));
   }
 
   private static Object parse(byte[] bytes, int length, int maxDepth, ManifestStorage storage)
@@ -477,7 +477,7 @@ public final class Json {
       return switch (c) {
         case '{' -> object();
         case '[' -> array();
-        case '"' -> storedString();
+        case '"' -> string();
         case 't' -> literal("true", Boolean.TRUE);
         case 'f' -> literal("false", Boolean.FALSE);
         default -> {
@@ -549,9 +549,9 @@ public final class Json {
       while (end < n) {
         char c = s.charAt(end);
         if (c == '"') {
-          String out = s.substring(start, end);
           pos = end + 1;
-          return out;
+          // See Note [Manifest plain slices]. Generic parsing copies as before.
+          return storage == null ? s.substring(start, end) : storage.shareSlice(s, start, end);
         }
         if (c == '\\' || c < 0x20) {
           break;
@@ -561,7 +561,8 @@ public final class Json {
       StringBuilder sb = new StringBuilder(Math.max(16, end - start + 16));
       sb.append(s, start, end);
       pos = end;
-      return finishString(sb);
+      String out = finishString(sb);
+      return storage == null ? out : storage.share(out);
     }
 
     /**
@@ -655,11 +656,6 @@ public final class Json {
       }
     }
 
-    private String storedString() throws Refused {
-      String value = string();
-      return storage == null ? value : storage.share(value);
-    }
-
     private Map<String, Object> object() throws Refused {
       enter();
       pos++;
@@ -678,7 +674,7 @@ public final class Json {
         if (!peek('"')) {
           throw refuse("expected a key");
         }
-        String key = storedString();
+        String key = string();
         if (previous != null && compareCodePoints(previous, key) >= 0) {
           if (previous.equals(key)) {
             throw coldDuplicateKey(key);
