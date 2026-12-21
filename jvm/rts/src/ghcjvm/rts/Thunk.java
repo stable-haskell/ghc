@@ -5991,6 +5991,43 @@ public sealed class Thunk implements Blocker
     return f.canReserveFast(0, 4);
   }
 
+  /**
+   * Note [Strict Fold Apply Ready Headroom]: additional no-spill reserve
+   * gate for the eager nested continuation application that follows a
+   * strict-fold iteration (See Note [Strict Fold Ready Gate] above). A
+   * folded application is not covered by that gate's
+   * {@link Fiber#canReserveFast}{@code (0, 4)} segment check alone: after
+   * evaluation it makes an eager nested continuation call whose captures
+   * must still fit the current segment outright. Callers therefore check this predicate only
+   * after {@link #strictFoldReady} has passed and deopt to the original
+   * worker closure when it returns false, rather than spilling or growing
+   * mid-application.
+   *
+   * <p>This is a pure additional predicate: it reserves nothing, debits no
+   * fuel, mutates no fiber state, and deliberately rechecks none of the
+   * base gate's fuel, poll, debugger, async, depth, or inbox legs. Its
+   * sole verdict is whether the current segment can hold the conservative
+   * {@code (8, 8)} reserve outright via {@link Fiber#canReserveFast};
+   * {@code null} fails closed.
+   *
+   * <p>Headroom proof, by upper bounds padded to eight slots per lane:
+   * the word lane covers at most three scalar word captures, with the
+   * remaining slots as slack for the single application's word
+   * temporaries; the reference lane covers at most four reference inputs
+   * plus the argument continuation and the saved continuation plus the
+   * one closure/forwarder reference being applied, seven slots in total
+   * and so within the bound of eight. Exactly one such
+   * closure/forwarder application is covered, not a loop. The covered
+   * application path is charged three fuel in total by its constituent
+   * operations, in addition to the dynamic {@code I#} charges applied by
+   * those primitives when they execute; this predicate takes neither
+   * charge itself, and the fuel headroom remains the base gate's
+   * {@code fuel > 8} leg.
+   */
+  public static boolean strictFoldApplyReady(Fiber f) {
+    return f != null && f.canReserveFast(8, 8);
+  }
+
   /** Verbatim settled-stack conjunction; see Note [W280 Direct-Force Inline Budget]. */
   private static boolean settledStackIntact(Fiber f, Info expectedTop, int expectedDepth) {
     return f.stackDepthRefs() == expectedDepth
