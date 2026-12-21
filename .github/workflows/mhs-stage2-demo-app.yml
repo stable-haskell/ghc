@@ -39,12 +39,12 @@ on:
         default: 'x86_64-linux'
 
 permissions:
-  actions: read # workflow_run re-download needs artifact read access
+  actions: read # cross-run artifact download (workflow_dispatch) needs read access
 
 jobs:
   demo-app:
     name: 'demo-app / ${{ inputs.platform || ''x86_64-linux'' }}'
-    # workflow_run / workflow_dispatch resolve the platform locally;
+    # workflow_dispatch resolves the platform locally;
     # workflow_call pins the caller's runner via runs_on.
     runs-on: ${{ inputs.runs_on || (inputs.platform == 'aarch64-darwin' && 'macos-latest' || 'ubuntu-24.04') }}
     timeout-minutes: 60
@@ -84,7 +84,7 @@ jobs:
         with:
           name: ${{ inputs.artifact_name || format('ghc-stage2-mhs-{0}', inputs.platform || 'x86_64-linux') }}
           path: _build/inputs/stage2
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id || github.run_id }}
+          run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
 
       - name: Download cabal-mhs
@@ -92,7 +92,7 @@ jobs:
         with:
           name: ${{ inputs.cabal_artifact_name || format('cabal-mhs-{0}', inputs.platform || 'x86_64-linux') }}
           path: _build/inputs/cabal-mhs
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id || github.run_id }}
+          run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
 
       - name: Unpack Stage 2 + verify

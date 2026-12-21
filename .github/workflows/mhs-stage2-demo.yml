@@ -38,6 +38,9 @@ on:
       - '.github/workflows/mhs-stage2-demo*.yml'
       - 'cabal.project.stage2.mhs'
       - 'cabal.project.stage3.mhs'
+      - 'compiler/**'
+      - 'libraries/**'
+      - 'rts/**'
 
 jobs:
   linux:
