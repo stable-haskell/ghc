@@ -2,16 +2,16 @@
   "schema": "ghcjvm-perf-platform-payload-v2",
   "platforms": {
     "aarch64-darwin": {
-      "snapshot_count": 70,
-      "latest_snapshot_id": "2026-12-21-post-588fc3237-s76",
+      "snapshot_count": 71,
+      "latest_snapshot_id": "2026-12-21-post-96d120dd1-s77",
       "latest_host": "aarch64-darwin-5",
-      "latest_timestamp": "2026-12-21T02:48:42Z",
-      "latest_geomean_warm_ratio": 9.821626185242804,
-      "latest_geomean_cold_ratio": 29.721088547285046,
-      "previous_geomean_cold_ratio": 32.3449353686706,
-      "previous_geomean_warm_ratio": 11.262872312813956,
-      "delta_pct_vs_previous_same_platform": -12.796434937217763,
-      "log10_delta_vs_previous_same_platform": -0.05946575984444025,
+      "latest_timestamp": "2026-12-21T08:20:02Z",
+      "latest_geomean_warm_ratio": 9.029602271791292,
+      "latest_geomean_cold_ratio": 29.610440651254468,
+      "previous_geomean_cold_ratio": 29.721088547285046,
+      "previous_geomean_warm_ratio": 9.821626185242804,
+      "delta_pct_vs_previous_same_platform": -8.06408122762343,
+      "log10_delta_vs_previous_same_platform": -0.03651477939772951,
       "trendline": [
         {
           "id": "2026-11-12-post-wave5-darwin3",
@@ -502,6 +502,13 @@
           "host": "aarch64-darwin-5",
           "geomean_warm_ratio": 9.821626185242804,
           "geomean_cold_ratio": 29.721088547285046
+        },
+        {
+          "id": "2026-12-21-post-96d120dd1-s77",
+          "timestamp": "2026-12-21T08:20:02Z",
+          "host": "aarch64-darwin-5",
+          "geomean_warm_ratio": 9.029602271791292,
+          "geomean_cold_ratio": 29.610440651254468
         }
       ]
     },
@@ -557,7 +564,7 @@
   },
   "provenance": {
     "counts": {
-      "verified": 13,
+      "verified": 14,
       "legacy": 62,
       "quarantined": 0,
       "refused": 0
@@ -1291,6 +1298,14 @@
         "refused_backends": [],
         "verdict": "verified",
         "reason": "INV-TEST-004: snapshot-level canonical-hs-pipeline provenance claim verified (complete flags + SHA-256 digests)"
+      },
+      {
+        "snapshot_id": "2026-12-21-post-96d120dd1-s77",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: snapshot-level canonical-hs-pipeline provenance claim verified (complete flags + SHA-256 digests)"
       }
     ]
   },
@@ -1314,7 +1329,7 @@
       },
       "temurin-jar": {
         "status": "measured",
-        "detail": "32 paired cells, warm geomean 9.822x"
+        "detail": "32 paired cells, warm geomean 9.030x"
       },
       "temurin-ncg": {
         "status": "gap",
@@ -1367,8 +1382,8 @@
   "freshness": {
     "path": "docs/reports/perf-history.json",
     "exists": true,
-    "mtime_iso": "2026-12-21T02:50:18Z",
-    "age_hours": 0.0017119476530287,
+    "mtime_iso": "2026-12-21T08:20:36Z",
+    "age_hours": 0.001700880659951104,
     "max_age_hours": 24.0,
     "stale": false,
     "note": "perf-history.json is 0.0h old"
