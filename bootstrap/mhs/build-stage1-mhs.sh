@@ -80,11 +80,9 @@ if [ -z "${MHS_BIN+x}" ]; then
     MHS_BIN="$HOME/.mcabal/bin/mhs"
   fi
 fi
-if [ ! -x "$MHS_BIN" ]; then
-  echo "mhs not found at $MHS_BIN" >&2
-  echo "Build it with: bootstrap/mhs/build-stage1-mhs.sh toolchain" >&2
-  exit 1
-fi
+# A missing $MHS_BIN is not fatal here: `toolchain` (and `all`, which
+# starts with it) builds the C bootstrap first. Commands that consume an
+# existing compiler validate $MHS_BIN right before dispatch (bottom).
 export PATH="$(dirname "$MHS_BIN"):$HOME/.mcabal/bin:$PATH"
 
 # No bootstrap GHC, Happy, or Alex is used anywhere in this script: every tool
@@ -157,6 +155,9 @@ MHS_INCLUDES=(
 NIP_FLAG=()
 probe_nip_flag() {
   NIP_FLAG=()
+  if [ ! -x "$MHS_BIN" ]; then
+    return 0
+  fi
   if "$MHS_BIN" -XNoImplicitPrelude --numeric-version >/dev/null 2>&1; then
     NIP_FLAG=(-XNoImplicitPrelude)
   else
@@ -428,18 +429,11 @@ build_toolchain() {
     echo "  A non-base System.FilePath breaks base's System.Directory at link time." >&2
     exit 1
   fi
-  # Persist into the seed so later toolchain rebuilds reuse the deps.
-  # This must run after the System.FilePath fix above: copying first
-  # would seed filepath's lookup file, and the next rebuild would
-  # start from a registry whose System.FilePath is filepath's again.
-  # Copy the lookup (*.txt) files too: a seeded registry without
-  # them loses every dependency module on the next rebuild.
-  if [ "$seed" != "$registry" ]; then
-    mkdir -p "$seed"
-    cp -RL "$registry/." "$seed/" 2>/dev/null || true
-    mkdir -p "$seed/System"
-    printf 'base-%s.pkg' "$MHS_VERSION" > "$seed/System/FilePath.txt"
-  fi
+  # Deliberately no writeback into $seed: it defaults to the user's
+  # ~/.mcabal registry, which installed tools share, so overwriting it
+  # here would mutate state outside $OUT (and fail late on a read-only
+  # seed). The seed is read-only input; the rebuilt registry under
+  # $OUT is the cached artefact.
   printf '%s\n' "$toolchain_key" | write_if_changed "$stamp"
   ls -lh "$mhs_bin"
 }
@@ -1787,6 +1781,19 @@ HSEOF
 }
 
 cmd="${1:-all}"
+# `toolchain` and `all` build the compiler first (refresh_mhs_bin_after_toolchain
+# re-probes after `all`'s toolchain step); everything else consumes an
+# existing $MHS_BIN, so validate it here rather than at the top of the script.
+case "$cmd" in
+  toolchain|all|"") ;;
+  tools|gen-primops|ghc-boot|compiler|stage-*|ghc|test)
+    if [ ! -x "$MHS_BIN" ]; then
+      echo "mhs not found at $MHS_BIN" >&2
+      echo "Build it with: bootstrap/mhs/build-stage1-mhs.sh toolchain" >&2
+      exit 1
+    fi
+    ;;
+esac
 case "$cmd" in
   toolchain) build_toolchain ;;
   tools) prepare_autogen; build_tools ;;

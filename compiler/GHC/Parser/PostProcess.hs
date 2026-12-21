@@ -1746,12 +1746,9 @@ instance DisambInfixOp RdrName where
   mkHsVarOpPV (L l v) = return $ L l v
   mkHsInfixHolePV (L l _) = addFatalError $ mkPlainErrorMsgEnvelope (getHasLoc l) $ PsErrInvalidInfixHole
 
-#if defined(__MHS__)
--- MicroHs cannot bridge the (definitional) EpAnnCO /(EpAnn NoEpAnns) gap
--- when discharging this equality against unguardedGRHSs/unguardedRHS (whose
--- signatures state the EpAnn NoEpAnns form); stating it directly in the
--- EpAnn NoEpAnns form lets MicroHs match given against wanted.
--- EpAnnCO is a synonym for (EpAnn NoEpAnns), so this is identical for GHC.
+-- EpAnnCO is a synonym for (EpAnn NoEpAnns); state the expanded form so
+-- MicroHs can match given against wanted when discharging this equality
+-- against unguardedGRHSs/unguardedRHS.  Identical for GHC.
 type AnnoBody b
   = ( Anno (GRHS GhcPs (LocatedA (Body b GhcPs))) ~ EpAnn NoEpAnns
     , Anno [LocatedA (Match GhcPs (LocatedA (Body b GhcPs)))] ~ SrcSpanAnnLW
@@ -1760,16 +1757,6 @@ type AnnoBody b
     , Anno [LocatedA (StmtLR GhcPs GhcPs
                        (LocatedA (Body (Body (Body b GhcPs) GhcPs) GhcPs)))] ~ SrcSpanAnnLW
     )
-#else
-type AnnoBody b
-  = ( Anno (GRHS GhcPs (LocatedA (Body b GhcPs))) ~ EpAnnCO
-    , Anno [LocatedA (Match GhcPs (LocatedA (Body b GhcPs)))] ~ SrcSpanAnnLW
-    , Anno (Match GhcPs (LocatedA (Body b GhcPs))) ~ SrcSpanAnnA
-    , Anno (StmtLR GhcPs GhcPs (LocatedA (Body (Body b GhcPs) GhcPs))) ~ SrcSpanAnnA
-    , Anno [LocatedA (StmtLR GhcPs GhcPs
-                       (LocatedA (Body (Body (Body b GhcPs) GhcPs) GhcPs)))] ~ SrcSpanAnnLW
-    )
-#endif
 
 -- | Disambiguate constructs that may appear when we do not know ahead of time whether we are
 -- parsing an expression, a command, or a pattern.
@@ -2414,13 +2401,9 @@ withArrowParsingMode cont = do
 
 -- Type-restricted variant of `withArrowParsingMode` to aid type inference (#25103)
 withArrowParsingMode' :: DisambECP b => (forall lhs. DisambECP lhs => ArrowParsingMode lhs b -> PV (LocatedA b)) -> PV (LocatedA b)
-#if defined(__MHS__)
--- MicroHs cannot subsume the higher-rank alias (see #25103 variant);
--- eta-expansion is semantically identical and checks cleanly.
+-- Eta-expanded (rather than a bare alias) so MicroHs can subsume the
+-- higher-rank argument (see #25103 variant); identical for GHC.
 withArrowParsingMode' cont = withArrowParsingMode cont
-#else
-withArrowParsingMode' = withArrowParsingMode
-#endif
 
 -- When a forall-type occurs in term syntax, forall-bound variables should
 -- inhabit the term namespace `varName` rather than the usual `tvName`.

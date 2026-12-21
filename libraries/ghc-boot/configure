@@ -37,7 +37,14 @@ done
 : "${ghc_cmd:=ghc}"
 
 # shellcheck source=../../mk/resolve-ghc-shim.sh
-. "$root/../../mk/resolve-ghc-shim.sh"
+# The helper lives outside this package, so a standalone sdist has no
+# mk/ tree; only source it when present, with a no-op fallback (the
+# shim is only consulted when the probe below comes up empty).
+if [ -f "$root/../../mk/resolve-ghc-shim.sh" ]; then
+  . "$root/../../mk/resolve-ghc-shim.sh"
+else
+  shim_target() { return 0; }
+fi
 
 # Hadrian writes ("target platform string", "<triple>") into lib/settings,
 # one directory above the compiler's bin/.

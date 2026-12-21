@@ -63,6 +63,9 @@ import GHC.Prelude.Basic
 import GHC.Prelude
 #endif
 
+#if defined(__MHS__)
+import Data.IORef (IORef, newIORef, atomicModifyIORef')
+#endif
 import GHC.Data.FastString
 import GHC.Utils.Encoding
 #if !defined(__MHS__)
@@ -129,6 +132,25 @@ instance Show StringBuffer where
 -- | Read a file into a 'StringBuffer'.  The resulting buffer is automatically
 -- managed by the garbage collector.
 hGetStringBuffer :: FilePath -> IO StringBuffer
+#if defined(__MHS__)
+-- No hSeek/hTell and binary handles yield raw bytes, so strip a BOM
+-- in-buffer after the read instead of seeking past it (see skipBOM).
+hGetStringBuffer fname = do
+   h <- openBinaryFile fname ReadMode
+   size_i <- hFileSize h
+   let size = fromIntegral size_i :: Int
+   buf <- mallocForeignPtrArray (size+3)
+   unsafeWithForeignPtr buf $ \ptr -> do
+     r <- if size == 0 then return 0 else hGetBuf h ptr size
+     hClose h
+     if (r /= size)
+        then ioError (userError "short read of file")
+        else do sb <- newUTF8StringBuffer buf ptr size
+                if size >= 3 then do
+                  bom <- hasBOMPrefix ptr
+                  return (if bom then sb { cur = 3 } else sb)
+                else return sb
+#else
 hGetStringBuffer fname = do
    h <- openBinaryFile fname ReadMode
    size_i <- hFileSize h
@@ -141,15 +163,31 @@ hGetStringBuffer fname = do
      if (r /= size)
         then ioError (userError "short read of file")
         else newUTF8StringBuffer buf ptr size
+#endif
 
 hGetStringBufferBlock :: Handle -> Int -> IO StringBuffer
 #if defined(__MHS__)
 -- MicroHs Handle has no hTell.  A short read is end-of-file.
+-- A BOM is stripped in-buffer on the first block read from a handle:
+-- bomCheckedHandles records handles whose first block was already read
+-- (there is no hTell to test for position 0).  If a closed handle's
+-- underlying pointer is later reused, the only consequence is that a
+-- BOM in that file is retained, as before -- never corrupted data.
+{-# NOINLINE bomCheckedHandles #-}
+bomCheckedHandles :: IORef [Handle]
+bomCheckedHandles = unsafePerformIO (newIORef [])
+
 hGetStringBufferBlock handle wanted = do
   buf <- mallocForeignPtrArray (wanted + 3)
   unsafeWithForeignPtr buf $ \ptr -> do
     r <- if wanted == 0 then return 0 else hGetBuf handle ptr wanted
-    newUTF8StringBuffer buf ptr r
+    sb <- newUTF8StringBuffer buf ptr r
+    first <- atomicModifyIORef' bomCheckedHandles $ \hs ->
+               if handle `elem` hs then (hs, False) else (handle : hs, True)
+    if first && r >= 3 then do
+      bom <- hasBOMPrefix ptr
+      return (if bom then sb { cur = 3 } else sb)
+    else return sb
 #else
 hGetStringBufferBlock handle wanted
     = do size_i <- hFileSize handle
@@ -177,15 +215,22 @@ hPutStringBuffer hdl (StringBuffer buf len cur)
 -- have a width of one column.
 skipBOM :: Handle -> Integer -> Integer -> IO Integer
 #if defined(__MHS__)
--- No hTell, hSeek, or mkUTF8.  A decoded U+FEFF is the 3-byte UTF-8 BOM.
-skipBOM h size offset =
-  if size > 0 && offset == 0
-    then do
-      c <- hLookAhead h
-      if c == '\xfeff'
-        then hGetChar h >> return 3
-        else return 0
-    else return offset
+-- MicroHs callers strip the BOM in-buffer after reading raw bytes
+-- (hasBOMPrefix below): binary handles yield individual bytes, so a
+-- Char comparison against '\xfeff' would only ever see 0xEF, and there
+-- is no hSeek to rewind non-BOM bytes.  Nothing to do here.
+skipBOM _ _ offset = return offset
+
+-- | True when the first three bytes at the pointer are the UTF-8 BOM
+-- (EF BB BF).  Callers guarantee at least three readable bytes.
+hasBOMPrefix :: Ptr Word8 -> IO Bool
+hasBOMPrefix ptr = do
+  b0 <- peek ptr
+  if b0 /= 0xEF then return False else do
+    b1 <- peek (ptr `plusPtr` 1)
+    if b1 /= 0xBB then return False else do
+      b2 <- peek (ptr `plusPtr` 2)
+      return (b2 == 0xBF)
 #else
 skipBOM h size offset =
   -- Only skip BOM at the beginning of a file.
