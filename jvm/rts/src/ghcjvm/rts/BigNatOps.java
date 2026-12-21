@@ -4467,7 +4467,7 @@ public final class BigNatOps {
   //
   // Note [Typed BigNat worker entries]
   //
-  // `tryMulWordEntry`/`tryAddEntry` snapshot operands through
+  // `tryMulWordEntry`/`tryAddEntry`/`tryRemEntry` snapshot operands through
   // {@link ByteArray#bigNatLimbSnapshotOrNull} (one bounded private copy of
   // the exact logical limbs, taken under the owner Pin monitor when one
   // exists) and run the general carry loops directly over the snapshot, so
@@ -4485,7 +4485,21 @@ public final class BigNatOps {
   // operand and the operand itself for `w == 1`; pinned `bigNatAdd`
   // answers the other operand for a zero side. Charges mirror the pinned
   // {@code newByteArray#} sizes (`shrinkMutableByteArray#` is uncharged in
-  // production lowering): general legs `(n + 1)` / `(max + 1)` limbs;
+  // production lowering): general legs `(n + 1)` / `(max + 1)` limbs; the
+  // rem leg mirrors pinned `bigNatRem`'s word-divisor branch only: after
+  // the compare-GT gate, a one-limb divisor (`szB == 1`, divisor word
+  // `> 1`) routes to `bigNatRemWord#` (inline `bignat_rem_word`, no
+  // allocation) and `bigNatFromWord#` on the remainder, which for a
+  // nonzero word allocates exactly one one-limb word array. The
+  // multi-limb branch (two buffers handed to the general quotient/
+  // remainder primop, shrink uncharged) is out of scope and declines.
+  // Admitted here: one-limb divisor `> 1`, one-or-two-limb dividend
+  // greater than the divisor, nonzero remainder. Charge is therefore
+  // the single 8-byte array; the fuel debit remains the `n + 1` work
+  // bound. Every other shape declines
+  // to the plain body, which answers the compare LT/EQ aliases (dividend
+  // itself / `bigNatZero`), the zero-remainder `bigNatZero`, the
+  // divisor-word-1 word loop, and multi-limb divisors itself;
   // one-limb mulWord via `bigNatFromWord2#` (16 B iff the high product limb
   // is non-zero, else 8 B; the `a == 1` shortcut allocates 8 B, which the
   // same high-zero test yields). Gate: {@link CatchFrame#isFastRuntime}
@@ -4648,6 +4662,59 @@ public final class BigNatOps {
     return true;
   }
 
+  /**
+   * Typed {@code bigNatRem} entry (see Note [Typed BigNat worker
+   * entries]): admitted shapes are exactly the canonical one-limb
+   * divisor (`> 1`) with a one-or-two-limb dividend greater than the
+   * divisor and a nonzero remainder. A two-limb dividend exceeds every
+   * one-limb divisor by canonical length alone, and the snapshot
+   * guarantees a nonzero high limb on each side, so no further
+   * canonicality probe runs. The scan reuses {@link #rem128} limb for
+   * limb. Charge is the branch's single 8-byte allocation; fuel debit
+   * remains {@code n + 1}. All other shapes return {@code false} pristine.
+   */
+  public static boolean tryRemEntry(Fiber f, Object a, Object b) {
+    if (entryGate(f) || !(a instanceof ByteArray av) || !(b instanceof ByteArray bv)) {
+      return false;
+    }
+    // Cheap divisor first: reject zero/wrong-length/divisor-1 shapes
+    // before copying the (potentially broad) dividend. Snapshot
+    // refusal is pristine and installs no monitor, so this ordering
+    // changes no observable state on the decline path.
+    long[] bw = entrySnapshot(bv);
+    if (bw == null || bw.length != 1) {
+      return false;
+    }
+    long d = bw[0];
+    if (Long.compareUnsigned(d, 1L) <= 0) {
+      return false;
+    }
+    long[] aw = entrySnapshot(av);
+    if (aw == null || aw.length == 0 || aw.length > 2) {
+      return false;
+    }
+    if (aw.length == 1 && Long.compareUnsigned(aw[0], d) <= 0) {
+      return false;
+    }
+    long cost = (long) aw.length + 1L;
+    if (f.fuel < cost) {
+      return false;
+    }
+    long rem = 0L;
+    for (int i = aw.length - 1; i >= 0; i--) {
+      rem = rem128(rem, aw[i], d);
+    }
+    if (rem == 0L || entryGate(f)) {
+      return false;
+    }
+    // Pinned word-divisor branch: exactly one 8-byte allocation for
+    // the nonzero remainder (see the note above); fuel stays n + 1.
+    long charge = AllocationCharge.newByteArrayBytes(8L);
+    f.r[0] = pack(new long[] {rem}, 1);
+    AllocationCharge.chargeAfterSuccess(f, charge);
+    f.fuel -= cost;
+    return true;
+  }
 
   /**
    * W20-1: Toom-3 crossover in 64-bit limbs. Operand pairs whose longer side
