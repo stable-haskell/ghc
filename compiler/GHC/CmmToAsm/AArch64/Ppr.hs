@@ -54,22 +54,22 @@ pprNatCmmDecl config proc@(CmmProc (RawCmmProcInfo { raw_info_tbls = top_info })
     Just (CmmStaticsRaw info_lbl _) ->
       pprSectionAlign config (Section Text info_lbl) $$
       -- pprProcAlignment config $$
+      -- With subsections-via-symbols ld64 splits __text into atoms at each
+      -- symbol that is not `.alt_entry`.  The info labels are all `.alt_entry`
+      -- (see pprBasicBlock) so that a proc's info tables, code and jump tables
+      -- stay one atom; nothing else in front of the entry info table is a
+      -- symbol, so without this the proc would join the atom before it and
+      -- `ld -dead_strip` could not remove it.  Start the atom with a
+      -- linker-private `l` label: ld64 drops those from the output.  The
+      -- assembler-local `L` label of mkDeadStripPreventer would start no atom.
       (if platformHasSubsectionsViaSymbols platform
-          then line (pprAsmLabel platform (mkDeadStripPreventer info_lbl) <> char ':')
+          then line (text "l" <> pprAsmLabel platform info_lbl <> text "_dsp:")
           else empty) $$
       vcat (map (pprBasicBlock platform with_dwarf top_info) blocks) $$
       -- above: Even the first block gets a label, because with branch-chain
       -- elimination, it might be the target of a goto.
       -- Print the proc end label when debugging is enabled
       ppWhen with_dwarf (line (pprProcEndLabel platform info_lbl)) $$
-      (if platformHasSubsectionsViaSymbols platform
-       then -- See Note [Subsections Via Symbols]
-                line
-              $ text "\t.long "
-            <+> pprAsmLabel platform info_lbl
-            <+> char '-'
-            <+> pprAsmLabel platform (mkDeadStripPreventer info_lbl)
-       else empty) $$
       pprSizeDecl platform info_lbl
 {-# SPECIALIZE pprNatCmmDecl :: NCGConfig -> NatCmmDecl RawCmmStatics Instr -> SDoc #-}
 {-# SPECIALIZE pprNatCmmDecl :: NCGConfig -> NatCmmDecl RawCmmStatics Instr -> HDoc #-} -- see Note [SPECIALIZE to HDoc] in GHC.Utils.Outputable
@@ -160,6 +160,9 @@ pprBasicBlock platform with_dwarf info_env (BasicBlock blockid instrs)
            -- precedes-entry-code invariant that the RTS relies on.
            infoTableLoc $$
            vcat (map (pprData platform) info) $$
+           (if platformHasSubsectionsViaSymbols platform
+             then line (text "\t.alt_entry" <+> pprAsmLabel platform info_lbl)
+             else empty) $$
            pprLabel platform info_lbl $$
            c $$
            ppWhen with_dwarf (line (pprBlockEndLabel platform info_lbl))
