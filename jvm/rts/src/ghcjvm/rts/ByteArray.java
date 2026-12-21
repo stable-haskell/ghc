@@ -925,6 +925,12 @@ public final class ByteArray {
    * chunk), bounding the section against concurrent drains. */
   private static final long WRITE_WORD8_STRIP_CAP = 4096L;
 
+  /** Finite chunk cap for {@link #sumWord8Strip}: one epoch section
+   * commits at most this many elements (max sum {@code 4096*255}, so the
+   * packed low word cannot overflow), then returns so the eager body
+   * resumes at the first uncommitted byte. */
+  private static final long SUM_WORD8_STRIP_CAP = 4096L;
+
   /**
    * Exact euclidean residue of {@code t} modulo a positive {@code divisor},
    * in {@code [0, divisor)}: the single-{@code %} form of the eager strip
@@ -1048,6 +1054,134 @@ public final class ByteArray {
       }
       out[0] = hi;
       return 1L;
+    } finally {
+      exitFastEpoch(slot);
+    }
+  }
+
+  /**
+   * Horizontal unsigned-byte sum of one masked word lane by masked
+   * partial adds: three rounds merge lanes into 16-, 32- and finally
+   * 64-bit fields (maxima 510, 1020 and 2040 respectively, so no round
+   * carries across a field boundary), leaving the exact total in the
+   * low 32 bits with the high 32 bits zero. Plain {@code long}
+   * arithmetic only; cannot throw.
+   */
+  private static long swarUnsignedByteSum(long w) {
+    w = (w & 0x00FF00FF00FF00FFL) + ((w >>> 8) & 0x00FF00FF00FF00FFL);
+    w = (w & 0x0000FFFF0000FFFFL) + ((w >>> 16) & 0x0000FFFF0000FFFFL);
+    w = (w & 0x00000000FFFFFFFFL) + ((w >>> 32) & 0x00000000FFFFFFFFL);
+    return w;
+  }
+
+  /**
+   * Note [Guarded Word8 sum strip]: finite read-only strip summing
+   * unsigned bytes over {@code [lo, hi)} of a frozen heap {@code
+   * ByteArray} inside one fast epoch, paying the exact bounded-tail
+   * guards per committed element (the {@code tailGuardOps} legs in
+   * order: {@code fuel > 1}, {@code checking} off, {@code pollFlags}
+   * zero, {@code raised} null, {@code deliveringAsync} clear,
+   * {@code allocLimitEnabled} clear, {@code debugStepping} clear, then
+   * {@code Fiber.tryEnterBoundedTail()}), up to {@link
+   * #SUM_WORD8_STRIP_CAP} elements. Returns the packed result: low 32
+   * bits the unsigned byte sum of the granted prefix, high 32 bits the
+   * number of committed iterations; {@code 0} declines with no gate
+   * debited and nothing mutated, so the caller commits {@code acc +=
+   * (packed & 0xffffffffL)}, {@code idx += (packed >>> 32)} and falls
+   * through to the untouched eager body at the first uncommitted byte
+   * (a {@code 0} packed result is that same fallthrough with no
+   * progress). The caller never loops on this method.
+   *
+   * <p>Admission declines before any debit unless every leg is proved:
+   * a non-null fiber, a real frozen {@code ByteArray} carrier,
+   * {@code 0 <= lo < hi <=} logical length (no signed-overflow span:
+   * {@code hi - lo} is computed only after {@code 0 <= lo < hi}), a
+   * little-endian heap-words lane, {@code singleCapWords()} (single
+   * capability valid, hence heap-backed and unpinned: the birth-fast
+   * leg proves the shared pin slot still null under the folded
+   * speculation and the pin-chase leg reads it null), and the backing
+   * word count covering {@code hi}. The epoch is then entered and
+   * every leg revalidated inside it before the first debit (pin state:
+   * no pinned storage, live native view, or native owner; logical
+   * length; single-capability gate), so a late {@code pin()} /
+   * {@code shrink()} / speculation invalidation landing between the
+   * pre-checks and the epoch still declines pristine; lifecycle
+   * transitions drain the epoch before mutating, so the length and
+   * heap words are stable for the section. Inside the epoch nothing
+   * parks and no pending lock/gate/poll probe is called: only the
+   * lock-free {@code tailGuardOps} fields and {@code
+   * tryEnterBoundedTail()} run per element, exactly like the emitted
+   * guards. The grant loop runs first and only counts; the SWAR sum
+   * then runs over the already granted immutable prefix, so the only
+   * work skipped for a granted byte is the immutable read inside
+   * already proven bounds plus pure total arithmetic. Nothing after a
+   * debit can throw: the granted byte range lies within the logical
+   * length, the final {@code words[]} length covers it (checked
+   * pre-debit), edge words are masked to the granted span (no byte
+   * outside {@code [lo, lo+granted)} contributes, including padding
+   * past a ragged capacity), and the sum is plain masking/addition.
+   * The lazy SIMD unsigned-byte helpers are deliberately not used
+   * here, so no module-load or vector-width fault can land after a
+   * grant debit. The epoch is released in {@code finally} on every
+   * path; the method mutates nothing but the fiber/capability debits
+   * {@code tryEnterBoundedTail()} itself performs on grant.
+   */
+  public static long sumWord8Strip(Fiber f, Object array, long lo, long hi) {
+    if (f == null || !(array instanceof ByteArray a) || !a.frozen || !HEAP_WORDS_LE) {
+      return 0L;
+    }
+    if (lo < 0L || hi <= lo) {
+      return 0L;
+    }
+    if (!a.singleCapWords()) {
+      return 0L;
+    }
+    if (hi > (long) a.lengthOwner.inlineLength || hi > (long) a.capacity) {
+      return 0L;
+    }
+    long[] words = a.words;
+    if (words.length == 0 || ((hi - 1L) >>> 3) >= (long) words.length) {
+      return 0L;
+    }
+    int slot = enterFastEpoch();
+    if (slot < 0) {
+      return 0L;
+    }
+    try {
+      Pin p = a.lengthOwner.pin;
+      if (!a.singleCapWords() || hi > (long) a.lengthOwner.inlineLength
+          || (p != null && (p.pinned || p.nativeView != null || p.nativeOwner != null))) {
+        return 0L;
+      }
+      long end = lo + Math.min(SUM_WORD8_STRIP_CAP, hi - lo);
+      long granted = 0L;
+      for (long i = lo; i < end; i++) {
+        if (!(f.fuel > 1L && !f.checking && f.pollFlags == 0 && f.raised == null
+            && !f.deliveringAsync && !f.allocLimitEnabled && !f.debugStepping
+            && f.tryEnterBoundedTail())) {
+          break;
+        }
+        granted++;
+      }
+      if (granted == 0L) {
+        return 0L;
+      }
+      int loI = (int) lo;
+      int endI = (int) (lo + granted);
+      long sum = 0L;
+      int firstWord = loI >>> 3;
+      int lastWord = (endI - 1) >>> 3;
+      for (int wi = firstWord; wi <= lastWord; wi++) {
+        long w = words[wi];
+        if (wi == firstWord && (loI & 7) != 0) {
+          w &= -1L << ((loI & 7) << 3);
+        }
+        if (wi == lastWord && (endI & 7) != 0) {
+          w &= (1L << ((endI & 7) << 3)) - 1L;
+        }
+        sum += swarUnsignedByteSum(w);
+      }
+      return (granted << 32) | (sum & 0xFFFFFFFFL);
     } finally {
       exitFastEpoch(slot);
     }

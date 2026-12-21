@@ -5820,13 +5820,27 @@ emitBody ctx origin cb = do
                    Just gate -> bigNatFastTrialOps gate
                    Nothing -> pure []
             else pure []
+          -- See Note [Finite guarded counted byte-sum scan strip]:
+          -- the @countedScanStripPlan@ gate prepends one
+          -- speculative @ByteArray.sumWord8Strip@ call (packed
+          -- sum\/count commit over the formal slots; decline @0@
+          -- is a no-op) to the untouched eager ops, falling through
+          -- to the eager guard without looping.  The size-fallback
+          -- replay clears @prOk@, which disables this prefix
+          -- exactly like the other trials, reproducing the exact
+          -- guest body.
+          ssTrial <- if elig && prOk && origin == RecursiveLne
+            then case countedScanStripPlan env cb body of
+                   Just trialOps -> trialOps
+                   Nothing -> pure []
+            else pure []
           eager <- if elig
             then withCurrentBlock (label, nw, nr, True)
                    (withWideSelf (wideSelfCfg cb)
                      (lowerBodyTail ctx env cb body))
             else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
-          pure (((((trial ++ showTrial) ++ sfTrial) ++ bsTrial) ++ bnTrial) ++ eager, (mpr0, loopCons0)))
+          pure ((((((trial ++ showTrial) ++ sfTrial) ++ bsTrial) ++ bnTrial) ++ ssTrial) ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
         -- re-zeroes the same slots except for proven invariant
@@ -5888,11 +5902,16 @@ emitBody ctx origin cb = do
                   = o == "ghcjvm/rts/BigNatOps"
                     && n `elem` ["tryMulWordEntry", "tryAddEntry", "tryRemEntry", "tryDecimalFoldBytes"]
                 isBigNatFastInvoke _ = False
+            hasScanStrip = any isScanStripInvoke ops0
+              where
+                isScanStripInvoke (CInvokeStatic o n _)
+                  = o == "ghcjvm/rts/ByteArray" && n == "sumWord8Strip"
+                isScanStripInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
                     else ops0
         pure (ops, kinds
-          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold || hasByteStrip || hasBigNatFast, mpr)
+          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold || hasByteStrip || hasBigNatFast || hasScanStrip, mpr)
   (ops, kinds, mpr) <- GenM (\st0 ->
     case runGenM (lowerOnce eligible prEligible) st0 of
     Left why -> Left why
@@ -8944,6 +8963,148 @@ byteStripHit idxId boundId seedId yId selfId tupCon voidId outerKeys expr = do
         && all (`notElem` forbidden) ks
   Monad.guard (pathOk mainKeys && pathOk zeroKeys)
   pure (divisor, arrId)
+
+-- Note [Finite guarded counted byte-sum scan strip]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pure @ByteArray@ checksum join (@>=#@ guard with a
+-- literal-@1@ exit arm applying the exit join to the accumulator,
+-- then, in exact sequence, one @indexWord8Array#@ widened
+-- @word8ToWord#@/@word2Int#@ into the accumulator @+#@, a literal
+-- @+1@ index step, and one tail application to itself) additionally
+-- prepends one speculative bounded strip to its exact eager
+-- @$direct@ ops.  Only this pure immutable-array shape is admitted:
+-- the @Addr@ arm reads a mutable span whose aliases this slice does
+-- not prove, so it keeps the scalar body byte for byte.
+--
+-- The strip is one call to
+-- @ByteArray.sumWord8Strip(Fiber, Object, lo, hi)@ returning a
+-- packed @long@: @0@ declines before any side effect, the low 32
+-- bits are the unsigned byte sum of the granted prefix and the high
+-- 32 bits the number of committed iterations.  Inside the RTS
+-- epoch the helper declines before side effects unless the carrier
+-- is a frozen real @ByteArray@, heap backed and unpinned, with
+-- @0 <= lo < hi <=@ logical length and a single valid capability;
+-- every committed element is guarded in order by the exact
+-- @tailGuardOps@ legs, @tryEnterBoundedTail@ included, on the
+-- already granted immutable unpinned prefix (SWAR), and the first
+-- failed read-only gate leaves that byte to the eager body -- the
+-- only skipped work is the immutable read in already proven bounds
+-- and pure total arithmetic.  No lock, gate or poll runs inside the
+-- epoch beyond those lockfree legs.  The strip caps at 4096
+-- elements, so the packed halves cannot overflow.  The caller makes
+-- no span, fuel or chunk computation of its own: it commits
+-- @acc += packed \& 0xffffffff@ and @idx += packed >>> 32@ (a plain
+-- no-op on decline @0@) and falls through to the untouched eager
+-- body, whose guard, exit application and tail accounting resume;
+-- it never loops after the strip.  Regrouping is exact in
+-- @Z\/2^64@, matching the scalar @+#@ chain including overflow.
+--
+-- The application must be the very same label jump that
+-- 'joinTailTransfer' turns into a self backedge. A recursive
+-- let-no-escape worker has no self object parameter. Its LJoin
+-- records the invariant prefix stored before the two word formals.
+-- Check the label, order and representation of that prefix, and
+-- reject shadowing by any binder in the step. In particular the
+-- exit can only observe the final accumulator and unchanged
+-- captures. No local Pap or ordinary function gets this trial.
+-- The size fallback disables the trial together with the backedge.
+
+-- | See Note [Finite guarded counted byte-sum scan strip].
+countedScanStripPlan :: LEnv -> CodeBind -> MstgExpr -> Maybe (GenM [COp])
+countedScanStripPlan env cb body = do
+  let intRep = MstgRep "int"
+      word8Rep = MstgRep "word8"
+      wordRep = MstgRep "word"
+      selfId = cbIdent cb
+      local ident = lookup (locKey ident) (leLocs env)
+  LJoin result label caps ["int", "int"] <- local selfId
+  MClosure "jumped-to" _ _ args _ _ _ <- pure (cbRhs cb)
+  let (prefix, formals) = splitAt (length caps) args
+      capKeys = map fst caps
+  [accB, idxB] <- pure formals
+  let accId = binderIdent accB
+      idxId = binderIdent idxB
+  Monad.guard (label == cbLabel cb && result == cbRes cb
+    && cbArity cb == 2 && cbArgReps cb == map snd caps ++ ["int", "int"]
+    && capKeys == map (locKey . binderIdent) prefix
+    && length capKeys == Set.size (Set.fromList capKeys)
+    && binderReps accB == [intRep] && binderReps idxB == [intRep])
+  -- Guard: bound case over (idx, len); exit arm applies exit join to acc.
+  MCase (MOp (MPrimOp ">=#") [MVarArg gIdx, MVarArg lenId] [MstgRep "int"] Nothing)
+      gB (MPrimAlt (MstgRep "int"))
+      [ MstgAlt MDefaultAlt [] stepE
+      , MstgAlt (MLitAlt (NumberLit "int" "1")) []
+          (MApp exitId [MVarArg exitAcc]) ] <- pure body
+  Monad.guard (gIdx == idxId && exitAcc == accId && binderReps gB == [intRep])
+  -- Step peels in actual sequence: read at idx, step idx by literal
+  -- 1, widen the read byte, add it to the accumulator, tail to self.
+  MCase (MOp (MPrimOp "indexWord8Array#") [MVarArg baId, MVarArg rIdx]
+              [MstgRep "word8"] Nothing)
+      byteB (MPrimAlt (MstgRep "word8")) [MstgAlt MDefaultAlt [] e2] <- pure stepE
+  Monad.guard (rIdx == idxId && binderReps byteB == [word8Rep])
+  MCase (MOp (MPrimOp "+#") [MVarArg sIdx, MLitArg (NumberLit "int" "1")]
+              [MstgRep "int"] Nothing)
+      idxNextB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] e3] <- pure e2
+  Monad.guard (sIdx == idxId && binderReps idxNextB == [intRep])
+  MCase (MOp (MPrimOp "word8ToWord#") [MVarArg wSrc] [MstgRep "word"] Nothing)
+      wordB (MPrimAlt (MstgRep "word")) [MstgAlt MDefaultAlt [] e4] <- pure e3
+  Monad.guard (wSrc == binderIdent byteB && binderReps wordB == [wordRep])
+  MCase (MOp (MPrimOp "word2Int#") [MVarArg wiSrc] [MstgRep "int"] Nothing)
+      intB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] e5] <- pure e4
+  Monad.guard (wiSrc == binderIdent wordB && binderReps intB == [intRep])
+  MCase (MOp (MPrimOp "+#") accArgs [MstgRep "int"] Nothing)
+      accNextB (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] e6] <- pure e5
+  Monad.guard (binderReps accNextB == [intRep]
+    && (accArgs == [MVarArg accId, MVarArg (binderIdent intB)]
+        || accArgs == [MVarArg (binderIdent intB), MVarArg accId]))
+  MApp tSelf [MVarArg accNextSrc, MVarArg idxNextSrc] <- pure e6
+  Monad.guard (tSelf == selfId
+    && accNextSrc == binderIdent accNextB
+    && idxNextSrc == binderIdent idxNextB)
+  -- No peel binder shadows a live local, and the peel binders are
+  -- pairwise distinct (the matched tree fixes every other
+  -- occurrence: acc in exit+add, idx in guard+read+step, len in
+  -- guard, base in read, each peel binder at its single use).
+  let liveKeys = map locKey [accId, idxId, lenId, baId, selfId, exitId]
+      peelKeys = map locKey
+        (map binderIdent [gB, byteB, idxNextB, wordB, intB, accNextB])
+  Monad.guard (length liveKeys == Set.size (Set.fromList liveKeys)
+    && length peelKeys == Set.size (Set.fromList peelKeys)
+    && all (`notElem` liveKeys) peelKeys)
+  LJoin exitResult exitLabel exitCaps ["int"] <- local exitId
+  Monad.guard (exitLabel /= label && exitResult == result
+    && all (`elem` caps) exitCaps
+    && all (`notElem` capKeys) (peelKeys ++ map locKey [accId, idxId, selfId, exitId])
+    && lookup (locKey lenId) caps == Just "int"
+    && lookup (locKey baId) caps == Just "unlifted")
+  LWParam accSlot <- local accId
+  LWParam idxSlot <- local idxId
+  LWParam lenSlot <- local lenId
+  LRParam baSlot <- local baId
+  Monad.guard (length (nub [accSlot, idxSlot, lenSlot]) == 3)
+  pure (countedScanStripTrialOps accSlot idxSlot lenSlot baSlot)
+
+-- | Emit the agreed speculative scan strip (see the Note above):
+-- one @ByteArray.sumWord8Strip@ call over the current formal slots,
+-- then commit the packed halves -- @acc += packed \& 0xffffffff@,
+-- @idx += packed >>> 32@ -- and fall through to the eager body.  A
+-- decline packs @0@, so both commits are no-ops and the operand
+-- stack is empty again on every path; the caller computes no span,
+-- fuel or chunk and never loops after the strip, so no stack or
+-- budget state leaks past the eager guard.
+countedScanStripTrialOps :: Int -> Int -> Int -> Int -> GenM [COp]
+countedScanStripTrialOps accSlot idxSlot lenSlot baSlot = do
+  packedSlot <- freshSlot SLong
+  pure
+    [ CLoadRef 1, CLoadRef baSlot, CLoadLong idxSlot, CLoadLong lenSlot
+    , CInvokeStatic "ghcjvm/rts/ByteArray" "sumWord8Strip"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;JJ)J"
+    , CStoreLong packedSlot
+    , CLoadLong accSlot, CLoadLong packedSlot, CPushLong 4294967295
+    , CLAnd, CLAdd, CStoreLong accSlot
+    , CLoadLong idxSlot, CLoadLong packedSlot, CPushInt 32
+    , CLShrL, CLAdd, CStoreLong idxSlot
+    ]
 
 -- | Syntactic free variables (by key), with bound keys removed.
 --
