@@ -951,6 +951,26 @@ ciDropDefOk cloneId ds3Id tailId alt = case alt of
 -- for the merge; 'cfOuter' is the hook tried by 'ciExpr' before the
 -- ordinary let traversal, so the fusion fires through the same
 -- 'fuseCountedIterate' entry point as the producer fusion.
+--
+-- The same merge also applies when the frontend has floated the
+-- consumer out of the let chain into a closed top-level strict
+-- fold (one spine parameter, one accumulator at a single lifted or
+-- unboxed-@int@ lane matching its result, a nil alternative
+-- returning the accumulator unmodified), applied once at the end
+-- of the producer chain, and when the producer worker carries the
+-- @Int@ positivity guard instead of a captured @Bool@ level
+-- ('cfProdGuard'). 'cfMatchTop' is only an adapter: it proves that
+-- top-level shape, synthesizes the missing local exit and loop
+-- joins at fresh-lane-exact binders (the exit returning its
+-- accumulator parameter, the loop over the fold's cons body with
+-- recursive calls renamed to the fresh loop binder), and feeds the
+-- synthetic chain to 'cfMatchChain' unchanged, so every guard,
+-- prefix, tail-site, capture, and scope obligation of this note is
+-- discharged by the one existing proof. The original top-level
+-- fold bind is preserved verbatim and never moved; the lazy seed
+-- and step, the accumulator lane, and the prefix evaluation order
+-- are exactly the local chain's, and any mismatch declines the
+-- whole site through the same audits.
 
 cfBoolTyId, cfFalseId, cfTrueId, cfIntTyId, cfIHashId :: MstgIdent
 cfBoolTyId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Bool" Nothing Nothing
@@ -977,11 +997,13 @@ data CfCtx = CfCtx
 cfOuter :: CiCtx -> MstgExpr -> MstgExpr
 cfOuter ctx expr = case cfMatchChain ctx expr of
   Just fused -> fused
-  Nothing -> case expr of
-    MLet rec binds body -> MLet rec (map (ciBind ctx) binds) (ciExpr ctx body)
-    MLetNoEscape rec binds body ->
-      MLetNoEscape rec (map (ciBind ctx) binds) (ciExpr ctx body)
-    other -> other
+  Nothing -> case cfMatchTop ctx expr of
+    Just fused -> fused
+    Nothing -> case expr of
+      MLet rec binds body -> MLet rec (map (ciBind ctx) binds) (ciExpr ctx body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (ciBind ctx) binds) (ciExpr ctx body)
+      other -> other
 
 -- | One collected chain entry with its original let kind preserved:
 -- the no-escape flag and the recursion flag both matter below (the
@@ -1015,8 +1037,27 @@ cfSplitChain chain = case chain of
     _ -> Nothing
   [] -> Nothing
 
-cfProdGuard :: MstgExpr
-  -> Maybe (MstgIdent, MstgBinder, MstgAltType, MstgIdent, MstgBinder, MstgAltType, MstgBinder, MstgExpr)
+-- | The two producer guard spellings, kept distinct so each fused
+-- form rebuilds exactly the guard that was proved: the @Bool@ guard
+-- (a captured level case, then the count case) and the @Int@ guard
+-- (the count case, then an eager @0 < count@ primop case whose
+-- default alternative is the empty spine and whose literal-@1@
+-- alternative is the counted stream). The @Int@ guard is the shape
+-- the pinned frontend emits when the producer worker inlines the
+-- library take's positivity test instead of capturing a precomputed
+-- level; both discard the empty spine for the consumer exit.
+data CfGuard
+  = CfBoolGuard MstgIdent MstgBinder MstgAltType
+                MstgIdent MstgBinder MstgAltType MstgBinder
+  | CfIntGuard MstgIdent MstgBinder MstgAltType MstgBinder MstgBinder
+
+cfGuardIds :: CfGuard -> [MstgIdent]
+cfGuardIds (CfBoolGuard lvl lvlB _ cnt cntB _ wwB) =
+  [lvl, binderIdent lvlB, cnt, binderIdent cntB, binderIdent wwB]
+cfGuardIds (CfIntGuard cnt cntB _ wwB ltB) =
+  [cnt, binderIdent cntB, binderIdent wwB, binderIdent ltB]
+
+cfProdGuard :: MstgExpr -> Maybe (CfGuard, MstgExpr)
 cfProdGuard body = case body of
   MCase (MVar lvl) lvlB lvlTy
         [ MstgAlt (MDataAlt fId) [] (MCon fId2 [])
@@ -1033,9 +1074,39 @@ cfProdGuard body = case body of
           MCase (MVar cnt) cntB cntTy [MstgAlt (MDataAlt ihId) [wwB] inner2]
             | ihId == cfIHashId && cntTy == MAlgAlt cfIntTyId
             , binderReps wwB == [ciIntRep] ->
-                Just (lvl, lvlB, lvlTy, cnt, cntB, cntTy, wwB, inner2)
+                Just (CfBoolGuard lvl lvlB lvlTy cnt cntB cntTy wwB, inner2)
+          _ -> Nothing
+  MCase (MVar cnt) cntB cntTy [MstgAlt (MDataAlt ihId) [wwB] ltCase]
+    -- The @Int@ guard, in the exact emitted form: the count payload
+    -- @ww@, the eager @<#@ primop with the literal @0@ first and
+    -- @ww@ second, an @int@ result binder distinct from @ww@, the
+    -- default alternative returning the empty spine, and the
+    -- literal-@1@ alternative entering the counted stream. Any
+    -- other operator, operand order, alternative order, or empty
+    -- result declines.
+    | ihId == cfIHashId && cntTy == MAlgAlt cfIntTyId
+    , binderReps wwB == [ciIntRep]
+    , binderReps cntB == [ciLiftedRep] ->
+        case ltCase of
+          MCase (MOp (MPrimOp "<#")
+                     [MLitArg (NumberLit "int" "0"), MVarArg wwGot]
+                     [ciIntRep] Nothing)
+                ltB (MPrimAlt ltRep)
+                [ MstgAlt MDefaultAlt [] (MCon nilId [])
+                , MstgAlt (MLitAlt oneLit) [] inner2 ]
+            | wwGot == binderIdent wwB
+            , ltRep == ciIntRep
+            , binderReps ltB == [ciIntRep]
+            , binderIdent ltB /= binderIdent wwB
+            , nilId == ciNilId && oneLit == ciOneLit ->
+                Just (CfIntGuard cnt cntB cntTy wwB ltB, inner2)
           _ -> Nothing
   _ -> Nothing
+
+-- | Every accumulator binder carries the same representation lane.
+cfSameLane :: [MstgBinder] -> Bool
+cfSameLane [] = True
+cfSameLane (a0 : rest) = all (\a -> binderReps a == binderReps a0) rest
 
 cfGoParts :: MstgBind -> MstgIdent
   -> Maybe (MstgIdent, [MstgIdent], MstgBinder, [MstgBinder], MstgBinder, MstgAltType, MstgBinder, MstgBinder, MstgExpr, Maybe [MstgRep], Maybe Bool)
@@ -1044,8 +1115,13 @@ cfGoParts goBind exitId = case goBind of
   -- a heap closure referring to joins is not the canonical consumer
   -- and declines.
   MstgBind b (MClosure "jumped-to" _ goFree (dsB : accBs) body tr dd)
+    -- Every accumulator shares one representation lane, lifted or
+    -- the unboxed @int@ lane of a strict top-level fold: the fused
+    -- loops rebind each accumulator at exactly its own lane below,
+    -- and a mixed-lane loop would mistype the exit application.
     | binderReps dsB == [ciLiftedRep]
-    , all (\a -> binderReps a == [ciLiftedRep]) accBs ->
+    , all (\a -> binderReps a == [ciLiftedRep] || binderReps a == [ciIntRep]) accBs
+    , cfSameLane accBs ->
         case body of
           MCase (MVar dsId) dsCaseB altTy
                 [ MstgAlt (MDataAlt nId) [] exitApp
@@ -1600,14 +1676,253 @@ cfRewriteTail ctx depth expr = case expr of
     Nothing -> Nothing
   other -> cfSubstExpr ctx other
 
-cfGuardExpr :: MstgIdent -> MstgBinder -> MstgAltType -> MstgIdent -> [MstgArg]
-  -> MstgIdent -> MstgBinder -> MstgAltType -> MstgBinder -> MstgExpr -> MstgExpr
-cfGuardExpr lvlId lvlB lvlTy exitId accArgs cntId cntB cntTy wwB inner =
+-- Note [Stream-Fold Strict Next Sinking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The fused step loop binds @$cfNext@ as an updatable thunk
+-- (@f $cfCur@) on every iteration, although most consumers case
+-- @$cfCur@ to its scalar field before the recursive tail call.
+-- When the step function is a closed one-parameter top-level
+-- closure whose body cases its parameter to one constructor with
+-- one scalar field and maps that scalar through a short chain
+-- (at most 'cfMaxInlineSteps') of total primops -- by family
+-- tables, the @+@/@-@/@*@ lane families plus the bitwise and
+-- negation names with exact lane wiring in both emitters
+-- ('cfBitOps': no unwired spellings such as @negateWord64#@, no
+-- @Int#@/@Word#@ name sharing, no 64-bit-lane bitwise names),
+-- each checked against the scalar lane's width, signedness,
+-- and literal range, never division or remainder -- to the same
+-- constructor, then a consumer branch that cases @$cfCur@ to
+-- exactly that constructor and scalar already knows the next
+-- value's fields. Such a branch instead evaluates the same chain
+-- strictly on the unpacked scalar, binds the resulting
+-- constructor once, and substitutes it for @$cfNext@ throughout
+-- the branch (tail-call arguments and the capture lists of joins
+-- defined there stay exact through 'cfSubstExpr'; only when the
+-- chain's exact final value is its last computed step, or the
+-- scalar itself for an empty chain -- an earlier in-scope result
+-- such as @W64# a@ after computing @b = a + 1@ fails closed).
+-- The consumer
+-- case itself is kept, so bottoms, evaluation order, and sharing
+-- (one strict binder, used wherever the thunk was) are unchanged;
+-- the chain is total and pure with no calls, lets, or other free
+-- variables (the closure-free and body-free sets are proved), so
+-- evaluating it at the branch that needs the next value cannot
+-- diverge, throw, or perform effects the thunk hid. Branches
+-- where any obligation fails -- a different constructor or type,
+-- a lifted or multi-field case, a partial or out-of-width primop,
+-- a captured local, rebound watched identities, or no case on
+-- @$cfCur@ at all -- keep the original lazy thunk, which is bound
+-- at the step entry exactly as before whenever any @$cfNext@ use
+-- survives. In mixed branches (a sunk scalar arm beside a live
+-- fallback arm) that entry bind therefore still allocates the
+-- lazy thunk on the sunk path; it is shared, unforced there, and
+-- per-branch rebinding is deliberately not attempted. The sink
+-- is one traversal of the step body with one linear substitution
+-- per sunk branch. The step template is pinned to a closed
+-- @reentrant@ top-level atom (no other updateability or custom
+-- entry convention).
+
+cfMaxInlineSteps :: Int
+cfMaxInlineSteps = 8
+
+data CfInlineStep = CfInlineStep MstgBinder String [MstgArg] MstgRep
+
+data CfInline = CfInline MstgIdent MstgIdent MstgRep MstgIdent [CfInlineStep]
+
+cfBitOps :: [(MstgRep, [String], [String])]
+cfBitOps =
+  [ (MstgRep "int", [], ["negateInt#"])
+  , (MstgRep "int8", ["andInt8#", "orInt8#", "xorInt8#"], ["notInt8#", "negateInt8#"])
+  , (MstgRep "int16", ["andInt16#", "orInt16#", "xorInt16#"], ["notInt16#", "negateInt16#"])
+  , (MstgRep "int32", ["andInt32#", "orInt32#", "xorInt32#"], ["notInt32#", "negateInt32#"])
+  , (MstgRep "int64", [], ["negateInt64#"])
+  , (MstgRep "word", ["and#", "or#", "xor#"], ["not#"])
+  , (MstgRep "word8", [], ["notWord8#"])
+  , (MstgRep "word16", [], ["notWord16#"])
+  , (MstgRep "word32", [], ["notWord32#"])
+  ]
+
+cfTotalOpArity :: String -> MstgRep -> Maybe Int
+cfTotalOpArity op laneRep
+  | Just fam <- famOfOp op, MstgRep (afLane fam) == laneRep = Just 2
+  | otherwise = go cfBitOps
+  where
+    go [] = Nothing
+    go ((lr, bins, uns) : rest)
+      | lr == laneRep && op `elem` bins = Just 2
+      | lr == laneRep && op `elem` uns = Just 1
+      | otherwise = go rest
+
+cfFamOfLane :: MstgRep -> Maybe ArithFam
+cfFamOfLane (MstgRep lane) = case [f | f <- arithFams, afLane f == lane] of
+  (f : _) -> Just f
+  [] -> Nothing
+
+cfMagLe :: String -> Integer -> Bool
+cfMagLe text bound = go 0 text
+  where
+    go acc [] = acc <= bound
+    go acc (c : cs) = let acc2 = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+                       in if acc2 > bound then False else go acc2 cs
+
+cfLitOk :: ArithFam -> MstgLit -> Bool
+cfLitOk fam lit = case lit of
+  NumberLit typ text
+    | typ == afLane fam -> cfLitTextOk fam text
+  _other -> False
+  where
+    cfLitTextOk f txt
+      | afSigned f = case txt of
+          ('-' : mag) -> ciNatTextOk mag && cfMagLe mag (halfOf f)
+          mag -> ciNatTextOk mag && cfMagLe mag (halfOf f - 1)
+      | otherwise = ciNatTextOk txt && cfMagLe txt (2 ^ afWidth f - 1)
+    halfOf f = 2 ^ (afWidth f - 1)
+
+cfInArgOk :: ArithFam -> MstgIdent -> [MstgIdent] -> MstgArg -> Bool
+cfInArgOk fam scalarId stepIds arg = case arg of
+  MLitArg lit -> cfLitOk fam lit
+  MVarArg v -> v == scalarId || v `elem` stepIds
+
+-- | Exact final value of a partly built chain: the head of the
+-- reversed accumulator is the last computed step; an empty chain
+-- returns the scalar itself. Any earlier in-scope intermediate
+-- is not the exact final value and fails closed.
+cfFinalId :: MstgIdent -> [CfInlineStep] -> MstgIdent
+cfFinalId scalarId [] = scalarId
+cfFinalId _scalarId (CfInlineStep b _ _ _ : _rest) = binderIdent b
+
+cfInlineTail :: ArithFam -> MstgIdent -> MstgIdent -> MstgIdent -> [MstgIdent]
+  -> [CfInlineStep] -> MstgExpr -> Maybe ([CfInlineStep], MstgIdent)
+cfInlineTail fam conId paramId scalarId stepIds acc expr = case expr of
+  MCon c [MVarArg v]
+    | c == conId, v == cfFinalId scalarId acc -> Just (reverse acc, v)
+  MCase (MOp (MPrimOp op) args reps Nothing) b (MPrimAlt rep) [MstgAlt MDefaultAlt [] next]
+    | Just arity <- cfTotalOpArity op (MstgRep (afLane fam))
+    , reps == [MstgRep (afLane fam)]
+    , rep == MstgRep (afLane fam)
+    , binderReps b == [MstgRep (afLane fam)]
+    , length args == arity
+    , all (cfInArgOk fam scalarId stepIds) args
+    , binderIdent b `notElem` (paramId : scalarId : stepIds)
+    , length acc < cfMaxInlineSteps
+      -> cfInlineTail fam conId paramId scalarId (binderIdent b : stepIds)
+           (CfInlineStep b op args rep : acc) next
+  _other -> Nothing
+
+cfInlineTemplate :: CiCtx -> MstgIdent -> Maybe CfInline
+cfInlineTemplate ctx fId = case Map.lookup fId (ciTopBinds ctx) of
+  Just (MClosure "reentrant" _ [] [paramB] body (Just tr) _)
+    | tr == [ciLiftedRep]
+    , binderReps paramB == [ciLiftedRep]
+    , isLocalIdent (binderIdent paramB) -> case body of
+        MCase (MVar p) caseB (MAlgAlt ty) [MstgAlt (MDataAlt con) [scalarB] rest]
+          | p == binderIdent paramB
+          , [scalarRep] <- binderReps scalarB
+          , Just fam <- cfFamOfLane scalarRep
+          , binderReps caseB == [ciLiftedRep]
+          , binderIdent caseB `notElem` [p, binderIdent scalarB]
+          , binderIdent scalarB /= p
+          , Set.filter isLocalIdent (freeVarsExprStrict body) == Set.singleton p
+          , Set.null (Set.difference
+              (Set.filter (not . isLocalIdent) (freeVarsExprStrict body))
+              (Set.singleton con))
+            -> case cfInlineTail fam con p (binderIdent scalarB) [] [] rest of
+                 Just (steps, res)
+                   | res == cfFinalId (binderIdent scalarB) (reverse steps)
+                   -> Just (CfInline ty con scalarRep (binderIdent scalarB) steps)
+                 _other -> Nothing
+        _other -> Nothing
+  _other -> Nothing
+
+cfSinkSite :: CiCtx -> String -> CfCtx -> MstgIdent -> MstgRep -> MstgIdent
+  -> [CfInlineStep] -> Int -> MstgBinder -> MstgExpr -> Maybe (MstgExpr, Int)
+cfSinkSite ctx tag sctx conId scalarRep fScalarId steps slot scalarB rhs
+  | binderReps scalarB /= [scalarRep] = Nothing
+  | binderIdent scalarB `elem` [cfCurId sctx, cfNextId sctx, cfDecId sctx, cfTargetId sctx] = Nothing
+  | Set.member (binderIdent scalarB) boundRhs = Nothing
+  | Set.member (binderIdent strictB) boundRhs
+    || Set.member (binderIdent strictB) (freeVarsExprSet rhs) = Nothing
+  | any (\fb -> Set.member (binderIdent fb) boundRhs
+                || Set.member (binderIdent fb) (freeVarsExprSet rhs)) freshBs = Nothing
+  | otherwise = case cfSubstExpr (sctx {cfAccSubs = [(cfNextId sctx, binderIdent strictB)]}) rhs of
+      Just rhs2 -> Just (wrap (zip steps freshBs) rhs2, slot + slotCount)
+      Nothing -> Nothing
+  where
+    boundRhs = boundIdentsExpr rhs
+    freshBs = [ciFresh ctx tag "$cfIn" (toInteger (slot + i)) [scalarRep]
+               | (i, _s) <- zip [0 ..] steps]
+    strictB = ciFresh ctx tag "$cfStrict" (toInteger (slot + length steps)) [ciLiftedRep]
+    slotCount = length steps + 1
+    subs = (fScalarId, binderIdent scalarB)
+             : [(binderIdent b, binderIdent fb) | (CfInlineStep b _ _ _, fb) <- zip steps freshBs]
+    renameArg arg = case arg of
+      MVarArg v -> MVarArg (fromMaybe v (lookup v subs))
+      MLitArg _ -> arg
+    -- Exact-final-value invariant ('cfInlineTemplate'): the last
+    -- fresh binder (or the consumer scalar for an empty chain) is
+    -- the step's returned value, never an earlier intermediate.
+    resultId = case reverse freshBs of
+      [] -> binderIdent scalarB
+      (fb : _) -> binderIdent fb
+    wrap [] rhs2 = MLet False
+      [MstgBind strictB (MConRhs "current" conId [MVarArg resultId] Nothing)] rhs2
+    wrap ((CfInlineStep _b op args rep, fb) : rest) rhs2 =
+      MCase (MOp (MPrimOp op) (map renameArg args) [rep] Nothing) fb (MPrimAlt rep)
+        [MstgAlt MDefaultAlt [] (wrap rest rhs2)]
+
+cfSinkNext :: CiCtx -> String -> CfCtx -> CfInline -> MstgExpr -> (MstgExpr, Int)
+cfSinkNext ctx tag sctx (CfInline ty conId scalarRep fScalarId steps) expr
+  | cfAccK sctx >= 900 = (expr, 0)
+  | Set.member (cfCurId sctx) boundAll || Set.member (cfNextId sctx) boundAll = (expr, 0)
+  | otherwise = go 1000 expr
+  where
+    boundAll = boundIdentsExpr expr
+    go slot e = case e of
+      MCase (MVar curId) caseB (MAlgAlt tyId) [MstgAlt (MDataAlt conIdGot) [scalarB] rhs]
+        | curId == cfCurId sctx, tyId == ty, conIdGot == conId
+        , Set.member (cfNextId sctx) (freeVarsExprSet rhs)
+        , Just (rhs2, slot2) <- cfSinkSite ctx tag sctx conId scalarRep fScalarId steps slot scalarB rhs
+          -> (MCase (MVar curId) caseB (MAlgAlt tyId) [MstgAlt (MDataAlt conIdGot) [scalarB] rhs2], slot2)
+      MCase scrut binder altTy alts -> case go slot scrut of
+        (scrut2, slot2) -> case goAlts slot2 alts of
+          (alts2, slot3) -> (MCase scrut2 binder altTy alts2, slot3)
+      MLet rec binds body -> case go slot body of
+        (body2, slot2) -> (MLet rec binds body2, slot2)
+      MLetNoEscape rec binds body -> case go slot body of
+        (body2, slot2) -> (MLetNoEscape rec binds body2, slot2)
+      MTick tick body -> case go slot body of
+        (body2, slot2) -> (MTick tick body2, slot2)
+      MChargeBytes n body -> case go slot body of
+        (body2, slot2) -> (MChargeBytes n body2, slot2)
+      MSpeculativeEval budget fast fallback -> case go slot fast of
+        (fast2, slot2) -> case go slot2 fallback of
+          (fallback2, slot3) -> (MSpeculativeEval budget fast2 fallback2, slot3)
+      MTmcLoop hole input nil cons elemFn tailFn -> case go slot nil of
+        (nil2, slot2) -> (MTmcLoop hole input nil2 cons elemFn tailFn, slot2)
+      MSimdCountedLoop w idx bound body -> case go slot body of
+        (body2, slot2) -> (MSimdCountedLoop w idx bound body2, slot2)
+      other -> (other, slot)
+    goAlts slot [] = ([], slot)
+    goAlts slot (MstgAlt c bs rhs : rest) = case go slot rhs of
+      (rhs2, slot2) -> case goAlts slot2 rest of
+        (rest2, slot3) -> (MstgAlt c bs rhs2 : rest2, slot3)
+
+cfGuardExpr :: CfGuard -> MstgIdent -> [MstgArg] -> MstgExpr -> MstgExpr
+cfGuardExpr (CfBoolGuard lvlId lvlB lvlTy cntId cntB cntTy wwB) exitId accArgs inner =
   MCase (MVar lvlId) lvlB lvlTy
     [ MstgAlt (MDataAlt cfFalseId) [] (MApp exitId accArgs)
     , MstgAlt (MDataAlt cfTrueId) []
         (MCase (MVar cntId) cntB cntTy [MstgAlt (MDataAlt cfIHashId) [wwB] inner])
     ]
+cfGuardExpr (CfIntGuard cntId cntB cntTy wwB ltB) exitId accArgs inner =
+  MCase (MVar cntId) cntB cntTy
+    [ MstgAlt (MDataAlt cfIHashId) [wwB]
+        (MCase (MOp (MPrimOp "<#")
+                     [MLitArg (NumberLit "int" "0"), MVarArg (binderIdent wwB)]
+                     [ciIntRep] Nothing)
+               ltB (MPrimAlt ciIntRep)
+               [ MstgAlt MDefaultAlt [] (MApp exitId accArgs)
+               , MstgAlt (MLitAlt ciOneLit) [] inner ])]
 
 cfInnerExpr :: [CfEntry] -> [MstgBind] -> MstgArg -> MstgIdent -> MstgIdent -> [MstgArg] -> MstgExpr
 cfInnerExpr beforeEntries skipBinds nArg lastSkipId goFId accArgs =
@@ -1636,6 +1951,293 @@ cfPrefixNilBind prodId nilId bind = case bind of
     substArg (MVarArg i) | i == prodId = MVarArg nilId
     substArg a = a
 
+-- | Rename every occurrence of one identity in an expression (in
+-- variable, callee, loop-function, and capture positions). Total
+-- over every expression form; the caller proves the old identity is
+-- bound nowhere in the expression, so no binder is renamed and no
+-- occurrence is captured by the new one.
+cfRenameId :: MstgIdent -> MstgIdent -> MstgIdent -> MstgIdent
+cfRenameId from to i
+  | i == from = to
+  | otherwise = i
+
+cfRenameArg :: MstgIdent -> MstgIdent -> MstgArg -> MstgArg
+cfRenameArg from to arg = case arg of
+  MVarArg i -> MVarArg (cfRenameId from to i)
+  MLitArg _ -> arg
+
+cfRenameRhs :: MstgIdent -> MstgIdent -> MstgRhs -> MstgRhs
+cfRenameRhs from to rhs = case rhs of
+  MClosure u c free args body tr dd -> MClosure u c
+    (map (cfRenameId from to) free) args (cfRenameFun from to body) tr dd
+  MConRhs c con args ticks ->
+    MConRhs c con (map (cfRenameArg from to) args) ticks
+  MThunk body -> MThunk (cfRenameFun from to body)
+  MSingleEntry body -> MSingleEntry (cfRenameFun from to body)
+  MSelector field con scrut -> MSelector field con (cfRenameArg from to scrut)
+
+cfRenameBind :: MstgIdent -> MstgIdent -> MstgBind -> MstgBind
+cfRenameBind from to bind = case bind of
+  MstgBind b rhs -> MstgBind b (cfRenameRhs from to rhs)
+
+cfRenameFun :: MstgIdent -> MstgIdent -> MstgExpr -> MstgExpr
+cfRenameFun from to expr = case expr of
+  MVar i -> MVar (cfRenameId from to i)
+  MApp fun args ->
+    MApp (cfRenameId from to fun) (map (cfRenameArg from to) args)
+  MLit _ -> expr
+  MCon con args -> MCon con (map (cfRenameArg from to) args)
+  MOp op args reps tycon -> MOp op (map (cfRenameArg from to) args) reps tycon
+  MCase scrut binder altTy alts -> MCase (cfRenameFun from to scrut) binder
+    altTy (map renameAlt alts)
+  MLet rec binds body ->
+    MLet rec (map (cfRenameBind from to) binds) (cfRenameFun from to body)
+  MLetNoEscape rec binds body -> MLetNoEscape rec
+    (map (cfRenameBind from to) binds) (cfRenameFun from to body)
+  MTick tick body -> MTick tick (cfRenameFun from to body)
+  MDirectCall fun args reps ->
+    MDirectCall (cfRenameId from to fun) (map (cfRenameArg from to) args) reps
+  MPureRecCall fun args depth reps ->
+    MPureRecCall (cfRenameId from to fun) (map (cfRenameArg from to) args)
+      depth reps
+  MUnboxedReturn con args -> MUnboxedReturn con (map (cfRenameArg from to) args)
+  MAllocCon mode con args ->
+    MAllocCon mode con (map (cfRenameArg from to) args)
+  MAllocSelector mode con scrut ->
+    MAllocSelector mode con (cfRenameArg from to scrut)
+  MSpeculativeEval budget fast fallback ->
+    MSpeculativeEval budget (cfRenameFun from to fast)
+      (cfRenameFun from to fallback)
+  MRegionVirtualCon con args ->
+    MRegionVirtualCon con (map (cfRenameArg from to) args)
+  MTmcLoop hole input nil cons elemFn tailFn -> MTmcLoop hole
+    (cfRenameArg from to input) (cfRenameFun from to nil)
+    (cfRenameId from to cons) (cfRenameId from to elemFn)
+    (cfRenameId from to tailFn)
+  MManagedSlice owner off len -> MManagedSlice (cfRenameArg from to owner)
+    (cfRenameArg from to off) (cfRenameArg from to len)
+  MSimdCountedLoop width idx bound body -> MSimdCountedLoop width idx
+    (cfRenameArg from to bound) (cfRenameFun from to body)
+  MMakeHaskellWeak key val fin -> MMakeHaskellWeak (cfRenameArg from to key)
+    (cfRenameArg from to val) (fmap (cfRenameArg from to) fin)
+  MChargeBytes n body -> MChargeBytes n (cfRenameFun from to body)
+  where
+    renameAlt alt = case alt of
+      MstgAlt con binders rhs -> MstgAlt con binders (cfRenameFun from to rhs)
+
+-- | The accumulator has exactly one lane, the lifted or
+-- unboxed-@int@ lane, and the declared result is that same lane.
+cfAccLaneOk :: [MstgRep] -> [MstgRep] -> Bool
+cfAccLaneOk [accRep] resReps =
+  (accRep == ciIntRep || accRep == ciLiftedRep) && resReps == [accRep]
+cfAccLaneOk _ _ = False
+
+-- | Canonical signed-64 @int@ literal text, range-checked against
+-- the @int@ lane width/signedness (mirrors 'cfLitOk' for that lane
+-- without building an unbounded integer: 'cfMagLe' bails out as
+-- soon as the magnitude exceeds the bound).
+cfIntLitOk :: String -> Bool
+cfIntLitOk text = case text of
+  '-' : mag -> ciNatTextOk mag && cfMagLe mag (2 ^ (63 :: Integer))
+  mag -> ciNatTextOk mag && cfMagLe mag (2 ^ (63 :: Integer) - 1)
+
+-- | Argument lists of every saturated application of one identity
+-- in an expression, including under nested binders (total mirror of
+-- 'cfRenameFun'). Callers use it only where the identity is bound
+-- nowhere in the expression, so no binder tracking is needed.
+cfAppsOf :: MstgIdent -> MstgExpr -> [[MstgArg]]
+cfAppsOf target expr = go expr
+  where
+    go e = case e of
+      MApp fun args | fun == target -> [args]
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MCase scrut _ _ alts -> go scrut ++ concatMap goAlt alts
+      MLet _ binds body -> concatMap goBind binds ++ go body
+      MLetNoEscape _ binds body -> concatMap goBind binds ++ go body
+      MTick _ body -> go body
+      MDirectCall fun args _ | fun == target -> [args]
+      MDirectCall _ _ _ -> []
+      MPureRecCall fun args _ _ | fun == target -> [args]
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MSpeculativeEval _ fast fallback -> go fast ++ go fallback
+      MRegionVirtualCon _ _ -> []
+      MTmcLoop _ _ nil _ _ _ -> go nil
+      MManagedSlice _ _ _ -> []
+      MSimdCountedLoop _ _ _ body -> go body
+      MMakeHaskellWeak _ _ _ -> []
+      MChargeBytes _ body -> go body
+    goAlt (MstgAlt _ _ rhs) = go rhs
+    goBind (MstgBind _ rhs) = goRhs rhs
+    goRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> go body
+      MConRhs _ _ _ _ -> []
+      MThunk body -> go body
+      MSingleEntry body -> go body
+      MSelector _ _ _ -> []
+
+-- | Every recursive application of the top fold inside its cons
+-- body has exactly the spine and accumulator arguments at the
+-- fold's own lanes: a variable argument's every binder of that
+-- identity in scope (parameters, cons alternatives, and binders
+-- inside the cons body) sits at the expected lane, and a literal
+-- accumulator is a range-checked @int@ literal at the @int@ lane.
+-- A lifted head passed to an @int@ accumulator, an unknown or
+-- ambiguous variable, or any other argument shape declines.
+cfFoldAppLanesOk :: MstgIdent -> MstgBinder -> MstgBinder
+                 -> MstgBinder -> MstgBinder -> MstgBinder -> MstgExpr -> Bool
+cfFoldAppLanesOk fId dsB accB dsCaseB yB ysB consBody =
+  all appOk (cfAppsOf fId consBody)
+  where
+    scopeBinders = dsB : accB : dsCaseB : yB : ysB
+      : ciBindersRhs (MThunk consBody)
+    argOk expected arg = case arg of
+      MVarArg v ->
+        let repsList = [binderReps b | b <- scopeBinders, binderIdent b == v]
+         in not (null repsList) && all (== expected) repsList
+      MLitArg (NumberLit "int" txt) ->
+        expected == [ciIntRep] && cfIntLitOk txt
+      MLitArg _ -> False
+    appOk args = case args of
+      [spineArg, accArg] ->
+        argOk [ciLiftedRep] spineArg && argOk (binderReps accB) accArg
+      _ -> False
+
+-- | The proved top-level strict-fold consumer: a closed
+-- @reentrant@ closure over exactly a spine parameter and one
+-- accumulator parameter (lifted or unboxed-@int@ lane, the same
+-- lane as its declared result), whose body cases the spine to
+-- @[]@ returning the accumulator unmodified, or to a cons cell
+-- whose body is the consumer body. Any capture, extra parameter,
+-- other result lane, different spine case, or nil alternative not
+-- returning the exact accumulator declines.
+cfTopFold :: CiCtx -> MstgIdent
+  -> Maybe (MstgBinder, MstgBinder, MstgBinder, MstgBinder, MstgBinder, MstgExpr)
+cfTopFold ctx fId = case Map.lookup fId (ciTopBinds ctx) of
+  Just (MClosure "reentrant" _ free [dsB, accB] body (Just resReps) _)
+    | null free
+    , binderReps dsB == [ciLiftedRep]
+    , cfAccLaneOk (binderReps accB) resReps
+    , maybe False (\fBinder -> binderReps fBinder == [ciLiftedRep])
+        (Map.lookup fId (ciBinders ctx)) ->
+        case body of
+          MCase (MVar dsGot) dsCaseB (MAlgAlt listTy)
+                [ MstgAlt (MDataAlt nilId) [] (MVar nilVar)
+                , MstgAlt (MDataAlt consId) [yB, ysB] consBody ]
+            | dsGot == binderIdent dsB
+            , listTy == ciListTyconId && nilId == ciNilId
+            , consId == ciConsId && nilVar == binderIdent accB
+            , binderReps dsCaseB == [ciLiftedRep]
+            , binderReps yB == [ciLiftedRep]
+            , binderReps ysB == [ciLiftedRep]
+            , Set.size (Set.fromList
+                [ binderIdent dsB, binderIdent accB, binderIdent dsCaseB
+                , binderIdent yB, binderIdent ysB ]) == 5
+            , Set.filter isLocalIdent (freeVarsExprStrict body)
+                `Set.isSubsetOf` Set.fromList [binderIdent dsB, binderIdent accB]
+            , Set.notMember (binderIdent dsB) (freeVarsExprSet consBody)
+            , Set.notMember fId (boundIdentsExpr consBody)
+            , cfFoldAppLanesOk fId dsB accB dsCaseB yB ysB consBody ->
+                Just (dsB, accB, dsCaseB, yB, ysB, consBody)
+          _ -> Nothing
+  _ -> Nothing
+
+-- | Adapter for the floated top-level consumer shape (Note
+-- [Stream-Fold Fusion Of Counted Iterate]): the producer let chain
+-- ends in one saturated application of a proved top-level strict
+-- fold to the spine and exactly one initial accumulator at the
+-- fold's own lane, with no local exit or loop joins. The adapter
+-- synthesizes the missing local exit join (returning its
+-- accumulator parameter unmodified, the fold's nil alternative) and
+-- local loop join (the fold's spine case over its cons body, with
+-- recursive calls renamed to the fresh loop binder), then feeds
+-- the synthetic chain to 'cfMatchChain' unchanged: every producer,
+-- prefix, guard, tail-site, capture, and scope proof below is the
+-- existing one, applied to the synthetic chain. The original
+-- top-level fold bind is never moved or altered; the fused copies
+-- are uniquified by 'cfMatchChain' as for a local consumer, and a
+-- synthetic identity occurring anywhere unexpected declines there
+-- exactly as a local one would. The fold identity must be bound
+-- nowhere in the site or its cons body (modulo the top bind
+-- itself), the producer guard binders must collide with no consumer
+-- parameter or cons-body binder, and the initial accumulator must
+-- be a literal or variable at the fold's lane.
+cfMatchTop :: CiCtx -> MstgExpr -> Maybe MstgExpr
+cfMatchTop ctx expr = do
+  let (chain, finalBody) = cfCollectChain expr
+  (prodEntry, prefixEntries) <- case chain of
+    [] -> Nothing
+    (e : rest) -> Just (e, rest)
+  let CfEntry prodNoEsc prodRec prodBind = prodEntry
+  if not prodNoEsc && not prodRec
+       && all (\(CfEntry ne rec _) -> not ne && not rec) prefixEntries
+     then Just () else Nothing
+  (topId, fId, initArgs) <- case finalBody of
+    MApp fun (MVarArg t : rest) -> Just (t, fun, rest)
+    _ -> Nothing
+  if not (isLocalIdent fId) && length initArgs == 1
+     then Just () else Nothing
+  (dsB, accB, dsCaseB, yB, ysB, original) <- cfTopFold ctx fId
+  fIndex <- Map.lookupIndex fId (ciBinders ctx)
+  siteIndex <- Map.lookupIndex topId (ciBinders ctx)
+  -- See Note [Stream-Fold Fusion Of Counted Iterate]. A floated
+  -- consumer has an independent local namespace. Rename its internal
+  -- case and let binders before composition, while the two scopes
+  -- are still separate. Keep the external parameters subject to
+  -- the disjointness checks below.
+  let callerIds = boundIdentsExpr expr `Set.union` freeVarsExprSet expr
+      -- Thread the same supply through both transformations. Even a
+      -- serialized binder with the spelling of a generated loop
+      -- parameter must remain distinct after alpha-renaming.
+      (consBody, nextOrdinal) =
+        uniquifyLocalsAvoiding callerIds (ciFreshBase ctx) original
+      innerCtx = ctx { ciFreshBase = nextOrdinal }
+      tagTop = "cfT" ++ show fIndex ++ "x" ++ show siteIndex
+      exitB = ciFresh innerCtx tagTop "$cfTopExit" 0 (binderReps accB)
+      etaB = ciFresh innerCtx tagTop "$cfTopEta" 1 (binderReps accB)
+      goB = ciFresh innerCtx tagTop "$cfTopGo" 2 [ciLiftedRep]
+      initOk = case initArgs of
+        [MLitArg (NumberLit "int" txt)]
+          | binderReps accB == [ciIntRep] && cfIntLitOk txt -> True
+        [MVarArg v] -> case Map.lookup v (ciBinders ctx) of
+          Just vb -> binderReps vb == binderReps accB
+          Nothing -> False
+        _ -> False
+  if initOk then Just () else Nothing
+  if Set.member fId (boundIdentsExpr expr)
+       || Set.member fId (boundIdentsExpr consBody)
+     then Nothing else Just ()
+  prodBody0 <- case prodBind of
+    MstgBind _ (MClosure "updatable" _ _ [] body _ _) -> Just body
+    _ -> Nothing
+  (cfGuard0, _prodInner0) <- cfProdGuard prodBody0
+  let guardIds0 = cfGuardIds cfGuard0
+      consumerParamIds = map binderIdent [dsB, accB, dsCaseB, yB, ysB]
+  if any (`elem` consumerParamIds) guardIds0
+       || any (`Set.member` boundIdentsExpr consBody) guardIds0
+     then Nothing else Just ()
+  let consBody2 = cfRenameFun fId (binderIdent goB) consBody
+      exitBind = MstgBind exitB (MClosure "jumped-to" "current" [] [etaB]
+        (MVar (binderIdent etaB)) (Just (binderReps accB)) Nothing)
+      goBodySynth = MCase (MVar (binderIdent dsB)) dsCaseB
+        (MAlgAlt ciListTyconId)
+        [ MstgAlt (MDataAlt ciNilId) [] (MApp (binderIdent exitB)
+            [MVarArg (binderIdent accB)])
+        , MstgAlt (MDataAlt ciConsId) [yB, ysB] consBody2 ]
+      goBindSynth = MstgBind goB (MClosure "jumped-to" "current" []
+        [dsB, accB] goBodySynth (Just (binderReps accB)) Nothing)
+      synthFinal = MApp (binderIdent goB) (MVarArg topId : initArgs)
+      synth = foldr cfWrapEntry synthFinal
+        (prodEntry : prefixEntries
+         ++ [CfEntry True False exitBind, CfEntry True True goBindSynth])
+  cfMatchChain innerCtx synth
+
 cfMatchChain :: CiCtx -> MstgExpr -> Maybe MstgExpr
 cfMatchChain ctx expr = do
   let (chain, finalBody) = cfCollectChain expr
@@ -1653,13 +2255,20 @@ cfMatchChain ctx expr = do
     MstgBind b (MClosure "updatable" _ free [] body _ _)
       | binderReps b == [ciLiftedRep] -> Just (binderIdent b, free, body)
     _ -> Nothing
-  (lvlId, lvlB, lvlTy, cntId, cntB, cntTy, wwB, prodInner) <- cfProdGuard prodBody
-  (exitId, exitFree, exitBody, exitParamId) <- case exitBind of
+  (cfGuard, prodInner) <- cfProdGuard prodBody
+  (exitId, exitFree, exitBody, exitParamId, exitParamReps) <- case exitBind of
     MstgBind b (MClosure "jumped-to" _ free [a] body _ _)
-      | binderReps a == [ciLiftedRep] -> Just (binderIdent b, free, body, binderIdent a)
+      | binderReps a == [ciLiftedRep] || binderReps a == [ciIntRep]
+        -> Just (binderIdent b, free, body, binderIdent a, binderReps a)
     _ -> Nothing
   (goId, goFree, dsB, accBs, dsCaseB, goAltTy, yB, ysB, consBody, goTr, goDd) <-
     cfGoParts goBind exitId
+  -- The exit parameter lane must be the accumulator lane: the exit
+  -- application passes every accumulator into that one parameter
+  -- slot (the single-accumulator consumer form), so a lane mismatch
+  -- would mistype every fused exit.
+  if all (\a -> binderReps a == exitParamReps) accBs
+     then Just () else Nothing
   (topId, initArgs) <- case finalBody of
     MApp fun (MVarArg t : rest) | fun == goId -> Just (t, rest)
     _ -> Nothing
@@ -1752,8 +2361,8 @@ cfMatchChain ctx expr = do
         [binderIdent b | CfEntry _ _ (MstgBind b _) <- beforeEntries]
       skipBound = Set.fromList [binderIdent b | MstgBind b _ <- skipBinds]
       ownerIds = Set.fromList
-        ([prodId, goId, exitId, yId, ysId, dsId, dsCaseId, exitParamId
-         , lvlId, cntId, binderIdent wwB] ++ accIds)
+        ([prodId, goId, exitId, yId, ysId, dsId, dsCaseId, exitParamId]
+         ++ cfGuardIds cfGuard ++ accIds)
       beforeFree = Set.unions
         [freeVarsRhsSet rhs | CfEntry _ _ (MstgBind _ rhs) <- beforeEntries]
       skipFree = Set.unions
@@ -1770,8 +2379,46 @@ cfMatchChain ctx expr = do
        && Set.notMember fId chainIds
        && Set.notMember fId ownerIds
      then Just () else Nothing
-  goIndex <- Map.lookupIndex goId (ciBinders ctx)
-  let tag = "cf" ++ show goIndex
+  -- Complete consumer/producer disjointness: the fused form splices
+  -- copies of the consumer body under the producer guard binders
+  -- (every guard binder, case binders included), the transplanted
+  -- seed lets, and the skip binds, with the consumer parameters as
+  -- the surrounding loop binders. Consumer locals live in their own
+  -- top-level scope from the producer's, so an identity shared
+  -- across those scopes (an accumulator parameter that is also a
+  -- producer guard or seed-let binder, a consumer binder rebound
+  -- by a transplanted let, a producer free variable captured by a
+  -- consumer parameter) would capture or shadow the spliced copy.
+  -- Any such sharing, in either direction, declines the whole site;
+  -- the local-consumer chain is audited identically.
+  let producerBinders = Set.unions
+        [ Set.fromList (cfGuardIds cfGuard), chainIds, beforeBound
+        , skipBound, boundIdentsExpr prodBody ]
+      consumerBinders = Set.fromList
+        ([dsId, dsCaseId, yId, ysId, exitParamId] ++ accIds)
+        `Set.union` consBound
+      producerFree = Set.unions
+        [ freeVarsExprSet prodBody, closureFreeIdentsExpr prodBody
+        , beforeFree, skipFree
+        , Set.fromList ([fId, seedId, lastSkipId] ++ prodFree)
+        , Set.fromList (cfArgVars nArg) ]
+  if Set.null (Set.intersection producerBinders consumerBinders)
+       && Set.null (Set.intersection
+              (producerBinders
+               `Set.difference` Set.fromList [goId, exitId])
+              consFree)
+       && Set.null (Set.intersection consumerBinders producerFree)
+     then Just () else Nothing
+  -- The fresh tag distinguishes this site's new locals from every
+  -- other site's. A local consumer is found in the binder map by
+  -- position; the synthetic consumer built by 'cfMatchTop' is a
+  -- fresh local bound nowhere in the input, so it is distinguished
+  -- by its own fresh name and ordinal instead (both already encode
+  -- the top-level fold it was adapted from).
+  let tag = case Map.lookupIndex goId (ciBinders ctx) of
+        Just goIndex -> "cf" ++ show goIndex
+        Nothing -> "cfTop" ++ miName goId
+                   ++ maybe "" (\o -> show (o - ciFreshBase ctx)) (miOrdinal goId)
       goFB = ciFresh ctx tag "$cfGo" 0 [ciLiftedRep]
       preB = ciFresh ctx tag "$cfPre" 1 [ciLiftedRep]
       nB = ciFresh ctx tag "$cfN" 2 [ciIntRep]
@@ -1779,8 +2426,8 @@ cfMatchChain ctx expr = do
       cfCaseB = ciFresh ctx tag "$cfCase" 4 [ciIntRep]
       decB = ciFresh ctx tag "$cfDec" 5 [ciIntRep]
       nextB = ciFresh ctx tag "$cfNext" 6 [ciLiftedRep]
-      cfAccBs = [ciFresh ctx tag "$cfAcc" (7 + i) [ciLiftedRep]
-                 | (i, _a) <- zip [0 ..] accBs]
+      cfAccBs = [ciFresh ctx tag "$cfAcc" (7 + i) (binderReps a)
+                 | (i, a) <- zip [0 ..] accBs]
       nilB = ciFresh ctx tag "$cfNil" (7 + toInteger (length accBs)) [ciLiftedRep]
       accSubs = zip accIds (map binderIdent cfAccBs)
       accK = length accBs
@@ -1796,11 +2443,23 @@ cfMatchChain ctx expr = do
   let accVarArgs = [MVarArg (binderIdent a) | a <- accBs]
       nextBind = MstgBind nextB
         (ciThunkClosure [fId, binderIdent curB] (MApp fId [MVarArg (binderIdent curB)]))
+      -- Strict-next sinking (Note [Stream-Fold Strict Next Sinking]):
+      -- branches of the step body dominated by a scalar case on
+      -- @$cfCur@ may construct the next value strictly instead;
+      -- the lazy thunk bind is kept exactly when any @$cfNext@ use
+      -- survives the sink, as in the unfused form.
+      (stepBody2, needsNext) = case cfInlineTemplate ctx fId of
+        Just tmpl -> let (b2, _slot) = cfSinkNext ctx tag
+                          (baseCtx CfStepMode (binderIdent goFB) accSubs) tmpl stepBody
+                     in (b2, Set.member (binderIdent nextB) (freeVarsExprSet b2)
+                              || Set.member (binderIdent nextB) (closureFreeIdentsExpr b2))
+        Nothing -> (stepBody, True)
       stepWrapped =
         MCase (MOp (MPrimOp "-#") [MVarArg (binderIdent cfCaseB), MLitArg ciOneLit]
                    [ciIntRep] Nothing)
               decB (MPrimAlt ciIntRep)
-          [MstgAlt MDefaultAlt [] (MLet False [nextBind] stepBody)]
+          [MstgAlt MDefaultAlt []
+              (if needsNext then MLet False [nextBind] stepBody2 else stepBody2)]
       goFBody =
         MCase (MVar (binderIdent nB)) cfCaseB (MPrimAlt ciIntRep)
           [ MstgAlt MDefaultAlt [] stepWrapped
@@ -1819,8 +2478,7 @@ cfMatchChain ctx expr = do
       innerFor accArgs =
         cfInnerExpr beforeEntries skipBinds nArg lastSkipId (binderIdent goFB) accArgs
       transFor accArgs =
-        cfGuardExpr lvlId lvlB lvlTy exitId accArgs cntId cntB cntTy wwB
-                    (innerFor accArgs)
+        cfGuardExpr cfGuard exitId accArgs (innerFor accArgs)
       preBody =
         MCase (MVar (binderIdent dsB)) dsCaseB goAltTy
           [ MstgAlt (MDataAlt ciNilId) [] (transFor accVarArgs)
@@ -2011,10 +2669,15 @@ strictMaximumOrdinal = go 0
        in acc2 `seq` go acc2 xs
 
 uniquifyLocals :: MstgExpr -> MstgExpr
-uniquifyLocals expr = fst (go Set.empty Map.empty base expr)
+uniquifyLocals expr = fst (uniquifyLocalsAvoiding Set.empty 0 expr)
+
+-- | Alpha-rename duplicate locals, reserving an outer namespace
+-- before copying a body across a binding boundary.
+uniquifyLocalsAvoiding :: Set.Set MstgIdent -> Integer -> MstgExpr -> (MstgExpr, Integer)
+uniquifyLocalsAvoiding reserved start expr = go reserved Map.empty (max base start) expr
   where
     base = 1 + strictMaximumOrdinal [o | Just o <- map miOrdinal (Set.toList idents)]
-    idents = boundIdentsExpr expr `Set.union` freeVarsExprSet expr
+    idents = reserved `Set.union` boundIdentsExpr expr `Set.union` freeVarsExprSet expr
     rename renaming v = Map.findWithDefault v v renaming
     -- Every binder a processed right-hand side contributes to the
     -- enclosing backend local namespace (strict bodies are walked
