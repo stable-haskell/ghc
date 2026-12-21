@@ -5886,7 +5886,7 @@ emitBody ctx origin cb = do
               where
                 isBigNatFastInvoke (CInvokeStatic o n _)
                   = o == "ghcjvm/rts/BigNatOps"
-                    && n `elem` ["tryMulWordEntry", "tryAddEntry"]
+                    && n `elem` ["tryMulWordEntry", "tryAddEntry", "tryDecimalFoldBytes"]
                 isBigNatFastInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
@@ -7611,7 +7611,7 @@ strictFoldPlan ctx env origin cb body = do
               ++ map locKey (map binderIdent
                    [xs, acc, listB, hd, tl, accB, a, invB, i, headB, x])
         Monad.guard (length scope == Set.size (Set.fromList scope))
-        (hops, boxLegs, applyGuard, makeStep) <- foldArithmetic ctx self
+        (hops, boxLegs, applyGuard, makeStep) <- foldArithmetic FoldBoxed ctx self
           (binderIdent tl) listTy
           (if modInv then [invId] else []) scope
           [(binderIdent a, "int", True, \s _ _ -> [CLoadLong s]),
@@ -7625,27 +7625,49 @@ strictFoldPlan ctx env origin cb body = do
     -- exit proof above, and every leaf consumed exactly once.
     _ -> do
       Monad.guard (not modInv && length prefix <= 1 && exitJoinOk)
-      MCase (MVar accId) accB (MAlgAlt intTy)
-        [MstgAlt (MDataAlt box) [a]
-          (MCase (MVar headId) headB (MAlgAlt elemTy)
-            [MstgAlt (MDataAlt elemCon) [x] step])] <- pure consBody
-      Monad.guard (all lifted [accB, headB]
-          && accId == binderIdent acc && intTy == ty "Int"
-          && headId == binderIdent hd && box == intBoxIdent
-          && binderRepString a == Just "int")
-      intIx <- exactCtorIndex ctx box 1 ["int"]
-      elemRep <- binderRepString x
-      Monad.guard ((elemCon == charBoxIdent && elemRep == "word" && elemTy == ty "Char")
-          || (elemCon == intBoxIdent && elemRep == "int" && elemTy == intTy))
-      elemIx <- exactCtorIndex ctx elemCon 1 [elemRep]
-      let scope = map fst savedCaps ++ map locKey (self : exit : map binderIdent [xs, acc, listB, hd, tl, accB, a, headB, x])
-      Monad.guard (length scope == Set.size (Set.fromList scope))
-      (hops, boxLegs, applyGuard, makeStep) <- foldArithmetic ctx self
-        (binderIdent tl) listTy [] scope
-        [(binderIdent a, "int", False, \s _ _ -> [CLoadLong s]),
-         (binderIdent x, elemRep, False, \_ s _ -> [CLoadLong s])] step
+      let outer = map fst savedCaps ++ map locKey
+            (self : exit : map binderIdent [xs, acc, listB, hd, tl])
+      PlainFold _ intIx elemIx hops boxLegs applyGuard makeStep <-
+        plainFoldStep ctx self listTy outer acc hd tl consBody
       pure (strictFoldLoop ctx lab listSlot accSlot consIx intIx elemIx
               hops boxLegs applyGuard makeStep)
+
+-- | Proven element constructor, box and element rows, step cost,
+-- extra boxes, apply-poll requirement, and scalar emitter.
+data PlainFold = PlainFold MstgIdent Int Int Int Int Bool FoldStepOps
+
+-- See Note [Folding a decimal rendering]. Both consumers must prove
+-- the same destructuring order and linear use of the scalar fields.
+plainFoldStep :: MCtx -> MstgIdent -> MstgIdent -> [LocKey]
+              -> MstgBinder -> MstgBinder -> MstgBinder -> MstgExpr
+              -> Maybe PlainFold
+plainFoldStep ctx self listTy outer acc hd tl consBody = do
+  let ty name = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types")
+                  "t" name Nothing Nothing
+      lifted b = binderRepString b == Just "lifted"
+  MCase (MVar accId) accB (MAlgAlt intTy)
+    [MstgAlt (MDataAlt box) [a]
+      (MCase (MVar headId) headB (MAlgAlt elemTy)
+        [MstgAlt (MDataAlt elemCon) [x] step])] <- pure consBody
+  Monad.guard (all lifted [accB, headB]
+      && accId == binderIdent acc && intTy == ty "Int"
+      && headId == binderIdent hd && box == intBoxIdent
+      && binderRepString a == Just "int")
+  intIx <- exactCtorIndex ctx box 1 ["int"]
+  elemRep <- binderRepString x
+  Monad.guard ((elemCon == charBoxIdent && elemRep == "word" && elemTy == ty "Char")
+      || (elemCon == intBoxIdent && elemRep == "int" && elemTy == intTy))
+  elemIx <- exactCtorIndex ctx elemCon 1 [elemRep]
+  let scope = outer ++ map (locKey . binderIdent) [accB, a, headB, x]
+  Monad.guard (length scope == Set.size (Set.fromList scope))
+  (hops, boxLegs, applyGuard, makeStep) <- foldArithmetic FoldBoxed ctx self
+    (binderIdent tl) listTy [] scope
+    [(binderIdent a, "int", False, \s _ _ -> [CLoadLong s]),
+     (binderIdent x, elemRep, False, \_ s _ -> [CLoadLong s])] step
+  pure (PlainFold elemCon intIx elemIx hops boxLegs applyGuard makeStep)
+
+-- | The recursive actual must preserve the entry representation.
+data FoldAccumulator = FoldBoxed | FoldInt
 
 -- | Scalar step emission over the accumulator, element and
 -- invariant long slots.
@@ -7676,14 +7698,14 @@ type FoldBodyTerm = (MstgIdent, String, Bool, FoldBodyOps)
 -- applies at all (only on the forwarding-application path).
 -- Ordinary lowering independently checks the complete
 -- worker, including its exit.
-foldArithmetic :: MCtx -> MstgIdent -> MstgIdent -> MstgIdent
+foldArithmetic :: FoldAccumulator -> MCtx -> MstgIdent -> MstgIdent -> MstgIdent
                -> [MstgIdent] -> [LocKey] -> [FoldTerm]
                -> MstgExpr -> Maybe (Int, Int, Bool, FoldStepOps)
 -- The @[MstgIdent]@ is the exact leading actuals of the recursive
 -- tail call before the tail and reboxed accumulator: empty for a
 -- capture-carried invariant, or the one invariant formal itself
 -- for a module worker, which must recur as that very @MVarArg@.
-foldArithmetic ctx self tl listTy selfPrefix initialScope initialTerms =
+foldArithmetic accRep ctx self tl listTy selfPrefix initialScope initialTerms =
   walkArithmetic initialScope initialTerms [] 0 0 False
   where
     intTyIdent :: MstgIdent
@@ -7713,7 +7735,7 @@ foldArithmetic ctx self tl listTy selfPrefix initialScope initialTerms =
       MLet False [MstgBind tmp (MConRhs "current" con [arg] Nothing)]
           (MCase (MVar tailId) next (MAlgAlt nextTy)
             [MstgAlt MDefaultAlt [] (MApp callee callArgs)])
-        | con == intBoxIdent && nextTy == listTy && tailId == tl
+        | FoldBoxed <- accRep, con == intBoxIdent && nextTy == listTy && tailId == tl
         , binderRepString tmp == Just "lifted" && binderRepString next == Just "lifted"
         , callee == self -> do
           -- Exact recursive actuals: the proven leading prefix
@@ -7739,6 +7761,19 @@ foldArithmetic ctx self tl listTy selfPrefix initialScope initialTerms =
                       , rep == "int" || rep == "word"] <= 3
             && all (\(_, _, repeatable, _) -> repeatable) remaining)
           pure (hops, boxLegs, applied, result)
+      -- A worker-wrapper split can carry the accumulator unboxed.
+      -- Require the same forced tail, exactly two recursive actuals,
+      -- and a single-use scalar result. No application, invariant or
+      -- allocation is permitted across this backedge.
+      MCase (MVar tailId) next (MAlgAlt nextTy)
+          [MstgAlt MDefaultAlt [] (MApp callee [MVarArg ys, value])]
+        | FoldInt <- accRep, null selfPrefix, callee == self
+        , nextTy == listTy && tailId == tl, binderRepString next == Just "lifted"
+        , ys == binderIdent next, locKey ys `notElem` scope
+        , null closures, hops == 0, boxLegs == 0, not applied -> do
+          (result, remaining) <- takeOperand "int" value terms
+          Monad.guard (null remaining)
+          pure (0, 0, False, result)
       -- Boxed scalar alias: a single-use lifted name for one
       -- already-scalar operand, charged only when the one
       -- known application below consumes it; an unused alias
@@ -9688,9 +9723,257 @@ lowerCaseTailWith ctx env scrut binder ty alts res refTransfer = do
       | null litAlts -> lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res
       | otherwise -> refuseGen "literal alternative in reference case"
     MAlgAlt _
-      | null litAlts -> lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res
+      | null litAlts -> case decimalFoldShape ctx env scrut binder ty alts res of
+          Just spec -> lowerDecimalFold ctx env spec refTransfer scrut
+                         binder dataAlts defBody res
+          Nothing -> lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res
       | otherwise -> refuseGen "literal alternative in reference case"
     MMultiAlt arity -> lowerMultiSingleTail ctx env scrut binder arity alts res
+
+-- Note [Folding a decimal rendering]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- For a tail case of the pinned Integer showsPrec worker applied to
+-- the empty suffix, the only use of the resulting spine must be an
+-- exact call to the two-argument strict Char fold below. Share the
+-- scalar-step proof with the ordinary evaluated-spine loop. Exclude
+-- extra boxes and applications, which need per-step charges or polls.
+--
+-- Inspect a local or linker-filled static seed without entering it.
+-- The preview neither enters the Integer nor changes the fiber. Its
+-- fresh byte array contains the entire rendering including sign and
+-- parentheses. A nonempty bounded array and unit increments imply
+-- termination at length, with zero live references into the guest
+-- spine. ASCII bytes sign-extend to the corresponding Char# values.
+-- Commit rechecks the gates before paying fuel and allocation charges.
+-- Every miss takes the original case on the unmodified inputs, and
+-- only a successful commit transfers the result to the [] arm. A
+-- lifted seed must already be an I# and its final box goes to the
+-- proved exit worker. An Int# seed stays unboxed through the return,
+-- so that path only charges the producer's character and cons cells.
+-- Use the existing size fallback to retry an oversized method without
+-- this specialization.
+
+-- | Synthetic binder carrying the fused final accumulator box to
+-- the exit transfer (never a guest identity; guarded unshadowed
+-- against the call-site environment in 'decimalFoldShape').
+decimalFoldAccIdent :: MstgIdent
+decimalFoldAccIdent = MstgIdent Nothing Nothing "v" "$decFoldAcc"
+  Nothing Nothing
+
+-- | Non-forcing sources of a possible boxed seed.
+data DecimalSeed = DecimalSeedLocal Int | DecimalSeedStatic MstgIdent
+
+-- | Keep the input, charge and exit representation together. A
+-- boxed plan carries the I# row and the same-module exit label.
+data DecimalPlan = DecimalBoxed DecimalSeed Int Int | DecimalInt [COp]
+
+-- | One admitted decimal strict-fold fusion site (see the Note
+-- above): the already-resolved operand slots and constructor
+-- rows, the exit worker transfer target, and the scalar step.
+data DecimalFoldSpec = DecimalFoldSpec
+  { dfPrecOps :: [COp]
+  , dfNSlot :: Int
+  , dfPlan :: DecimalPlan
+  , dfIsIx :: Int
+  , dfIpIx :: Int
+  , dfInIx :: Int
+  , dfConsIx :: Int
+  , dfCharIx :: Int
+  , dfStepFuel :: Int
+  , dfMakeStep :: FoldStepOps
+  }
+
+-- | Match the decimal strict-fold fusion shape, or decline
+-- ('Nothing': the caller falls back to the exact eager lowering).
+decimalFoldShape :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
+                 -> [MstgAlt] -> ResShape -> Maybe DecimalFoldSpec
+decimalFoldShape ctx env scrut binder ty alts res = case (scrut, alts) of
+  (MApp callee [precArg, nArg, tailArg],
+   [MstgAlt MDefaultAlt [] (MApp foldId [MVarArg resId, seedArg])])
+    | callee == showWorkerIdent
+    , tailArg == MVarArg nilWorker
+    , resId == binderIdent binder
+    , binderRepString binder == Just "lifted"
+    , ty == MAlgAlt listTyIdent -> do
+        let unbound v = let k = locKey v in k `notElem` map fst (leLocs env)
+                          && Map.notMember k (mcTops ctx) && Map.notMember k (mcOthers ctx)
+            extern v = [e | e@(MstgExternal ident _ _ _ _ _) <- mcExts ctx, ident == v]
+            lifted = Just [MstgRep "lifted"]
+        Monad.guard (unbound callee && unbound nilWorker
+          && locKey (binderIdent binder) /= locKey foldId
+          && extern callee == [MstgExternal callee 3 "function" "other" lifted Nothing]
+          && extern nilWorker == [MstgExternal nilWorker 0 "constructor" "con-worker" lifted Nothing]
+          && [r | r <- mcImports ctx, irIdent r == callee] ==
+               [ImportRow callee 3 ["int", "lifted", "lifted"] (Just ["lifted"])])
+        precOps <- intArg precArg
+        nSlot <- refSlotArg nArg
+        Monad.guard (seedArg /= MVarArg resId)
+        Monad.guard (locKey decimalFoldAccIdent
+          `notElem` map fst (leLocs env))
+        (isIx, ipIx, inIx) <- integerCtorIndices ctx
+        consIx <- exactCtorIndex ctx showConsIdent 2 ["lifted", "lifted"]
+        worker <- Map.lookup (locKey foldId) (mcTops ctx)
+        Monad.guard (cbIdent worker == foldId
+          && locKey foldId `notElem` map fst (leLocs env)
+          && cbArity worker == 2 && cbRes worker == res
+          && null (cbJoinLocs worker))
+        MClosure mode _ _ [xs, acc] wBody _ _ <- Just (cbRhs worker)
+        MCase (MVar xsId) listB (MAlgAlt wListTy)
+          [ MstgAlt (MDataAlt nilC) [] nilBody
+          , MstgAlt (MDataAlt cellC) [hd, tl] consBody ] <- pure wBody
+        Monad.guard (all liftedB [xs, listB, hd, tl] && xsId == binderIdent xs
+          && wListTy == listTyIdent && nilC == nilIdent && cellC == showConsIdent)
+        let scope = map locKey (foldId : map binderIdent [xs, acc, listB, hd, tl])
+            spec plan charIx cost emit = DecimalFoldSpec precOps nSlot plan
+              isIx ipIx inIx consIx charIx cost emit
+        case (mode, nilBody) of
+          ("jumped-to", MApp exitId [MVarArg accId]) -> do
+            Monad.guard (cbArgReps worker == ["lifted", "lifted"]
+              && cbWords worker == 0 && cbRefs worker == 2 && liftedB acc
+              && accId == binderIdent acc)
+            seed <- seedOf seedArg
+            exitW <- Map.lookup (locKey exitId) (mcTops ctx)
+            Monad.guard (cbIdent exitW == exitId
+              && locKey exitId `notElem` map fst (leLocs env)
+              && cbArgReps exitW == ["lifted"] && cbArity exitW == 1
+              && cbWords exitW == 0 && cbRefs exitW == 1
+              && cbRes exitW == res && exitId /= foldId
+              && cbLabel exitW /= cbLabel worker)
+            PlainFold charCon intIx charIx hops boxLegs applied makeStep <-
+              plainFoldStep ctx foldId wListTy (locKey exitId : scope) acc hd tl consBody
+            Monad.guard (charCon == charBoxIdent && boxLegs == 0 && not applied)
+            pure (spec (DecimalBoxed seed intIx (cbLabel exitW)) charIx (hops + 1) makeStep)
+          ("reentrant", MVar accId) -> do
+            Monad.guard (cbArgReps worker == ["lifted", "int"]
+              && cbWords worker == 1 && cbRefs worker == 1 && res == ResW
+              && cbResReps worker == Just ["int"] && binderRepString acc == Just "int"
+              && accId == binderIdent acc)
+            seed <- intArg seedArg
+            MCase (MVar elemId) headB (MAlgAlt charTy)
+              [MstgAlt (MDataAlt con) [x] step] <- pure consBody
+            let fields = map (locKey . binderIdent) [headB, x] ++ scope
+            Monad.guard (elemId == binderIdent hd && liftedB headB
+              && charTy == listTyIdent { miName = "Char" } && con == charBoxIdent
+              && binderRepString x == Just "word" && length fields == Set.size (Set.fromList fields))
+            charIx <- exactCtorIndex ctx con 1 ["word"]
+            (0, 0, False, makeStep) <- foldArithmetic FoldInt ctx foldId
+              (binderIdent tl) wListTy [] fields
+              [(binderIdent acc, "int", False, \s _ _ -> [CLoadLong s]),
+               (binderIdent x, "word", False, \_ t _ -> [CLoadLong t])] step
+            pure (spec (DecimalInt seed) charIx 1 makeStep)
+          _ -> Nothing
+  _ -> Nothing
+  where
+    nilIdent = showConsIdent { miName = "[]" }
+    nilWorker = nilIdent { miNamespace = "v" }
+    intArg arg = case arg of
+      MLitArg lit@(NumberLit "int" _) ->
+        fmap (\v -> [CPushLong v]) (prLitValue lit)
+      MVarArg pid
+        | lookup (locKey pid) (leFormalReps env) == Just "int" ->
+          case lookup (locKey pid) (leLocs env) of
+            Just (LWParam slot) -> Just [CLoadLong slot]
+            _ -> Nothing
+      _ -> Nothing
+    listTyIdent = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Types") "t" "List" Nothing Nothing
+    liftedB b = binderRepString b == Just "lifted"
+    -- Non-forcing local reference lane: an @LRParam@ formal or an
+    -- @LRJava@ case-binder slot, both loaded by the identical
+    -- @CLoadRef@ with no store ('lowerRArg', 'thunkRefLoad').
+    -- Any other location (word, join, function, void) declines.
+    refSlotArg (MVarArg v) = case lookup (locKey v) (leLocs env) of
+      Just (LRParam slot) -> Just slot
+      Just (LRJava slot) -> Just slot
+      _ -> Nothing
+    refSlotArg _ = Nothing
+    seedOf seedArg@(MVarArg v)
+      | Just slot <- refSlotArg seedArg = Just (DecimalSeedLocal slot)
+      | Nothing <- lookup (locKey v) (leLocs env)
+      , Just slot <- lookupStaticSlot ctx v
+      , ssKind slot == SlotStatic = Just (DecimalSeedStatic v)
+      | otherwise = Nothing
+    seedOf _ = Nothing
+
+-- See Note [Folding a decimal rendering].
+lowerDecimalFold :: MCtx -> LEnv -> DecimalFoldSpec -> GenM [COp]
+                 -> MstgExpr -> MstgBinder -> [(MstgIdent, [MstgBinder], MstgExpr)]
+                 -> Maybe MstgExpr -> ResShape -> GenM [COp]
+lowerDecimalFold ctx env spec refTransfer scrut binder dataAlts defBody res = do
+  enabled <- GenM (\st -> Right (gsCarryFuse st, st))
+  eagerOps <- lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res
+  if not enabled then pure eagerOps else do
+    lEager <- freshLabel "decEager"
+    entry <- freshLabel "bent"
+    cur <- GenM (\st -> Right (gsCurrentBlock st, st))
+    lLoop <- case cur of
+      Just (lab, _, _, _) | entry == selfEntryLabel lab -> freshLabel "bent"
+      _ -> pure entry
+    lDone <- freshLabel "decDone"
+    bytesRef <- freshSlot SRef
+    boxedRef <- freshSlot SRef
+    lenL <- freshSlot SLong
+    idxL <- freshSlot SLong
+    accL <- freshSlot SLong
+    valL <- freshSlot SLong
+    -- Speculative exit transfer: a refusal here declines the
+    -- whole fusion to the eager ops above, never the module.
+    let exit = case dfPlan spec of
+          DecimalInt _ -> pure (deliverW [CLoadLong accL])
+          DecimalBoxed _ _ lab ->
+            lowerCallTail ctx (extendEnv [(decimalFoldAccIdent, LRParam boxedRef)] env)
+              (CalLabel lab 0 1 ["lifted"] res) [MVarArg decimalFoldAccIdent] res
+    exitAttempt <- GenM (\st -> Right (runGenM exit st, st))
+    case exitAttempt of
+      Left _ -> pure eagerOps
+      Right (exitOps, stExit) -> do
+        _ <- GenM (\_ -> Right ((), stExit { gsCarryFired = True }))
+        let boxedSeed intIx ops = ops ++
+              [ CStoreRef boxedRef, CLoadRef boxedRef
+              , CInstanceOf "ghcjvm/rts/Con$W1", CIfEq lEager
+              , CLoadRef boxedRef, CCheckCast "ghcjvm/rts/Con"
+              , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;" ]
+              ++ loadCons ctx intIx ++ [CIfAcmpNe lEager
+              , CLoadRef boxedRef, CCheckCast "ghcjvm/rts/Con", CPushInt 0
+              , CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J", CStoreLong accL]
+        inspectSeed <- case dfPlan spec of
+          DecimalInt ops -> pure (ops ++ [CStoreLong accL])
+          DecimalBoxed (DecimalSeedLocal slot) ix _ -> pure (boxedSeed ix [CLoadRef slot])
+          DecimalBoxed (DecimalSeedStatic ident) ix _ -> boxedSeed ix <$> staticSlotLoad ctx ident
+        let callBytes =
+              [ CLoadRef 1 ] ++ dfPrecOps spec ++ [CLoadRef (dfNSlot spec)]
+              ++ loadCons ctx (dfIsIx spec) ++ loadCons ctx (dfIpIx spec)
+              ++ loadCons ctx (dfInIx spec)
+              ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps" "tryDecimalFoldBytes"
+                     "(Lghcjvm/rts/Fiber;JLjava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)[B"
+                 , CStoreRef bytesRef, CLoadRef bytesRef, CIfNull lEager
+                 , CLoadRef bytesRef, CCheckCast "[B", CArrayLength, CI2L, CStoreLong lenL
+                 , CPushLong 0, CStoreLong idxL ]
+            loopBody =
+              [ CLabel lLoop, CLoadLong idxL, CLoadLong lenL, CLCmp, CIfEq lDone
+              , CLoadRef bytesRef, CCheckCast "[B", CLoadLong idxL, CL2I, CALoadB, CI2L
+              , CStoreLong valL ]
+              ++ dfMakeStep spec accL valL 0
+              ++ [ CStoreLong accL, CLoadLong idxL, CPushLong 1, CLAdd
+                 , CStoreLong idxL, CGoTo lLoop, CLabel lDone ]
+            commitArgs = [CLoadRef 1, CLoadLong lenL, CL2I, CPushInt (dfStepFuel spec)]
+              ++ concatMap (loadCons ctx) [dfConsIx spec, dfCharIx spec]
+            commit = case dfPlan spec of
+              DecimalInt _ ->
+                [ CInvokeStatic "ghcjvm/rts/BigNatOps" "commitUnboxedDecimalFold"
+                    "(Lghcjvm/rts/Fiber;IILghcjvm/rts/Info;Lghcjvm/rts/Info;)Z"
+                , CIfEq lEager ]
+              DecimalBoxed _ intIx _ -> loadCons ctx intIx
+                ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps" "commitDecimalFold"
+                       "(Lghcjvm/rts/Fiber;IILghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Z"
+                   , CIfEq lEager ]
+                ++ loadCons ctx intIx ++ [ CLoadLong accL
+                   , CInvokeStatic "ghcjvm/rts/Con" "boxIntW1"
+                       "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Con$W1;"
+                   , CStoreRef boxedRef ]
+            trialOps = inspectSeed ++ integerTrialGate lEager ++ callBytes
+              ++ loopBody ++ commitArgs ++ commit
+        pure (trialOps ++ exitOps ++ [CLabel lEager] ++ eagerOps)
 
 -- Note [Fused plusAddr# byte access]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -31310,6 +31593,7 @@ data COp
   | CNewLongArray
   | CNewRefArray String
   | CALoadW | CAStoreW | CALoadR | CAStoreR | CALoadI | CAStoreI
+  | CALoadB | CArrayLength
   | CInvokeStatic String String String
   | CInvokeVirtual String String String
   | CInvokeSpecial String String String
@@ -31426,6 +31710,8 @@ stackDelta op = case op of
   CALoadR -> Right (-1)
   CALoadI -> Right (-1)
   CAStoreI -> Right (-3)
+  CALoadB -> Right (-1)
+  CArrayLength -> Right 0
   CAStoreR -> Right (-3)
   CInvokeStatic _ _ desc -> do
     args <- argWords desc
@@ -31546,6 +31832,8 @@ opSize off op = case op of
   CALoadR -> 1
   CALoadI -> 1
   CAStoreI -> 1
+  CALoadB -> 1
+  CArrayLength -> 1
   CAStoreR -> 1
   CInvokeStatic _ _ _ -> 3
   CInvokeVirtual _ _ _ -> 3
@@ -32111,6 +32399,8 @@ encodeOpAt off indyBsmIdx op labelAt pool = case op of
   CALoadR -> Right ([0x32], pool, [])
   CALoadI -> Right ([0x2E], pool, [])
   CAStoreI -> Right ([0x4F], pool, [])
+  CALoadB -> Right ([0x33], pool, [])
+  CArrayLength -> Right ([0xBE], pool, [])
   CAStoreR -> Right ([0x53], pool, [])
   CInvokeStatic owner name desc -> do
     (idx, pool1) <- methodRef pool owner name desc

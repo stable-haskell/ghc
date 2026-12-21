@@ -18527,6 +18527,285 @@ public final class BigNatOps {
     return true;
   }
 
+  // Note [Bounded decimal-fold preview and commit]
+  //
+  // Side-effect-free preview of the exact {@code cshowsPrec2} bytes for a
+  // previously evaluated {@code Integer} whose fold suffix is proven empty,
+  // plus the single atomic commit the compiler-generated strict character
+  // fold performs after the whole pure fold succeeds. The preview renders
+  // into a fresh private {@code byte[]} (never a shared scratch or affix
+  // buffer) through the same base-10^19 division legs as the producer
+  // ({@link #decimalBytesWrapped} over the serial chunk engine), with the
+  // sign/parentheses affixes decided exactly as in {@code cshowsPrec2}
+  // (negative and {@code prec > 6} parenthesizes). It charges nothing and
+  // mutates no fiber state (fuel, registers, counter all pristine), takes
+  // no suffix, materializes no spine cells, and invokes no callbacks: the
+  // caller owns the buffer and may fold it in registers. Every refusal
+  // answers {@code null} pristine: the shared typed-entry gate
+  // ({@link #entryGate}: fast runtime, mounted, no raise, no pending work,
+  // no allocation limit, no debugger stepping); supplied {@code IS}/{@code IP}/
+  // {@code IN} descriptors that are not the three distinct canonical
+  // constructor shapes (see {@link #decimalFoldCanonicalInfos}: pointer
+  // identity alone would admit a spoofed or aliased row such as
+  // {@code IS == IP}); an unevaluated/invalid/non-canonical operand; more
+  // than {@link #DECIMAL_FOLD_MAX_LIMBS} limbs, rejected by the bounded
+  // snapshot cap before any copy or scan (the wide leg never calls
+  // {@link #isNonCanonicalBigNat} or {@link #probeValidEff}, whose
+  // {@code length()}/{@code readInt64} lanes can install a pin monitor,
+  // take epoch RMWs, throw bounds errors on a concurrent shrink, and
+  // trim-scan an arbitrarily wide backing before the 127-limb bound applies;
+  // {@link ByteArray#bigNatLimbSnapshotOrNull} refuses over-cap shapes
+  // pre-copy, side-effect-free on virgin backings, exactly like the typed
+  // worker entries); a wide backing whose logical bytes
+  // {@code eff * 8} exceed the configured {@link #SHOW_MAX_BYTES} or whose
+  // {@code eff} exceeds {@link #SHOW_LIMB_CAP} (the {@code cshowsPrec2}
+  // refusals, observed on snapshot-admitted shapes where logical bytes are
+  // exactly {@code eff * 8}, so no pin-installing {@code length()} read is
+  // needed; the narrow {@code IS} leg carries no backing and is exempt,
+  // exactly as in the producer, and a narrow one-limb {@code IP}/{@code IN}
+  // admits when within the byte cap, its sign fixed by descriptor
+  // identity); or fuel below the minimum eventual commit debit
+  // {@code length + 1} (the {@code stepFuel >= 1} case below).
+  //
+  // The commit rechecks the same gate, then debits
+  // {@code length * stepFuel + 1} fuel in {@code long} arithmetic (the
+  // {@code +1} is the producer trial's own debit) and charges, all at once,
+  // the exact linked totals per character/step: the
+  // {@code cshowsPrec2} producer charge per char
+  // ({@code C#} {@link Info#chargeBytes} plus {@code (:)} chargeBytes, as
+  // {@link CharPrepender} and {@code prependDigitsFromAscii} compute) and
+  // one {@code I#} box charge per fold step (as the strict-fold lowering
+  // charges the {@code I#} descriptor's {@code chargeBytes} per step,
+  // never for the initial accumulator). Those bytes come from the exact
+  // linked descriptors supplied by the caller as the final arguments
+  // {@code cons}, {@code character}, {@code intBox} (in that order), never
+  // from synthetic rows: each must be the exact constructor shape
+  // ({@code kind}/{@code tag}/{@code fieldRep} lanes plus mandatory
+  // semantic reps -- {@code (:)}: tag 2, two {@code REP_REF}/{@code
+  // lifted} payloads; {@code C#}: tag 1, one {@code REP_WORD}/{@code
+  // word} payload; {@code I#}: tag 1, one {@code REP_INT}/{@code int}
+  // payload), all three pointer-distinct, and every {@code chargeBytes}
+  // positive. A nonsemantic row charges 0/char on the eager producer legs
+  // above, so admitting it here with any other charge would diverge on
+  // the allocation counter/limit timing; nonsemantic, malformed, missing,
+  // swapped, or aliased rows therefore refuse pristine and the caller
+  // reruns the eager path. Any other refusal (gate, length outside
+  // {@code 1..2450}, non-positive {@code stepFuel}, insufficient fuel in
+  // long arithmetic) likewise commits nothing: fuel and counter stay
+  // pristine.
+  //
+  // Both entries are called from generated code with no exception handler,
+  // so their non-throwing, non-mutating contracts are load-bearing and
+  // were verified against the callees: {@link #entryGate}'s
+  // {@link ListOps#yieldNow} is a pure read (it inspects poll/fuel/
+  // checking/async/inbox state and clears nothing, so a pending poll
+  // survives preview and commit untouched and still declines them), and
+  // {@link AllocationCharge#chargeAfterSuccess} is total under the gate
+  // (its only throw is the null-fiber {@code NullPointerException}, which
+  // the gate's null refusal excludes; it performs no limit signalling --
+  // allocation-limit fibers are refused by the gate before any charge --
+  // and is one plain accumulation or atomic RMW), so the commit's
+  // charge-then-debit order cannot split: no refusal is possible between
+  // the two, exactly as on the typed worker entries.
+
+  /** Effective-limb bound for the decimal-fold preview (2450 chars at most). */
+  private static final int DECIMAL_FOLD_MAX_LIMBS = SHOW_DC_THRESHOLD - 1;
+
+  /** Byte-length bound for the preview/commit pair (2447 digits + 3 affixes). */
+  private static final int DECIMAL_FOLD_MAX_LENGTH = 2450;
+
+  /** Exact one-field linked constructor shape for {@code C#}/{@code I#} commit slots. */
+  private static boolean decimalFoldExactOne(Info info, int tag, byte lane, String semantic) {
+    return info != null
+        && info.kind == Abi.CONSTRUCTOR
+        && info.tag == tag
+        && info.hasSemanticFieldReps()
+        && info.fieldCount() == 1
+        && info.fieldRep(0) == lane
+        && semantic.equals(info.fieldSemanticRep(0))
+        && info.chargeBytes > 0L;
+  }
+
+  /** Exact linked {@code (:)} constructor shape for the commit cons slot. */
+  private static boolean decimalFoldExactCons(Info info) {
+    return info != null
+        && info.kind == Abi.CONSTRUCTOR
+        && info.tag == 2
+        && info.hasSemanticFieldReps()
+        && info.fieldCount() == 2
+        && info.fieldRep(0) == Abi.REP_REF
+        && info.fieldRep(1) == Abi.REP_REF
+        && "lifted".equals(info.fieldSemanticRep(0))
+        && "lifted".equals(info.fieldSemanticRep(1))
+        && info.chargeBytes > 0L;
+  }
+
+  /**
+   * True when {@code cons}/{@code character}/{@code intBox} are the three
+   * distinct exact linked constructor descriptors in that order (see the
+   * note). Pointer-distinctness is checked explicitly so one descriptor
+   * in two slots (or the {@code C#}/{@code I#} pair swapped) can never
+   * satisfy two slots at once.
+   */
+  private static boolean decimalFoldExactInfos(Info cons, Info character, Info intBox) {
+    return intBox != null && cons != intBox && character != intBox
+        && decimalFoldExactPair(cons, character)
+        && decimalFoldExactOne(intBox, 1, Abi.REP_INT, "int");
+  }
+
+  /** Canonical single-field {@code Integer} constructor shape for one slot. */
+  private static boolean decimalFoldCanonicalInfo(Info info, int tag, byte lane, String semantic) {
+    return info != null
+        && info.kind == Abi.CONSTRUCTOR
+        && info.tag == tag
+        && info.fieldCount() == 1
+        && info.fieldRep(0) == lane
+        && (!info.hasSemanticFieldReps() || semantic.equals(info.fieldSemanticRep(0)));
+  }
+
+  /**
+   * True when {@code is}/{@code ip}/{@code in} are three distinct canonical
+   * {@code IS}(1)/{@code IP}(2)/{@code IN}(3) constructor descriptors
+   * ({@code Int#} word lane for {@code IS}, {@code BigNat#} reference lane
+   * for the wide pair; semantic tags, when present, must be the pinned
+   * {@code int}/{@code unlifted}/{@code unlifted}). Pointer-distinctness is
+   * checked explicitly so an aliased row ({@code IS == IP}, {@code IP == IN},
+   * swapped {@code IP}/{@code IN}) can never satisfy two slots at once.
+   */
+  private static boolean decimalFoldCanonicalInfos(Info is, Info ip, Info in) {
+    return is != null
+        && ip != null
+        && in != null
+        && is != ip
+        && is != in
+        && ip != in
+        && decimalFoldCanonicalInfo(is, 1, Abi.REP_INT, "int")
+        && decimalFoldCanonicalInfo(ip, 2, Abi.REP_REF, "unlifted")
+        && decimalFoldCanonicalInfo(in, 3, Abi.REP_REF, "unlifted");
+  }
+
+  /**
+   * Fresh private ASCII bytes of {@code showsPrec prec integer} (digits
+   * plus sign/parentheses exactly as {@code cshowsPrec2}), or {@code null}
+   * on every refusal (see Note [Bounded decimal-fold preview and commit]).
+   * Never forces {@code integer}, never materializes a suffix, and leaves
+   * the fiber bit-identical on both success and refusal.
+   */
+  public static byte[] tryDecimalFoldBytes(
+      Fiber f, long prec, Object integer, Info is, Info ip, Info in) {
+    if (entryGate(f) || f.fuel <= 1L || !decimalFoldCanonicalInfos(is, ip, in)) {
+      return null;
+    }
+    Con c = unwrapEvaluatedCon(integer);
+    if (c == null || c.info == null) {
+      return null;
+    }
+    long[] mag;
+    int eff;
+    boolean neg;
+    if (c instanceof Con.W1 w) {
+      if (c.info != is) {
+        return null;
+      }
+      mag = magLimbsCons(c);
+      eff = mag.length;
+      neg = w.w0 < 0L;
+    } else {
+      // Wide leg: identity against the (now canonical, distinct) IP/IN pair
+      // fixes the sign; the bounded snapshot below refuses over-limit,
+      // ragged, zero-padded, zero-width, pinned/native-touched, and
+      // capacity-mismatched backings before any copy, with no
+      // isNonCanonicalBigNat/probeValidEff call on this path (see the note).
+      if ((c.info != ip && c.info != in)
+          || !(c instanceof Con.R1 wide) || !(wide.r0 instanceof ByteArray bytes)) {
+        return null;
+      }
+      neg = c.info == in;
+      mag = bytes.bigNatLimbSnapshotOrNull(DECIMAL_FOLD_MAX_LIMBS, DECIMAL_FOLD_MAX_LIMBS);
+      if (mag == null || mag.length == 0) {
+        return null;
+      }
+      eff = mag.length;
+      // Producer {@code cshowsPrec2} caps, on the snapshot-admitted logical
+      // length: backing bytes over the configured SHOW_MAX_BYTES, or eff
+      // over SHOW_LIMB_CAP, decline to the eager path exactly as there.
+      if (eff > SHOW_LIMB_CAP || (eff << 3) > SHOW_MAX_BYTES) {
+        return null;
+      }
+    }
+    if (eff > DECIMAL_FOLD_MAX_LIMBS) {
+      return null;
+    }
+    byte[] prefix = null;
+    byte[] suffix = null;
+    if (neg) {
+      if (prec > 6L) {
+        prefix = PREFIX_NEG_PAREN;
+        suffix = SUFFIX_PAREN;
+      } else {
+        prefix = PREFIX_NEG;
+      }
+    }
+    byte[] out = decimalBytesWrapped(mag, eff, prefix, suffix);
+    if (out == null || out.length == 0 || out.length > DECIMAL_FOLD_MAX_LENGTH
+        || f.fuel < (long) out.length + 1L) {
+      return null;
+    }
+    return out;
+  }
+
+  /**
+   * Atomic commit for a completed decimal fold of {@code length} steps:
+   * rechecks the entry gate, requires {@code 1 <= length <= 2450},
+   * {@code stepFuel > 0}, fuel covering {@code length * stepFuel + 1}
+   * (computed in {@code long}), and the exact linked
+   * {@code cons}/{@code character}/{@code intBox} descriptors in that
+   * order (see Note [Bounded decimal-fold preview and commit]), then
+   * debits that fuel and charges
+   * {@code length * (cons + character + intBox chargeBytes)} read from
+   * those supplied linked descriptors, all at once. Every refusal
+   * answers {@code false} with fuel and counter pristine; registers
+   * never move.
+   */
+  public static boolean commitDecimalFold(
+      Fiber f, int length, int stepFuel, Info cons, Info character, Info intBox) {
+    if (!decimalFoldExactInfos(cons, character, intBox)) {
+      return false;
+    }
+    return decimalFoldCommit(f, length, stepFuel,
+        cons.chargeBytes + character.chargeBytes + intBox.chargeBytes);
+  }
+
+  /** Unboxed fold: no {@code I#} box exists, so none is charged. */
+  public static boolean commitUnboxedDecimalFold(
+      Fiber f, int length, int stepFuel, Info cons, Info character) {
+    if (!decimalFoldExactPair(cons, character)) {
+      return false;
+    }
+    return decimalFoldCommit(f, length, stepFuel,
+        cons.chargeBytes + character.chargeBytes);
+  }
+
+  private static boolean decimalFoldExactPair(Info cons, Info character) {
+    return cons != null && character != null && cons != character
+        && decimalFoldExactCons(cons)
+        && decimalFoldExactOne(character, 1, Abi.REP_WORD, "word");
+  }
+
+  private static boolean decimalFoldCommit(
+      Fiber f, int length, int stepFuel, long perStepBytes) {
+    if (entryGate(f) || length < 1 || length > DECIMAL_FOLD_MAX_LENGTH || stepFuel <= 0) {
+      return false;
+    }
+    long cost = (long) length * (long) stepFuel + 1L;
+    if (f.fuel < cost) {
+      return false;
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) length * perStepBytes);
+    f.fuel -= cost;
+    return true;
+  }
+
   // ---------------- W28F-2 $jvmDirect Integer register helpers ----------------
   //
   // Direct (non-fiber-register) variants of the {@code integerAdd/Sub/Mul/
