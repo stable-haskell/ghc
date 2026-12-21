@@ -926,6 +926,20 @@ public final class ByteArray {
   private static final long WRITE_WORD8_STRIP_CAP = 4096L;
 
   /**
+   * Exact euclidean residue of {@code t} modulo a positive {@code divisor},
+   * in {@code [0, divisor)}: the single-{@code %} form of the eager strip
+   * body. For {@code divisor > 0}, {@code -1L &amp; divisor == divisor}, and
+   * the truncated remainder lies in {@code (-divisor, divisor)}, so adding
+   * {@code divisor} exactly when the remainder is negative lands in range
+   * with no overflow (including {@code divisor == Long.MAX_VALUE}).
+   * Caller guarantees {@code divisor > 0}.
+   */
+  private static long euclideanResidue(long t, long divisor) {
+    long r = t % divisor;
+    return r < 0L ? r + divisor : r;
+  }
+
+  /**
    * Counted byte-store strip section: stores the per-element body
    * {@code ds = euclideanMod(i + seedWord, divisor)} (positive divisor
    * only) for {@code i} in {@code [lo, min(hi, lo + cap))} inside one
@@ -947,6 +961,25 @@ public final class ByteArray {
    * with status 2 at the next index exactly like the eager bail. The
    * loop is a plain iteration (no added Java stack depth) and the
    * epoch is released in {@code finally} on every path.
+   *
+   * <p>Note [Rolling euclidean residue in writeWord8StripChunk]
+   * The stored residue is {@code euclideanMod(t, divisor)} for
+   * {@code t = i + seedWord} (signed, wrapping), {@code divisor > 0}
+   * (validated by the caller). Only the first element pays a division:
+   * {@link #euclideanResidue} computes its exact residue, and each later
+   * element increments it by one, resetting to zero when it reaches
+   * {@code divisor} (so the residue stays in {@code [0, divisor)} for
+   * every positive divisor, including {@code 1} and
+   * {@code Long.MAX_VALUE}, with no overflow of the residue itself).
+   * The one step where incrementing is not exact is the signed wrap
+   * {@code Long.MAX_VALUE -> Long.MIN_VALUE} of {@code t}: there
+   * {@code euclideanMod} jumps by {@code 1 - 2^64 mod divisor}, so the
+   * residue is recomputed exactly (at most once per chunk, since the
+   * span is bounded by the array length). The per-element gates, their
+   * order, and the one-grant-per-element accounting are unchanged.
+   * Every store remains an exact-width segment store inside the epoch.
+   * The single-capability gate alone does not exclude an independent
+   * writer updating an adjacent byte of the same heap word.
    */
   long writeWord8StripChunk(Fiber f, long lo, long hi, long divisor,
       long seedWord, long[] out) {
@@ -965,6 +998,11 @@ public final class ByteArray {
       // One epoch section stores at most WRITE_WORD8_STRIP_CAP elements;
       // hi <= length (an int) here, so lo + cap cannot overflow.
       long end = Math.min(hi, lo + WRITE_WORD8_STRIP_CAP);
+      // Rolling euclidean residue (see Note [Rolling euclidean residue in writeWord8StripChunk]):
+      // exact for the first element, then +1 mod divisor per element,
+      // with an exact recompute only at the signed t wrap.
+      long t = lo + seedWord;
+      long residue = euclideanResidue(t, divisor);
       for (long i = lo; i < end; i++) {
         // Pre-store evaluated-Con gate legs, in the emitted order. A
         // refusal before the first store declines untouched (status 0);
@@ -979,10 +1017,7 @@ public final class ByteArray {
           out[0] = i;
           return 3L;
         }
-        long t = i + seedWord;
-        long r = t % divisor;
-        long ds = r == 0L ? 0L : r + (t < 0L ? (-1L & divisor) : 0L);
-        seg.set(ValueLayout.JAVA_BYTE, i, (byte) ds);
+        seg.set(ValueLayout.JAVA_BYTE, i, (byte) residue);
         // Post-store bounded-tail legs, in the emitted order; the grant
         // is asked only when every read-only leg is clear.
         if (!(f.fuel > 1L && !f.checking && f.pollFlags == 0 && f.raised == null
@@ -990,6 +1025,19 @@ public final class ByteArray {
             && f.tryEnterBoundedTail())) {
           out[0] = i + 1L;
           return 2L;
+        }
+        // Advance the rolling residue to the next element (only reached
+        // when this element's store was granted; a refusal returns above
+        // and the eager body recomputes its own residue there).
+        if (t == Long.MAX_VALUE) {
+          t = Long.MIN_VALUE;
+          residue = euclideanResidue(t, divisor);
+        } else {
+          t += 1L;
+          residue += 1L;
+          if (residue == divisor) {
+            residue = 0L;
+          }
         }
       }
       if (end < hi) {

@@ -4467,19 +4467,39 @@ public final class BigNatOps {
   //
   // Note [Typed BigNat worker entries]
   //
-  // `tryMulWordEntry`/`tryAddEntry` snapshot operands through
+  // `tryMulWordEntry`/`tryAddEntry`/`tryRemEntry` snapshot operands through
   // {@link ByteArray#bigNatLimbSnapshotOrNull} (one bounded private copy of
   // the exact logical limbs, taken under the owner Pin monitor when one
   // exists) and run the general carry loops directly over the snapshot, so
   // no live backing is ever read outside that monitor and no delegated
-  // per-limb locked leg runs on admitted shapes. Refusal happens only
+  // per-limb locked leg runs on admitted shapes. The loops overwrite the
+  // private snapshots limb by limb (each limb read before its write; add
+  // computes in the longer snapshot and reads the other snapshot
+  // untouched, and same-object operands hold two distinct snapshots), and
+  // a final `(n + 1)` / `(max + 1)`-limb buffer is grown only when the
+  // closing carry is nonzero, so the no-carry legs pack the snapshot
+  // itself instead of a staging array plus a trim copy. Refusal happens only
   // before commit (a mid-loop gate poll discards the private temporary)
   // and leaves registers, counter and fuel pristine. Degenerate shapes decline:
   // pinned `bigNatMulWord#` answers `bigNatZero` for `w == 0` or a zero
   // operand and the operand itself for `w == 1`; pinned `bigNatAdd`
   // answers the other operand for a zero side. Charges mirror the pinned
   // {@code newByteArray#} sizes (`shrinkMutableByteArray#` is uncharged in
-  // production lowering): general legs `(n + 1)` / `(max + 1)` limbs;
+  // production lowering): general legs `(n + 1)` / `(max + 1)` limbs; the
+  // rem leg mirrors pinned `bigNatRem`'s word-divisor branch only: after
+  // the compare-GT gate, a one-limb divisor (`szB == 1`, divisor word
+  // `> 1`) routes to `bigNatRemWord#` (inline `bignat_rem_word`, no
+  // allocation) and `bigNatFromWord#` on the remainder, which for a
+  // nonzero word allocates exactly one one-limb word array. The
+  // multi-limb branch (two buffers handed to the general quotient/
+  // remainder primop, shrink uncharged) is out of scope and declines.
+  // Admitted here: one-limb divisor `> 1`, one-or-two-limb dividend
+  // greater than the divisor, nonzero remainder. Charge is therefore
+  // the single 8-byte array; the fuel debit remains the `n + 1` work
+  // bound. Every other shape declines
+  // to the plain body, which answers the compare LT/EQ aliases (dividend
+  // itself / `bigNatZero`), the zero-remainder `bigNatZero`, the
+  // divisor-word-1 word loop, and multi-limb divisors itself;
   // one-limb mulWord via `bigNatFromWord2#` (16 B iff the high product limb
   // is non-zero, else 8 B; the `a == 1` shortcut allocates 8 B, which the
   // same high-zero test yields). Gate: {@link CatchFrame#isFastRuntime}
@@ -4529,6 +4549,16 @@ public final class BigNatOps {
     return ba.bigNatLimbSnapshotOrNull(ENTRY_MAX_LIMBS, ENTRY_FROZEN_MAX_LIMBS);
   }
 
+  /** The result owns this snapshot. Only a final carry needs another limb. */
+  private static ByteArray packEntryResult(long[] limbs, long carry) {
+    if (carry != 0L) {
+      limbs = Arrays.copyOf(limbs, limbs.length + 1);
+      limbs[limbs.length - 1] = carry;
+    }
+    ByteArray result = pack(limbs, limbs.length);
+    return result.capacityPlain() > (ENTRY_MAX_LIMBS << 3) ? result.freeze() : result;
+  }
+
   /** Logical charge for the non-degenerate mulWord legs (see the note above). */
   private static long mulWordEntryCharge(long[] aw, int n, long word) {
     if (n == 1) {
@@ -4558,7 +4588,6 @@ public final class BigNatOps {
       return false;
     }
     long charge = mulWordEntryCharge(aw, aw.length, word);
-    long[] out = new long[aw.length + 1];
     long carry = 0L;
     for (int start = 0; start < aw.length; start += ENTRY_CHUNK_LIMBS) {
       if (start > 0 && entryGate(f)) {
@@ -4571,19 +4600,14 @@ public final class BigNatOps {
         long hi = Math.unsignedMultiplyHigh(x, word);
         long s = lo + carry;
         long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
-        out[i] = s;
+        aw[i] = s;
         carry = hi + c;
       }
     }
-    out[aw.length] = carry;
     if (entryGate(f)) {
       return false;
     }
-    ByteArray res = pack(out, out.length);
-    if (res.capacityPlain() > (ENTRY_MAX_LIMBS << 3)) {
-      res = res.freeze();
-    }
-    f.r[0] = res;
+    f.r[0] = packEntryResult(aw, carry);
     AllocationCharge.chargeAfterSuccess(f, charge);
     f.fuel -= cost;
     return true;
@@ -4610,7 +4634,8 @@ public final class BigNatOps {
       return false;
     }
     long charge = AllocationCharge.newByteArrayBytes(((long) max + 1L) << 3);
-    long[] out = new long[max + 1];
+    long[] buf = aw.length >= bw.length ? aw : bw;
+    long[] shorter = aw.length >= bw.length ? bw : aw;
     long carry = 0L;
     for (int start = 0; start < max; start += ENTRY_CHUNK_LIMBS) {
       if (start > 0 && entryGate(f)) {
@@ -4618,30 +4643,78 @@ public final class BigNatOps {
       }
       int end = Math.min(max, start + ENTRY_CHUNK_LIMBS);
       for (int i = start; i < end; i++) {
-        long x = i < aw.length ? aw[i] : 0L;
-        long y = i < bw.length ? bw[i] : 0L;
+        long x = buf[i];
+        long y = i < shorter.length ? shorter[i] : 0L;
         long s = x + y;
         long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
         s += carry;
         c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
-        out[i] = s;
+        buf[i] = s;
         carry = c;
       }
     }
-    out[max] = carry;
     if (entryGate(f)) {
       return false;
     }
-    ByteArray res = pack(out, out.length);
-    if (res.capacityPlain() > (ENTRY_MAX_LIMBS << 3)) {
-      res = res.freeze();
-    }
-    f.r[0] = res;
+    f.r[0] = packEntryResult(buf, carry);
     AllocationCharge.chargeAfterSuccess(f, charge);
     f.fuel -= cost;
     return true;
   }
 
+  /**
+   * Typed {@code bigNatRem} entry (see Note [Typed BigNat worker
+   * entries]): admitted shapes are exactly the canonical one-limb
+   * divisor (`> 1`) with a one-or-two-limb dividend greater than the
+   * divisor and a nonzero remainder. A two-limb dividend exceeds every
+   * one-limb divisor by canonical length alone, and the snapshot
+   * guarantees a nonzero high limb on each side, so no further
+   * canonicality probe runs. The scan reuses {@link #rem128} limb for
+   * limb. Charge is the branch's single 8-byte allocation; fuel debit
+   * remains {@code n + 1}. All other shapes return {@code false} pristine.
+   */
+  public static boolean tryRemEntry(Fiber f, Object a, Object b) {
+    if (entryGate(f) || !(a instanceof ByteArray av) || !(b instanceof ByteArray bv)) {
+      return false;
+    }
+    // Cheap divisor first: reject zero/wrong-length/divisor-1 shapes
+    // before copying the (potentially broad) dividend. Snapshot
+    // refusal is pristine and installs no monitor, so this ordering
+    // changes no observable state on the decline path.
+    long[] bw = entrySnapshot(bv);
+    if (bw == null || bw.length != 1) {
+      return false;
+    }
+    long d = bw[0];
+    if (Long.compareUnsigned(d, 1L) <= 0) {
+      return false;
+    }
+    long[] aw = entrySnapshot(av);
+    if (aw == null || aw.length == 0 || aw.length > 2) {
+      return false;
+    }
+    if (aw.length == 1 && Long.compareUnsigned(aw[0], d) <= 0) {
+      return false;
+    }
+    long cost = (long) aw.length + 1L;
+    if (f.fuel < cost) {
+      return false;
+    }
+    long rem = 0L;
+    for (int i = aw.length - 1; i >= 0; i--) {
+      rem = rem128(rem, aw[i], d);
+    }
+    if (rem == 0L || entryGate(f)) {
+      return false;
+    }
+    // Pinned word-divisor branch: exactly one 8-byte allocation for
+    // the nonzero remainder (see the note above); fuel stays n + 1.
+    long charge = AllocationCharge.newByteArrayBytes(8L);
+    f.r[0] = pack(new long[] {rem}, 1);
+    AllocationCharge.chargeAfterSuccess(f, charge);
+    f.fuel -= cost;
+    return true;
+  }
 
   /**
    * W20-1: Toom-3 crossover in 64-bit limbs. Operand pairs whose longer side

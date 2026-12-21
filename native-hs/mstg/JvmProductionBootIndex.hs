@@ -97,9 +97,12 @@ validateProductionBootEntries entries = do
   checkClassSet [ (dropSuffixOf classSuffix (zerPath e), zerPayload e)
                 | e <- entries, isClassPath (zerPath e) ]
   manifests <- mapM decodeManifestEntry links
-  case firstDuplicate [LM.identityKey (LM.bindingId b) | m <- manifests, b <- LM.manifestBindings m] of
-    Just dup -> refuse ("duplicate binding identity across boot manifests: " ++ dup)
-    Nothing -> Right ()
+  let bindings = concatMap LM.manifestBindings manifests
+  if LM.hasDuplicateBindings bindings
+    then case firstDuplicate (map (LM.identityKey . LM.bindingId) bindings) of
+      Just dup -> refuse ("duplicate binding identity across boot manifests: " ++ dup)
+      Nothing -> refuse "duplicate binding identity across boot manifests"
+    else Right ()
   -- Class-bound forwarding evidence: one owner map built once,
   -- so pairing each manifest with its class sibling is a
   -- logarithmic lookup per manifest, never a quadratic join.
@@ -223,10 +226,10 @@ decodeManifestEntry e = do
   text <- case decodeNameBytes (zerPayload e) of
     Left why -> refuse ("manifest \"" ++ zerPath e ++ "\" is not strict UTF-8: " ++ why)
     Right t -> Right t
-  m <- case LM.decodeManifest text of
+  (m, canonical) <- case LM.decodeManifestChecked text of
     Left why -> refuse ("manifest \"" ++ zerPath e ++ "\": " ++ why)
     Right m -> Right m
-  if LM.encodeManifest m == text
+  if canonical
     then Right ()
     else refuse ("manifest \"" ++ zerPath e ++ "\" is not canonical (re-encoding differs)")
   let owner = dropSuffixOf linkSuffix (zerPath e)

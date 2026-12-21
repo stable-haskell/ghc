@@ -4,8 +4,10 @@ import java.math.BigInteger;
 import java.util.Arrays;
 /**
  * Behavioral triad (INV-QUAL-007) for {@link BigNatOps#tryMulWordEntry} /
- * {@link BigNatOps#tryAddEntry}. Regression: pre-fix base lacks both methods
- * (link failure). An earlier trial also committed the degenerate
+ * {@link BigNatOps#tryAddEntry} / {@link BigNatOps#tryRemEntry}. Regression:
+ * pre-fix base lacks all three methods (link failure); the rem charge
+ * regression additionally committed two allocations where the pinned
+ * word-divisor branch makes exactly one. An earlier trial also committed the degenerate
  * shortcuts (mulWord by 0/1, zero operands, add with a zero side) that the
  * production body answers by static zero / operand identity.
  * Positive (+): unsigned BigInteger oracle at 1/257/300 limbs, exact
@@ -90,6 +92,12 @@ public final class BigNatEntryCheck {
     check(name + " refuses", !BigNatOps.tryAddEntry(f, a, b));
     checkPristine(name, f, fuel, counter);
   }
+  private static void refuseRem(String name, Fiber f, Object a, Object b) {
+    if (f == null) { check(name + " refuses", !BigNatOps.tryRemEntry(null, a, b)); return; }
+    long fuel = f.fuel; long counter = AllocationCounterOps.readCurrent(f);
+    check(name + " refuses", !BigNatOps.tryRemEntry(f, a, b));
+    checkPristine(name, f, fuel, counter);
+  }
   public static void main(String[] args) {
     // (-) fastRuntime-false mode (no grant on this JVM): every entry declines pristine.
     if (!Boolean.getBoolean("ghcjvm.fastRuntime")
@@ -97,6 +105,7 @@ public final class BigNatEntryCheck {
       ByteArray okMode = canon(limbs(4, 61));
       refuseMul("slow mul", fiber(100000), okMode, 3L);
       refuseAdd("slow add", fiber(100000), okMode, okMode);
+      refuseRem("slow rem", fiber(100000), canon(new long[] {100L}), canon(new long[] {7L}));
       if (failures != 0) { throw new AssertionError("BigNatEntryCheck: " + failures); }
       System.out.println("BigNatEntryCheck: all probes passed (fastRuntime-false mode)");
       return;
@@ -547,6 +556,199 @@ public final class BigNatEntryCheck {
       hzOwner.shrink(16);
       check("snapshot frozen high-zero refuses",
           hzFrozen.bigNatLimbSnapshotOrNull(1024, 8192) == null);
+    }
+    // In-place snapshot triad (+/-): the entries compute inside the
+    // private snapshot (add: the longer snapshot) and grow a final
+    // buffer only on a closing carry. Bit-identical obligations: exact
+    // values/charges/fuel at chunk-crossing widths in both carry
+    // outcomes, arguments unchanged as guests, results independent of
+    // later guest writes (no alias to guest memory), same-object add
+    // operands exact, and every decline below leaves inputs untouched.
+    {
+      long[] small600 = new long[600];
+      Arrays.fill(small600, 0x100000000L);
+      small600[599] = 0x100000001L;
+      long[] small257 = new long[257];
+      Arrays.fill(small257, 0x200000000L);
+      small257[256] = 0x200000002L;
+      // (+) mulWord no closing carry across the 512-limb chunk: result
+      // packs the snapshot at 600 limbs, charged the pinned (n+1) size.
+      ByteArray a600 = canon(small600.clone());
+      Fiber mnc = fiber(100000);
+      check("mul600 nocarry commits", BigNatOps.tryMulWordEntry(mnc, a600, 3L));
+      check("mul600 nocarry value", BigNatOps.toBigInteger((ByteArray) mnc.r[0])
+          .equals(oracle(small600).multiply(BigInteger.valueOf(3L))));
+      check("mul600 nocarry trimmed", BigNatOps.nLimbs((ByteArray) mnc.r[0]) == 600);
+      check("mul600 nocarry counter", AllocationCounterOps.readCurrent(mnc)
+          == -AllocationCharge.newByteArrayBytes(601L << 3));
+      check("mul600 nocarry fuel", mnc.fuel == 100000L - 601L);
+      check("mul600 nocarry input unchanged", Arrays.equals(snapshot(a600), small600));
+      check("mul600 nocarry result not guest", mnc.r[0] != a600);
+      BigInteger mncVal = BigNatOps.toBigInteger((ByteArray) mnc.r[0]);
+      a600.writeInt64(0, 777L);
+      check("mul600 nocarry result independent of guest write",
+          BigNatOps.toBigInteger((ByteArray) mnc.r[0]).equals(mncVal));
+      long[] mutated600 = small600.clone();
+      mutated600[0] = 777L;
+      Fiber mAgain = fiber(100000);
+      check("mul600 mutated commits", BigNatOps.tryMulWordEntry(mAgain, a600, 3L));
+      check("mul600 mutated value", BigNatOps.toBigInteger((ByteArray) mAgain.r[0])
+          .equals(oracle(mutated600).multiply(BigInteger.valueOf(3L))));
+      // (+) mulWord closing carry across the chunk: grown (n+1) result.
+      long[] allOnes = new long[600];
+      Arrays.fill(allOnes, -1L);
+      ByteArray ones = canon(allOnes.clone());
+      Fiber mc = fiber(100000);
+      check("mul600 carry commits", BigNatOps.tryMulWordEntry(mc, ones, 3L));
+      check("mul600 carry value", BigNatOps.toBigInteger((ByteArray) mc.r[0])
+          .equals(oracle(allOnes).multiply(BigInteger.valueOf(3L))));
+      check("mul600 carry trimmed", BigNatOps.nLimbs((ByteArray) mc.r[0]) == 601);
+      check("mul600 carry counter", AllocationCounterOps.readCurrent(mc)
+          == -AllocationCharge.newByteArrayBytes(601L << 3));
+      check("mul600 carry fuel", mc.fuel == 100000L - 601L);
+      check("mul600 carry input unchanged", Arrays.equals(snapshot(ones), allOnes));
+      // (+) add longer/shorter both orders, no closing carry: 600 limbs.
+      ByteArray long600 = canon(small600.clone());
+      ByteArray short257 = canon(small257.clone());
+      BigInteger sumSmall = oracle(small600).add(oracle(small257));
+      Fiber addLs = fiber(100000);
+      check("add600-257 commits", BigNatOps.tryAddEntry(addLs, long600, short257));
+      check("add600-257 value", BigNatOps.toBigInteger((ByteArray) addLs.r[0]).equals(sumSmall));
+      check("add600-257 trimmed", BigNatOps.nLimbs((ByteArray) addLs.r[0]) == 600);
+      check("add600-257 counter", AllocationCounterOps.readCurrent(addLs)
+          == -AllocationCharge.newByteArrayBytes(601L << 3));
+      check("add600-257 fuel", addLs.fuel == 100000L - 601L);
+      check("add600-257 inputs unchanged", Arrays.equals(snapshot(long600), small600)
+          && Arrays.equals(snapshot(short257), small257));
+      Fiber addSl = fiber(100000);
+      check("add257-600 commits", BigNatOps.tryAddEntry(addSl, short257, long600));
+      check("add257-600 value", BigNatOps.toBigInteger((ByteArray) addSl.r[0]).equals(sumSmall));
+      check("add257-600 trimmed", BigNatOps.nLimbs((ByteArray) addSl.r[0]) == 600);
+      check("add257-600 inputs unchanged", Arrays.equals(snapshot(long600), small600)
+          && Arrays.equals(snapshot(short257), small257));
+      BigInteger addVal = BigNatOps.toBigInteger((ByteArray) addSl.r[0]);
+      long600.writeInt64(592, 99L);
+      check("add257-600 result independent of guest write",
+          BigNatOps.toBigInteger((ByteArray) addSl.r[0]).equals(addVal));
+      // (+) add same guest object on both sides at chunk-crossing width:
+      // two distinct snapshots, the untouched one must read originals.
+      ByteArray sameObj = canon(limbs(600, 241));
+      long[] sameBefore = snapshot(sameObj);
+      Fiber sameAdd = fiber(100000);
+      check("add same-object commits", BigNatOps.tryAddEntry(sameAdd, sameObj, sameObj));
+      check("add same-object value", BigNatOps.toBigInteger((ByteArray) sameAdd.r[0])
+          .equals(oracle(sameBefore).shiftLeft(1)));
+      check("add same-object fuel", sameAdd.fuel == 100000L - 601L);
+      check("add same-object input unchanged", Arrays.equals(snapshot(sameObj), sameBefore));
+      check("add same-object result not guest", sameAdd.r[0] != sameObj);
+      // (+) add closing carry: grown (max+1) result, inputs unchanged.
+      ByteArray onesA = canon(allOnes.clone());
+      ByteArray onesB = canon(allOnes.clone());
+      Fiber addCarry = fiber(100000);
+      check("add600 carry commits", BigNatOps.tryAddEntry(addCarry, onesA, onesB));
+      check("add600 carry value", BigNatOps.toBigInteger((ByteArray) addCarry.r[0])
+          .equals(oracle(allOnes).shiftLeft(1)));
+      check("add600 carry trimmed", BigNatOps.nLimbs((ByteArray) addCarry.r[0]) == 601);
+      check("add600 carry inputs unchanged", Arrays.equals(snapshot(onesA), allOnes)
+          && Arrays.equals(snapshot(onesB), allOnes));
+      // (-) declines on the in-place shapes: pristine fiber and inputs.
+      ByteArray decl = canon(small600.clone());
+      refuseMul("mul600 low fuel", fiber(600), decl, 3L);
+      refuseMul("mul600 word0", fiber(100000), decl, 0L);
+      Fiber poll600 = fiber(100000);
+      poll600.pollFlags = 1;
+      refuseAdd("add600 poll", poll600, decl, canon(small257.clone()));
+      refuseAdd("add600 low fuel", fiber(600), decl, canon(small257.clone()));
+      Fiber limit600 = fiber(100000);
+      limit600.allocLimitEnabled = true;
+      refuseMul("mul600 alloc limit", limit600, decl, 3L);
+      check("declined inputs unchanged", Arrays.equals(snapshot(decl), small600));
+    }
+    // Rem triad (+): one-limb divisor > 1, 1/2-limb dividend > divisor,
+    // nonzero remainder. Regression: the pinned one-limb branch makes
+    // exactly one 8-byte allocation at both widths (the two-buffer
+    // charge belongs to the multi-limb branch only); fuel stays n+1.
+    {
+      ByteArray a1 = canon(new long[] {100L}); ByteArray b1 = canon(new long[] {7L});
+      Fiber f1 = fiber(1000);
+      check("rem1x1 commits", BigNatOps.tryRemEntry(f1, a1, b1));
+      check("rem1x1 value", BigNatOps.toBigInteger((ByteArray) f1.r[0])
+          .equals(BigInteger.valueOf(100L).remainder(BigInteger.valueOf(7L))));
+      check("rem1x1 trimmed", BigNatOps.nLimbs((ByteArray) f1.r[0]) == 1);
+      check("rem1x1 counter", AllocationCounterOps.readCurrent(f1)
+          == -AllocationCharge.newByteArrayBytes(8L));
+      check("rem1x1 fuel", f1.fuel == 998L);
+      check("rem1x1 inputs unchanged", Arrays.equals(snapshot(a1), new long[] {100L})
+          && Arrays.equals(snapshot(b1), new long[] {7L}));
+      check("rem1x1 result not alias", f1.r[0] != a1 && f1.r[0] != b1);
+      BigInteger kept = BigNatOps.toBigInteger((ByteArray) f1.r[0]);
+      a1.writeInt64(0, 55L);
+      check("rem1x1 result independent of guest write",
+          BigNatOps.toBigInteger((ByteArray) f1.r[0]).equals(kept));
+      long[] aw2 = {-1L, 3L};
+      ByteArray a2 = canon(aw2); ByteArray b2 = canon(new long[] {10L});
+      Fiber f2 = fiber(1000);
+      check("rem2x1 commits", BigNatOps.tryRemEntry(f2, a2, b2));
+      check("rem2x1 value", BigNatOps.toBigInteger((ByteArray) f2.r[0])
+          .equals(oracle(aw2).remainder(BigInteger.TEN)));
+      check("rem2x1 counter", AllocationCounterOps.readCurrent(f2)
+          == -AllocationCharge.newByteArrayBytes(8L));
+      check("rem2x1 fuel", f2.fuel == 997L);
+      check("rem2x1 input unchanged", Arrays.equals(snapshot(a2), aw2));
+      long[] aw3 = {5L, 0x8000000000000000L};
+      Fiber f3 = fiber(3);
+      check("rem2xmax commits exact fuel", BigNatOps.tryRemEntry(f3, canon(aw3), canon(new long[] {-1L})));
+      check("rem2xmax value", BigNatOps.toBigInteger((ByteArray) f3.r[0])
+          .equals(oracle(aw3).remainder(unsigned(-1L))));
+      check("rem2xmax fuel zero", f3.fuel == 0L);
+      check("rem2xmax counter", AllocationCounterOps.readCurrent(f3)
+          == -AllocationCharge.newByteArrayBytes(8L));
+      Fiber frozen = fiber(1000);
+      check("rem frozen dividend commits",
+          BigNatOps.tryRemEntry(frozen, frozenWide(aw2), canon(new long[] {10L})));
+      check("rem frozen dividend value", BigNatOps.toBigInteger((ByteArray) frozen.r[0])
+          .equals(oracle(aw2).remainder(BigInteger.TEN)));
+      check("rem frozen dividend counter", AllocationCounterOps.readCurrent(frozen)
+          == -AllocationCharge.newByteArrayBytes(8L));
+    }
+    // Rem regression (-): alias/zero/divisor-1 shapes the plain body
+    // answers by identity or bigNatZero must decline pristine, never
+    // commit an alias or the shared zero.
+    {
+      ByteArray hundred = canon(new long[] {100L});
+      refuseRem("rem divisor 1", fiber(1000), hundred, canon(new long[] {1L}));
+      refuseRem("rem equal", fiber(1000), canon(new long[] {7L}), canon(new long[] {7L}));
+      refuseRem("rem same object", fiber(1000), hundred, hundred);
+      refuseRem("rem dividend less", fiber(1000), canon(new long[] {3L}), canon(new long[] {7L}));
+      refuseRem("rem dividend less unsigned",
+          fiber(1000), canon(new long[] {0x8000000000000000L}), canon(new long[] {-1L}));
+      refuseRem("rem zero remainder 1x1", fiber(1000), canon(new long[] {14L}), canon(new long[] {7L}));
+      refuseRem("rem zero remainder 2x1",
+          fiber(1000), canon(new long[] {10L, 1L}), canon(new long[] {2L}));
+      refuseRem("rem zero dividend", fiber(1000), new ByteArray(0), canon(new long[] {7L}));
+      refuseRem("rem empty divisor", fiber(1000), hundred, new ByteArray(0));
+      refuseRem("rem zero divisor limb", fiber(1000), hundred, canon(new long[] {0L}));
+      refuseRem("rem three-limb dividend", fiber(1000), canon(limbs(3, 239)), canon(new long[] {7L}));
+      refuseRem("rem two-limb divisor", fiber(1000), canon(limbs(2, 241)), canon(new long[] {7L, 1L}));
+      refuseRem("rem wide dividend two-limb divisor", fiber(1000),
+          canon(limbs(300, 239)), canon(new long[] {7L, 1L}));
+      refuseRem("rem high-zero dividend",
+          fiber(1000), ByteArray.wrapWords(new long[] {100L, 0L}, 16), canon(new long[] {7L}));
+      refuseRem("rem high-zero divisor",
+          fiber(1000), hundred, ByteArray.wrapWords(new long[] {7L, 0L}, 16));
+      refuseRem("rem null fiber", null, hundred, canon(new long[] {7L}));
+      refuseRem("rem null right", fiber(1000), hundred, null);
+      refuseRem("rem non-bytearray", fiber(1000), hundred, new Object());
+      ByteArray pinned = new ByteArray(8, true); pinned.writeInt64(0, 7L);
+      refuseRem("rem pinned divisor", fiber(1000), hundred, pinned);
+      refuseRem("rem fuel cost-1 1x1", fiber(1), hundred, canon(new long[] {7L}));
+      refuseRem("rem fuel cost-1 2x1", fiber(2), canon(new long[] {-1L, 3L}), canon(new long[] {10L}));
+      Fiber limit = fiber(1000); limit.allocLimitEnabled = true;
+      refuseRem("rem alloc limit", limit, hundred, canon(new long[] {7L}));
+      Fiber poll = fiber(1000); poll.pollFlags = 1;
+      refuseRem("rem poll", poll, hundred, canon(new long[] {7L}));
+      refuseRem("rem checking", fiber(1000, true), hundred, canon(new long[] {7L}));
+      check("rem refusals input unchanged", Arrays.equals(snapshot(hundred), new long[] {100L}));
     }
     if (failures != 0) {
       throw new AssertionError("BigNatEntryCheck: " + failures + " failure(s)");

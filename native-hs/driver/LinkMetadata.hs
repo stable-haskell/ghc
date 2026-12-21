@@ -66,15 +66,17 @@ module LinkMetadata
   , Manifest (..)
     -- * Codec
   , decodeManifest
+  , decodeManifestChecked
   , encodeManifest
   , forwardingEvidence
   , identityKey
+  , hasDuplicateBindings
   , prettyIdentity
   , manifestSummary
   ) where
 
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
-import Data.List (sort, sortOn)
+import Data.List (sortOn)
 
 -- ------------------------------------------------------------ constants
 
@@ -630,14 +632,24 @@ physicalReps =
   , "word", "word64", "int8", "int16", "int32"
   , "word8", "word16", "word32", "double", "float"]
 
+-- Repeated local references can share the owning manifest header.
+-- Force the two equality tests here so no thunk retains an extra copy.
+bindingIdentity :: String -> String -> JVal -> Either String Identity
+bindingIdentity modName unitName val = do
+  ident <- decodeIdentity val
+  let share header field = if header == field then header else field
+      !u = share unitName (identUnit ident)
+      !m = share modName (identModule ident)
+  pure $! ident { identUnit = u, identModule = m }
+
 decodeBinding :: String -> String -> JVal -> Either String Binding
 decodeBinding modName docUnit val = do
   kvs <- asObj "binding" val
   identVal <- required "binding" kvs "id"
-  ident <- decodeIdentity identVal
+  ident <- bindingIdentity modName docUnit identVal
   refsVal <- required "binding" kvs "refs"
   refsList <- asArr "binding \"refs\"" refsVal
-  refs <- mapM decodeIdentity refsList
+  refs <- mapM (bindingIdentity modName docUnit) refsList
   kindStr <- reqText "binding" kvs "kind"
   kind <- decodeBindingKind kindStr
   if identModule ident == modName || isRootMain docUnit ident
@@ -795,21 +807,29 @@ decodeStaticDef val = do
   args <- mapM decodeStaticArg argsList
   Right (StaticDef ident con args)
 
--- | B3: the hot path (no duplicates, the common case) decides over
--- one sorted copy instead of one 'elem' scan per key; the sorted
--- scan only reports existence. When a duplicate exists, the outlined
--- cold path below replays the legacy first-duplicate scan so the
--- reported key and diagnostic are exactly the legacy ones.
-checkDuplicates :: [String] -> Either String ()
-checkDuplicates keys = case findSortedDup (sort keys) of
-  Nothing -> Right ()
-  Just _ -> coldDuplicate keys
+-- | Check binding identities without building a JSON key per row.
+-- See Note [Duplicate binding diagnostics].
+hasDuplicateBindings :: [Binding] -> Bool
+hasDuplicateBindings = adjacent . sortOn key . map bindingId
   where
-    findSortedDup [] = Nothing
-    findSortedDup [_] = Nothing
-    findSortedDup (a : rest@(b : _))
-      | a == b = Just a
-      | otherwise = findSortedDup rest
+    -- Name first keeps long shared module prefixes off the usual path.
+    key (Identity entity unitName modName name ns ordinal parent) =
+      (name, modName, ns, ordinal, parent, unitName, entity)
+    adjacent (x : xs@(y : _)) = x == y || adjacent xs
+    adjacent _ = False
+
+-- Note [Duplicate binding diagnostics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The sort key covers every field of 'Identity'. Two keys are equal
+-- precisely when the complete canonical identity objects are equal.
+-- Ordering is private to the existence test. On failure, replay the
+-- original diagnostic using 'identityKey'. A single manifest reports
+-- the first repeated key in input order. The boot index reports the
+-- first repeated key in canonical key order across manifests.
+checkDuplicates :: [Binding] -> Either String ()
+checkDuplicates bs
+  | hasDuplicateBindings bs = coldDuplicate (map (identityKey . bindingId) bs)
+  | otherwise = Right ()
 
 -- | Outlined cold path: duplicate manifests are refused, never
 -- planned, so this scan runs only on inputs that already failed.
@@ -829,8 +849,41 @@ topKeys =
 
 -- | Decode and fully validate one canonical @.link.json@ document.
 decodeManifest :: String -> Either String Manifest
-decodeManifest text = do
+decodeManifest text = parseCanonical text >>= decodeManifestValue
+
+-- | Preserve the decoder result and also report whether re-encoding
+-- reproduces the entire input. See Note [Checking canonical manifest encoding].
+decodeManifestChecked :: String -> Either String (Manifest, Bool)
+decodeManifestChecked text = do
   top <- parseCanonical text
+  m <- decodeManifestValue top
+  pure (m, matchesEncoding top (manifestToJVal m))
+
+-- Note [Checking canonical manifest encoding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'parseCanonical' accepts a single spelling of each scalar, no
+-- whitespace and exactly one strictly increasing key order. Its
+-- input is already strict UTF-8 at the boot boundary. Compare the
+-- parsed tree to the encoder's output before rendering either to
+-- characters. Keep the encoder's stable key sort at every object.
+-- The typed decoder can normalize duplicated constructor evidence
+-- or elide a field. Comparing the trees still rejects these changes.
+matchesEncoding :: JVal -> JVal -> Bool
+matchesEncoding (JObj xs) (JObj ys) = fields xs (sortOnKey ys)
+  where
+    fields [] [] = True
+    fields ((k, v) : vs) ((l, w) : ws) =
+      k == l && matchesEncoding v w && fields vs ws
+    fields _ _ = False
+matchesEncoding (JArr xs) (JArr ys) = elements xs ys
+  where
+    elements [] [] = True
+    elements (v : vs) (w : ws) = matchesEncoding v w && elements vs ws
+    elements _ _ = False
+matchesEncoding x y = x == y
+
+decodeManifestValue :: JVal -> Either String Manifest
+decodeManifestValue top = do
   kvs <- asObj "link manifest" top
   forbidUnknown "link manifest" topKeys kvs
   formatVal <- required "link manifest" kvs "format"
@@ -852,7 +905,7 @@ decodeManifest text = do
   bindingsVal <- required "link manifest" kvs "bindings"
   bindingsList <- asArr "link manifest \"bindings\"" bindingsVal
   bindings <- mapM (decodeBinding modName unitName) bindingsList
-  checkDuplicates (map (identityKey . bindingId) bindings)
+  checkDuplicates bindings
   importsVal <- required "link manifest" kvs "imports"
   importsList <- asArr "link manifest \"imports\"" importsVal
   imports <- mapM decodeImport importsList
@@ -1000,7 +1053,7 @@ forwardingEvidence :: Manifest -> Either String (Maybe String)
 forwardingEvidence mf = case filter ((== KindForwardFunction) . bindingKind) (manifestBindings mf) of
   [] -> Right Nothing
   marked -> do
-    checkDuplicates (map (identityKey . bindingId) marked)
+    checkDuplicates marked
     mapM_ validate marked
     Right (Just (encodeManifest mf))
   where

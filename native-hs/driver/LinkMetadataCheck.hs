@@ -22,10 +22,13 @@ module Main (main) where
 
 import LinkMetadata
   ( Binding (..)
+  , BindingKind (..)
   , Identity (..)
   , Manifest (..)
   , decodeManifest
+  , decodeManifestChecked
   , encodeManifest
+  , hasDuplicateBindings
   , parseCanonical
   )
 import System.Environment (getArgs)
@@ -92,6 +95,54 @@ checkCanonRefuse label input =
   case parseCanonical input of
     Left _ -> pass (label ++ " refused")
     Right _ -> refuse (label ++ " parsed")
+
+-- | Checked accept vector: both decoders agree, the flag is exactly
+-- @encodeManifest m == input@ (and the expected verdict), and the
+-- shape predicate holds.
+checkChecked :: String -> String -> Bool -> (Manifest -> Bool) -> IO Int
+checkChecked label input expected shaped =
+  case (decodeManifest input, decodeManifestChecked input) of
+    (Right manifest, Right (checked, canonical))
+      | checked /= manifest ->
+          refuse (label ++ " checked manifest differs from decodeManifest")
+      | canonical /= expected ->
+          refuse (label ++ " canonical flag differs from expected verdict")
+      | canonical /= (encodeManifest manifest == input) ->
+          refuse (label ++ " canonical flag disagrees with re-encoding")
+      | not (shaped manifest) -> refuse (label ++ " unexpected decoded shape")
+      | otherwise -> pass (label ++ " checked verdict matches re-encoding")
+    (Left err, Left checkedErr)
+      | err == checkedErr -> refuse (label ++ " refused: " ++ err)
+      | otherwise -> refuse (label ++ " checked error differs: " ++ checkedErr)
+    _ -> refuse (label ++ " decodeManifest and decodeManifestChecked disagree")
+
+-- | Checked refuse vector: both decoders refuse with the identical
+-- error text, preserving cold diagnostics.
+checkCheckedSameError :: String -> String -> IO Int
+checkCheckedSameError label input =
+  case (decodeManifest input, decodeManifestChecked input) of
+    (Left err, Left checkedErr)
+      | err == checkedErr -> pass (label ++ " refused with identical error")
+      | otherwise ->
+          refuse (label ++ " checked error differs: " ++ checkedErr ++ " /= " ++ err)
+    _ -> refuse (label ++ " was not refused identically by both decoders")
+
+-- | Checked refuse vector with one exact expected diagnostic.
+checkCheckedExactError :: String -> String -> String -> IO Int
+checkCheckedExactError label input expected =
+  case (decodeManifest input, decodeManifestChecked input) of
+    (Left err, Left checkedErr)
+      | err == expected && checkedErr == expected ->
+          pass (label ++ " refused with preserved diagnostic")
+      | otherwise ->
+          refuse (label ++ " diagnostic differs: " ++ checkedErr ++ " /= " ++ expected)
+    _ -> refuse (label ++ " was not refused identically by both decoders")
+
+-- | Direct 'hasDuplicateBindings' verdict over constructed bindings.
+checkDupBindings :: String -> [Binding] -> Bool -> IO Int
+checkDupBindings label bindings expected
+  | hasDuplicateBindings bindings == expected = pass (label ++ " duplicate verdict")
+  | otherwise = refuse (label ++ " unexpected duplicate verdict")
 
 -- ------------------------------------------------------------ doc builders
 
@@ -360,6 +411,129 @@ canonRefuses =
   , ("depth-129", deep 129)
   ]
 
+-- ------------------------------------------ decodeManifestChecked vectors
+
+-- | Adversarial same-name binding (fixed module @M@, static kind).
+advBinding :: String -> String -> String -> Maybe Int -> Maybe String -> String
+advBinding name unit ns ordVal parentVal =
+  "{\"id\":" ++ mkIdentOP "binding" unit "M" name ns ordVal parentVal
+    ++ ",\"kind\":\"static\",\"refs\":[]}"
+
+advDoc :: String -> String -> String
+advDoc b1 b2 = mkDoc "u" "M" (b1 ++ "," ++ b2) "" "" ""
+
+-- | Same name, differing in exactly one identity field: never a dup.
+advDocs :: [(String, String)]
+advDocs =
+  [ ("checked-adv-parent", advDoc (advBinding "s" "u" "v" Nothing (Just "C")) (advBinding "s" "u" "v" Nothing (Just "D")))
+  , ("checked-adv-ordinal", advDoc (advBinding "s" "u" "v" (Just 0) Nothing) (advBinding "s" "u" "v" (Just 1) Nothing))
+  , ("checked-adv-namespace", advDoc (advBinding "s" "u" "v" Nothing Nothing) (advBinding "s" "u" "d" Nothing Nothing))
+  , ("checked-adv-unit", advDoc (advBinding "s" "u" "v" Nothing Nothing) (advBinding "s" "u2" "v" Nothing Nothing))
+  , ("checked-adv-name-spelling", advDoc (advBinding "s" "u" "v" Nothing Nothing) (advBinding "S" "u" "v" Nothing Nothing))
+  ]
+
+notDupShaped :: Manifest -> Bool
+notDupShaped m =
+  length (manifestBindings m) == 2
+    && not (hasDuplicateBindings (manifestBindings m))
+
+-- | Name spliced with a raw JSON escape (malformed vectors keep the
+-- exact bytes @mkIdent@ inserts between the quotes).
+escapeNameDoc :: String -> String
+escapeNameDoc rawName =
+  mkDoc "u" "M" ("{\"id\":" ++ mkIdent "binding" "u" "M" rawName "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" ""
+
+badEscapeDocs :: [(String, String)]
+badEscapeDocs =
+  map (\(label, raw) -> (label, escapeNameDoc raw))
+    [ ("checked-bad-escape-short", "s\\n")
+    , ("checked-bad-escape-noncontrol", "s\\u0041")
+    , ("checked-bad-escape-uppercase", "s\\u00AB")
+    , ("checked-bad-escape-supplementary", "s\\ud83d\\ude00")
+    , ("checked-bad-escape-truncated", "s\\u00")
+    , ("checked-bad-escape-unknown", "s\\t")
+    ]
+
+-- | Canonical escapes plus a raw supplementary character in a name:
+-- @\"@, @\\@ and @\\u001f@ escape, emoji stays raw.
+escapeNameBytes :: String
+escapeNameBytes =
+  mkDoc "u" "M" "{\"id\":{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"s\\\"\\\\\\u001f\x1F600\",\"ns\":\"v\",\"unit\":\"u\"},\"kind\":\"static\",\"refs\":[]}" "" "" ""
+
+escapeNameShaped :: Manifest -> Bool
+escapeNameShaped m =
+  case manifestBindings m of
+    [b] -> identName (bindingId b) == "s\"\\\x1f\x1F600"
+    _ -> False
+
+testBinding :: Identity -> Binding
+testBinding ident = Binding ident [] KindStatic Nothing Nothing Nothing Nothing Nothing Nothing
+
+baseTestIdent :: Identity
+baseTestIdent = Identity "binding" "u" "M" "s" "v" Nothing Nothing
+
+baseTestBinding :: Binding
+baseTestBinding = testBinding baseTestIdent
+
+withTestIdent :: (Identity -> Identity) -> Binding
+withTestIdent f = testBinding (f baseTestIdent)
+
+-- | Cold diagnostics name the first repeated key in original order
+-- (legacy scan), not the first duplicate in sorted order.
+coldDupDocs :: [(String, String, String)]
+coldDupDocs =
+  [ ("checked-cold-dup-xyx", doc (xB ++ "," ++ yB ++ "," ++ xB), expected "x1")
+  , ("checked-cold-dup-yxy", doc (yB ++ "," ++ xB ++ "," ++ yB), expected "y1")
+  ]
+  where
+    xB = advBinding "x1" "u" "v" Nothing Nothing
+    yB = advBinding "y1" "u" "v" Nothing Nothing
+    doc bs = mkDoc "u" "M" bs "" "" ""
+    expected name = "duplicate binding " ++ mkIdent "binding" "u" "M" name "v"
+
+dupBindingChecks :: [IO Int]
+dupBindingChecks =
+  [ checkDupBindings "dup-empty" [] False
+  , checkDupBindings "dup-single" [baseTestBinding] False
+  , checkDupBindings "dup-exact-pair" [baseTestBinding, baseTestBinding] True
+  , checkDupBindings "dup-nonadjacent" [baseTestBinding, otherBinding, baseTestBinding] True
+  , checkDupBindings "dup-distinct-name" [baseTestBinding, withTestIdent (\i -> i { identName = "t" })] False
+  , checkDupBindings "dup-name-spelling" [baseTestBinding, withTestIdent (\i -> i { identName = "S" })] False
+  , checkDupBindings "dup-diff-parent" [baseTestBinding, withTestIdent (\i -> i { identParent = Just "C" })] False
+  , checkDupBindings "dup-diff-ordinal" [baseTestBinding, withTestIdent (\i -> i { identOrd = Just 0 })] False
+  , checkDupBindings "dup-diff-namespace" [baseTestBinding, withTestIdent (\i -> i { identNs = "d" })] False
+  , checkDupBindings "dup-diff-unit" [baseTestBinding, withTestIdent (\i -> i { identUnit = "u2" })] False
+  , checkDupBindings "dup-diff-module" [baseTestBinding, withTestIdent (\i -> i { identModule = "Other" })] False
+  , checkDupBindings "dup-diff-entity" [baseTestBinding, withTestIdent (\i -> i { identEntity = "constructor" })] False
+  ]
+  where
+    otherBinding = withTestIdent (\i -> i { identName = "other" })
+
+runChecked :: IO Int
+runChecked = do
+  results <- sequence (checkedAccepts ++ checkedRefuses ++ dupBindingChecks)
+  return (sum results)
+  where
+    checkedAccepts =
+      [ checkChecked "checked-fixture" fixtureBytes True fixtureShaped
+      , checkChecked "checked-minimal" (mkDoc "u" "M" "" "" "" "") True emptyShaped
+      , checkChecked "checked-all-kinds" kindsBytes True kindsShaped
+      , checkChecked "checked-ident-parent" parentBytes True parentShaped
+      , checkChecked "checked-ident-ord" ordBytes True ordShaped
+      , checkChecked "checked-ident-plain" (mkDoc "u" "M" staticBinding "" "" "") True plainShaped
+      , checkChecked "checked-escape-supplementary-name" escapeNameBytes True escapeNameShaped
+      , checkChecked "checked-ctor-dup-merge" ctorDupBytes False (\m -> length (manifestConstructors m) == 1)
+      ]
+        ++ map (\(label, doc) -> checkChecked label doc True notDupShaped) advDocs
+    checkedRefuses =
+      map (\(label, doc) -> checkCheckedSameError ("checked-same-error-" ++ label) doc) (negDocs ++ canonRefuses)
+        ++ map (\(label, doc) -> checkCheckedSameError label doc) badEscapeDocs
+        ++ [ checkCheckedExactError "checked-duplicate-binding"
+               (mkDoc "u" "M" (staticBinding ++ "," ++ staticBinding) "" "" "")
+               "duplicate binding {\"entity\":\"binding\",\"module\":\"M\",\"name\":\"s\",\"ns\":\"v\",\"unit\":\"u\"}"
+           ]
+        ++ map (\(label, doc, err) -> checkCheckedExactError label doc err) coldDupDocs
+
 -- ------------------------------------------------------------ driver
 
 fixtureShaped :: Manifest -> Bool
@@ -416,8 +590,9 @@ plainShaped m =
 
 runEmbedded :: IO Int
 runEmbedded = do
+  checked <- runChecked
   results <- sequence (accepts ++ negChecks ++ canon)
-  return (sum results)
+  return (sum results + checked)
   where
     accepts =
       [ checkRoundtrip "fixture" fixtureBytes fixtureShaped
@@ -445,6 +620,8 @@ runFile path = do
     Right manifest
       | encodeManifest manifest /= content ->
           refuse ("file " ++ path ++ " re-encode differs")
+      | decodeManifestChecked content /= Right (manifest, True) ->
+          refuse ("file " ++ path ++ " canonical encoding check disagrees")
       | otherwise ->
           pass ("file " ++ path ++ " accepted with byte-exact roundtrip")
 

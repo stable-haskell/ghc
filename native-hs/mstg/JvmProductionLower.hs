@@ -5886,7 +5886,7 @@ emitBody ctx origin cb = do
               where
                 isBigNatFastInvoke (CInvokeStatic o n _)
                   = o == "ghcjvm/rts/BigNatOps"
-                    && n `elem` ["tryMulWordEntry", "tryAddEntry", "tryDecimalFoldBytes"]
+                    && n `elem` ["tryMulWordEntry", "tryAddEntry", "tryRemEntry", "tryDecimalFoldBytes"]
                 isBigNatFastInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
@@ -6817,6 +6817,46 @@ showFastTrialOps operands = do
 -- debit; a hit's @n+1@ debit includes this entry, so the
 -- trial debits nothing on either path.
 
+-- The remainder worker @bigNatRem@ (@[unlifted,unlifted]@) is
+-- admitted through the same gate to the @tryRemEntry@ ABI, but
+-- only on the exact one-word-divisor dataflow of
+-- 'bigNatRemSpineOk': the worker spine (zero-divisor raise,
+-- zero-dividend alias, @b[0] == 1@ hint) tail-calls one derived
+-- same-module lift in both hint arms, and that lift's reached
+-- one-limb branch is matched node by node ('bigNatRemLiftOk'):
+-- the @m == 1@ / @andI#@ hint dispatch to the compare join, the
+-- @LT@/@EQ@ zero aliases, the multi-word default keeping its
+-- exact allocation spine (see 'bigNatMultiQuotRemOk': both
+-- @uncheckedIShiftL# _ 3@ sizes feeding @newByteArray#@ under
+-- @realWorld#@ then @void#@, then the pinned @bignat_quotrem@
+-- call on those two arrays, the dividend and divisor formals
+-- and @void#@), and the one-limb loop whose head cases
+-- @i <# 0@ (literal-@1@ exits with the current remainder formal),
+-- steps with the SECOND lane of @quotRemWord2#@ (the unsigned
+-- remainder, never the quotient lane), and exits nonzero only
+-- through the exact @newByteArray# 8 realWorld#@ ->
+-- @writeWordArray# _ 0 r void#@ -> @unsafeFreezeByteArray#@
+-- spine returning the frozen field.  The @b[0] == 0@ raise and
+-- @b[0] == 1@ / remainder-@0@ zero aliases are matched exactly;
+-- on every one of those shapes, on a multi-limb divisor, and
+-- whenever the RTS preconditions (@a > b > 1@, nonzero
+-- remainder, one-word divisor) do not hold, the entry declines
+-- before any commit and the original body runs untouched, so
+-- zero aliases, charges, masking and scheduling are preserved
+-- by construction.  No primop census admits this worker: every
+-- primop above is pinned at its exact case node with its exact
+-- operands, reps and literal arms.  Capture (free) lists are
+-- compared as sets: MSTG list order is not semantic, while
+-- every captured identity itself remains exact.  The
+-- @bigNatCompare@ call in the compare join is likewise not
+-- trusted by identity alone: 'bigNatCompareOk' resolves that
+-- exact identity to this module's top and proves the
+-- definition node by node (sizes, @>#@/@<#@ branches, equal-size
+-- fallthrough) including its reachable word-comparison lift,
+-- located by the call dataflow and proved by
+-- 'bigNatCompareLiftOk'; a same-module definition mutated to
+-- e.g. a constant @LT@ therefore declines the trial.
+
 -- | The pinned @BigNat@ primitive-worker identities.
 bigNatMulWordIdent, bigNatAddIdent :: MstgIdent
 bigNatMulWordIdent = MstgIdent (Just "ghc-internal")
@@ -6830,6 +6870,40 @@ bigNatAddIdent = MstgIdent (Just "ghc-internal")
 bigNatFromWord2Ident :: MstgIdent
 bigNatFromWord2Ident = MstgIdent (Just "ghc-internal")
   (Just "GHC.Internal.Bignum.BigNat") "v" "bigNatFromWord2#" Nothing Nothing
+
+-- | One exact @ghc-internal@ qualified identity (unit pinned,
+-- module, namespace and name exact).
+ghcInternalIdent :: String -> String -> String -> MstgIdent
+ghcInternalIdent modu ns name = MstgIdent (Just "ghc-internal")
+  (Just modu) ns name Nothing Nothing
+
+-- | The pinned remainder worker and the exact qualified
+-- identities its structural proof distinguishes (never matched
+-- by spelling alone: each is pinned at its case/call node).
+bigNatRemIdent, bigNatZeroIdent, bigNatTyIdent, bigNatBnConIdent
+  , bigNatCompareIdent, bignatQuotremIdent, raiseDivZeroIdent
+  , orderingTyIdent :: MstgIdent
+bigNatRemIdent = ghcInternalIdent
+  "GHC.Internal.Bignum.BigNat" "v" "bigNatRem"
+bigNatZeroIdent = ghcInternalIdent
+  "GHC.Internal.Bignum.BigNat" "v" "bigNatZero"
+bigNatTyIdent = ghcInternalIdent
+  "GHC.Internal.Bignum.BigNat" "t" "BigNat"
+bigNatBnConIdent = ghcInternalIdent
+  "GHC.Internal.Bignum.BigNat" "d" "BN#"
+bigNatCompareIdent = ghcInternalIdent
+  "GHC.Internal.Bignum.BigNat" "v" "bigNatCompare"
+bignatQuotremIdent = ghcInternalIdent
+  "GHC.Internal.Bignum.Backend.Native" "v" "bignat_quotrem"
+raiseDivZeroIdent = ghcInternalIdent
+  "GHC.Internal.Prim.Exception" "v" "raiseDivZero"
+orderingTyIdent = ghcInternalIdent
+  "GHC.Internal.Types" "t" "Ordering"
+
+-- | Exact @Ordering@ constructor for one arm name.
+orderingConIdent :: String -> MstgIdent
+orderingConIdent name = ghcInternalIdent
+  "GHC.Internal.Types" "d" name
 
 -- | Census a case's alternatives exactly: one binder-free
 -- default plus precisely the given binder-free literal arms
@@ -7301,6 +7375,565 @@ bigNatAddSpineOk ctx worker aB bB body
       callDflt callLit
   | otherwise = False
 
+-- | The exact zero-alias case: case @bigNatZero@ on @BN#@
+-- returning its sole @unlifted@ field unchanged.
+bigNatZeroCaseOk :: MstgExpr -> Bool
+bigNatZeroCaseOk expr = case expr of
+  MCase (MVar v) _ (MAlgAlt ty)
+        [MstgAlt (MDataAlt con) [wB] body]
+    | v == bigNatZeroIdent
+    , ty == bigNatTyIdent
+    , con == bigNatBnConIdent
+    , binderRepString wB == Just "unlifted"
+    , isVarOf (binderIdent wB) body -> True
+  _ -> False
+
+-- | The unique binder-free body of one named @Ordering@ arm.
+orderingAltBody :: [MstgAlt] -> String -> Maybe MstgExpr
+orderingAltBody alts name = case
+    [ body | MstgAlt (MDataAlt con) [] body <- alts
+           , con == orderingConIdent name ] of
+  [body] -> Just body
+  _ -> Nothing
+
+-- | Freeze spine of the one-limb exit, nonzero arm: allocate
+-- exactly 8 bytes under @realWorld#@, write the remainder at
+-- index 0 under @void#@, freeze under @void#@, return the
+-- frozen field itself.  Any other size, token, index or value
+-- declines.
+bigNatFreezeOk :: MstgIdent -> MstgExpr -> Bool
+bigNatFreezeOk rId expr = case expr of
+  MCase (MOp (MPrimOp "newByteArray#")
+          [MLitArg (NumberLit "int" "8"), MVarArg w] _ _)
+        _ (MMultiAlt 1) [MstgAlt (MDataAlt con) [arrB] eW]
+    | w == realWorldToken
+    , con == addrSoloCon
+    , binderRepString arrB == Just "unlifted"
+    , bigNatWriteFreezeOk (binderIdent arrB) rId eW -> True
+  _ -> False
+  where
+    bigNatWriteFreezeOk arrId' rId' eW = case eW of
+      MCase (MOp (MPrimOp "writeWordArray#") args _ _)
+            _ (MMultiAlt 0) [MstgAlt (MDataAlt con2) [] eF]
+        | args == [ MVarArg arrId', MLitArg (NumberLit "int" "0")
+                  , MVarArg rId', MVarArg forkVoidToken ]
+        , con2 == addrUnitCon
+        , bigNatFreezeRetOk arrId' eF -> True
+      _ -> False
+    bigNatFreezeRetOk arrId' eF = case eF of
+      MCase (MOp (MPrimOp "unsafeFreezeByteArray#")
+              [MVarArg aId, MVarArg tok] _ _)
+            _ (MMultiAlt 1) [MstgAlt (MDataAlt con3) [fzB] ret]
+        | aId == arrId'
+        , tok == forkVoidToken
+        , con3 == addrSoloCon
+        , binderRepString fzB == Just "unlifted"
+        , isVarOf (binderIdent fzB) ret -> True
+      _ -> False
+
+-- | The one-limb @exit@ join: case the remainder formal on
+-- @word@; literal 0 returns the zero join unchanged, the
+-- default arm runs the exact freeze spine ('bigNatFreezeOk')
+-- over that same formal (rebound once by the case).
+bigNatExitOk :: MstgIdent -> MstgBinder -> MstgExpr -> Bool
+bigNatExitOk wjId rB body = case body of
+  MCase (MVar rId) r1B (MPrimAlt (MstgRep "word")) alts
+    | rId == binderIdent rB
+    , binderRepString r1B == Just "word"
+    , Just (dfltB, litBodies) <- caseAltBodies [("word", "0")] alts
+    , Just lit0B <- litArmBody litBodies "word" "0"
+    , isVarOf wjId lit0B
+    , bigNatFreezeOk (binderIdent r1B) dfltB -> True
+  _ -> False
+
+-- | One @quotRemWord2#@ step of the one-limb loop: the unsigned
+-- pair case over @(r, a[i], b1)@ with word reps throughout,
+-- stepping @i - 1@ and recursing on the SECOND lane (the
+-- remainder); the quotient lane is a distinct binder and the
+-- recursion never passes it.
+bigNatQuotRemStepOk :: MstgIdent -> MstgBinder -> MstgBinder
+                    -> MstgIdent -> MstgBinder -> MstgExpr -> Bool
+bigNatQuotRemStepOk goId iB rB b1Id aiB expr = case expr of
+  MCase (MOp (MPrimOp "quotRemWord2#")
+          [MVarArg rId, MVarArg aiId, MVarArg bId] opReps _)
+        dsB (MMultiAlt 2) [MstgAlt (MDataAlt con) [qB, remB] nextB]
+    | rId == binderIdent rB
+    , aiId == binderIdent aiB
+    , bId == b1Id
+    , opReps == [MstgRep "word", MstgRep "word"]
+    , con == addrSoloCon { miName = "(#,#)" }
+    , map repSpelling (binderReps dsB) == ["word", "word"]
+    , binderRepString qB == Just "word"
+    , binderRepString remB == Just "word"
+    , locKey (binderIdent qB) /= locKey (binderIdent remB)
+    , Just (satB, recB, _) <- primSpineStep "-#"
+        [MVarArg (binderIdent iB), MLitArg (NumberLit "int" "1")]
+        ["int"] "int" "int" [] nextB
+    , recB == MApp goId
+        [MVarArg (binderIdent satB), MVarArg (binderIdent remB)] -> True
+  _ -> False
+
+-- | The one-limb loop head @go@: case @i <# 0@ (literal 1
+-- exits with the CURRENT remainder formal @r@, before any new
+-- limb is read); the default arm reads @a[i]@ and steps via
+-- 'bigNatQuotRemStepOk' on @(r, a[i], b1)@.
+bigNatGoOk :: MstgIdent -> MstgIdent -> MstgIdent -> MstgIdent
+           -> MstgBinder -> MstgBinder -> MstgExpr -> Bool
+bigNatGoOk aId b1Id exitId goId iB rB body
+  | Just (_lwB, dfltB, lits) <- primSpineStep "<#"
+      [MVarArg (binderIdent iB), MLitArg (NumberLit "int" "0")]
+      ["int"] "int" "int" [("int", "1")] body
+  , Just lit1B <- litArmBody lits "int" "1"
+  , lit1B == MApp exitId [MVarArg (binderIdent rB)]
+  , Just (aiB, qrB, _) <- primSpineStep "indexWordArray#"
+      [MVarArg aId, MVarArg (binderIdent iB)]
+      ["word"] "word" "word" [] dfltB
+  , bigNatQuotRemStepOk goId iB rB b1Id aiB qrB = True
+  | otherwise = False
+
+-- | The recursive @go@ let and its initial call
+-- @go (n - 1) 0@, with @exit@ bound just outside it.  The free
+-- list is exactly @(a, b1, exit, go)@: the loop may read the
+-- dividend and divisor formal, exit through the proved join,
+-- and recurse only on itself.
+bigNatGoLetOk :: MstgIdent -> MstgIdent -> MstgIdent -> MstgIdent
+              -> MstgExpr -> Bool
+bigNatGoLetOk aId b1Id satId wjId expr = case expr of
+  MLetNoEscape False [MstgBind exitB
+        (MClosure "jumped-to" "current" freeExit [rExitB] exitBody _ _)]
+        goLet
+    | freeExit == [wjId]
+    , binderRepString rExitB == Just "word"
+    , bigNatExitOk wjId rExitB exitBody
+    , bigNatGoInnerOk aId b1Id satId (binderIdent exitB) goLet -> True
+  _ -> False
+  where
+    bigNatGoInnerOk aId' b1Id' satId' exitId' goLet' = case goLet' of
+      MLetNoEscape True [MstgBind goB
+            (MClosure "jumped-to" "current" freeGo [iB, rB] goBody _ _)]
+            (MApp callee args)
+        | callee == binderIdent goB
+        , length freeGo == 4
+        , Set.fromList freeGo == Set.fromList [aId', b1Id', exitId', binderIdent goB]
+        , binderRepString iB == Just "int"
+        , binderRepString rB == Just "word"
+        , args == [MVarArg satId', MLitArg (NumberLit "word" "0")]
+        , bigNatGoOk aId' b1Id' exitId' (binderIdent goB) iB rB goBody
+        -> True
+      _ -> False
+
+-- | The one-word-divisor branch: a non-recursive zero join
+-- @$w$j@, then case @b[0]@ on @word@ (0 raises the exact
+-- @raiseDivZero@, 1 returns the zero join), and in the default
+-- arm the loop entry @go (n - 1) 0@ of 'bigNatGoLetOk'.
+bigNatOneLimbOk :: [MstgBinder] -> MstgExpr -> Bool
+bigNatOneLimbOk formals body = case formals of
+  [aF, bF, _mF, nF, _kF] -> case body of
+    MLetNoEscape False [MstgBind wjB
+          (MClosure "jumped-to" "current" [] [] wjBody _ _)] body1
+      | bigNatZeroCaseOk wjBody
+      , bigNatOneLimbBodyOk (binderIdent wjB) aF bF nF body1 -> True
+    _ -> False
+  _ -> False
+  where
+    bigNatOneLimbBodyOk wjId aF' bF' nF' body1
+      | Just (b1B, dfltB, lits) <- primSpineStep "indexWordArray#"
+          [MVarArg (binderIdent bF'), MLitArg (NumberLit "int" "0")]
+          ["word"] "word" "word" [("word", "0"), ("word", "1")] body1
+      , Just lit0B <- litArmBody lits "word" "0"
+      , Just lit1B <- litArmBody lits "word" "1"
+      , isVarOf raiseDivZeroIdent lit0B
+      , isVarOf wjId lit1B
+      , Just (satB, eSat, _) <- primSpineStep "-#"
+          [MVarArg (binderIdent nF'), MLitArg (NumberLit "int" "1")]
+          ["int"] "int" "int" [] dfltB
+      , bigNatGoLetOk (binderIdent aF') (binderIdent b1B)
+          (binderIdent satB) wjId eSat = True
+      | otherwise = False
+
+-- | One allocation step of the multi-word spine: case
+-- @newByteArray# size token@ on the @MkSolo#@ constructor,
+-- binding one @unlifted@ array.  Returns that binder and the
+-- alternative body.  The size and token identities are exact;
+-- callers thread the size from the preceding shift step.
+bigNatNewArrayStep :: MstgIdent -> MstgIdent -> MstgExpr
+                   -> Maybe (MstgBinder, MstgExpr)
+bigNatNewArrayStep sizeId tokenId expr = case expr of
+  MCase (MOp (MPrimOp "newByteArray#")
+          [MVarArg sz, MVarArg tok] _ _) _ (MMultiAlt 1)
+        [MstgAlt (MDataAlt con) [arrB] body]
+    | sz == sizeId, tok == tokenId, con == addrSoloCon
+    , binderRepString arrB == Just "unlifted" -> Just (arrB, body)
+  _ -> Nothing
+
+-- | The @bignat_quotrem@ call ending the multi-word allocation
+-- spine: case the application on the empty unboxed unit.  The
+-- callee is the pinned @Backend.Native@ identity and the five
+-- arguments are exactly @(second array, first array, a, b,
+-- void#)@ in that order.
+bigNatQuotRemCallOk :: MstgIdent -> MstgIdent -> MstgIdent
+                    -> MstgIdent -> MstgExpr -> Bool
+bigNatQuotRemCallOk arr2Id arr1Id aId bId expr = case expr of
+  MCase (MApp callee args) sB (MMultiAlt 0)
+        [MstgAlt (MDataAlt con) [] _]
+    | callee == bignatQuotremIdent
+    , args == [ MVarArg arr2Id, MVarArg arr1Id
+              , MVarArg aId, MVarArg bId, MVarArg forkVoidToken ]
+    , con == addrUnitCon, null (binderReps sB) -> True
+  _ -> False
+
+-- | The multi-word default of the compare join, pinned node
+-- by node up to its native call: case @uncheckedIShiftL# m 3@
+-- (where @m@ is the divisor-size case binder) allocates the
+-- first array under @realWorld#@; case @-# n m@, then
+-- @+# 1@ of it, then @uncheckedIShiftL# _ 3@ allocates the
+-- second, distinct array under @void#@; then the exact
+-- @bignat_quotrem@ call of 'bigNatQuotRemCallOk'.  Its
+-- internals are not the one-limb path and are never bypassed:
+-- the entry declines on every multi-limb divisor, so this arm
+-- runs only as the untouched fallback, and any changed shift,
+-- size, token, array or argument declines the trial instead
+-- of admitting a body that is no longer the pinned worker.
+bigNatMultiQuotRemOk :: [MstgBinder] -> MstgBinder -> MstgExpr -> Bool
+bigNatMultiQuotRemOk formals mB expr = case formals of
+  [aF, bF, _mF, nF, _kF]
+    | Just (sz1B, e1, _) <- primSpineStep "uncheckedIShiftL#"
+        [MVarArg (binderIdent mB), MLitArg (NumberLit "int" "3")]
+        ["int"] "int" "int" [] expr
+    , Just (arr1B, e2) <- bigNatNewArrayStep
+        (binderIdent sz1B) realWorldToken e1
+    , Just (diffB, e3, _) <- primSpineStep "-#"
+        [MVarArg (binderIdent nF), MVarArg (binderIdent mB)]
+        ["int"] "int" "int" [] e2
+    , Just (plusB, e4, _) <- primSpineStep "+#"
+        [MLitArg (NumberLit "int" "1"), MVarArg (binderIdent diffB)]
+        ["int"] "int" "int" [] e3
+    , Just (sz2B, e5, _) <- primSpineStep "uncheckedIShiftL#"
+        [MVarArg (binderIdent plusB), MLitArg (NumberLit "int" "3")]
+        ["int"] "int" "int" [] e4
+    , Just (arr2B, e6) <- bigNatNewArrayStep
+        (binderIdent sz2B) forkVoidToken e5
+    , locKey (binderIdent arr1B) /= locKey (binderIdent arr2B)
+    , bigNatQuotRemCallOk (binderIdent arr2B) (binderIdent arr1B)
+        (binderIdent aF) (binderIdent bF) e6 -> True
+  _ -> False
+
+-- | Is this expression exactly the named nullary @Ordering@
+-- constructor?
+orderingConOk :: String -> MstgExpr -> Bool
+orderingConOk name expr = case expr of
+  MCon con [] -> con == orderingConIdent name
+  _ -> False
+
+-- | One exact size-variable case step: case the given size
+-- binder on @int@ with exactly the given literal arms.
+-- On success: @(out binder, default body, literal bodies)@.
+bigNatSizeVarStep :: MstgBinder -> [(String, String)] -> MstgExpr
+                  -> Maybe (MstgBinder, MstgExpr
+                            , [(String, String, MstgExpr)])
+bigNatSizeVarStep szB lits expr = case expr of
+  MCase (MVar v) wildB (MPrimAlt (MstgRep "int")) alts
+    | v == binderIdent szB
+    , binderRepString wildB == Just "int"
+    , Just (next, litBodies) <- caseAltBodies lits alts
+    -> Just (wildB, next, litBodies)
+  _ -> Nothing
+
+-- | The recursive call of the compare lift: @self a b (i - 1)@,
+-- where @self@ is the lift top's own identity from the dataflow,
+-- never a matched spelling.
+bigNatCompareLiftRecOk :: MstgIdent -> MstgBinder -> MstgBinder
+                       -> MstgBinder -> MstgExpr -> Bool
+bigNatCompareLiftRecOk selfId aF bF iF expr
+  | Just (i1B, callE, _) <- primSpineStep "-#"
+      [MVarArg (binderIdent iF), MLitArg (NumberLit "int" "1")]
+      ["int"] "int" "int" [] expr
+  , callE == MApp selfId
+      [ MVarArg (binderIdent aF), MVarArg (binderIdent bF)
+      , MVarArg (binderIdent i1B) ]
+  , locKey (binderIdent i1B) /= locKey (binderIdent iF)
+  = True
+  | otherwise = False
+
+-- | The word-comparison lift reached from @bigNatCompare@:
+-- case @i <# 0@ (literal 1 is @EQ@), else compare the words at
+-- @i@ (@eqWord#@ literal 1 recurses on @i - 1@; @gtWord#@
+-- literal 1 is @GT@, its default @LT@).  The callee is located
+-- by the call in 'bigNatCompareLiftCallOk'; inside, only the
+-- self-reference from its own identity is accepted.  Every
+-- binder is matched by identity, so alpha-renaming any local
+-- keeps the proof, and swapped lanes, swapped @LT@/@GT@ arms or
+-- a severed recursion each decline it.
+bigNatCompareLiftOk :: CodeBind -> Bool
+bigNatCompareLiftOk top = case cbRhs top of
+  MClosure "jumped-to" _ freeF [aF, bF, iF] body _ _
+    | length freeF == 3
+    , Set.fromList freeF == Set.fromList
+        (map orderingConIdent ["LT", "EQ", "GT"])
+    , map binderRepString [aF, bF, iF]
+        == map Just ["unlifted", "unlifted", "int"]
+    , Just (_cB, loopB, initLits) <- primSpineStep "<#"
+        [MVarArg (binderIdent iF), MLitArg (NumberLit "int" "0")]
+        ["int"] "int" "int" [("int", "1")] body
+    , Just eqB <- litArmBody initLits "int" "1"
+    , orderingConOk "EQ" eqB
+    , Just (a1B, e1, _) <- primSpineStep "indexWordArray#"
+        [MVarArg (binderIdent aF), MVarArg (binderIdent iF)]
+        ["word"] "word" "word" [] loopB
+    , Just (b1B, e2, _) <- primSpineStep "indexWordArray#"
+        [MVarArg (binderIdent bF), MVarArg (binderIdent iF)]
+        ["word"] "word" "word" [] e1
+    , Just (_eqB, neB, eqLits) <- primSpineStep "eqWord#"
+        [MVarArg (binderIdent a1B), MVarArg (binderIdent b1B)]
+        ["int"] "int" "int" [("int", "1")] e2
+    , Just recB <- litArmBody eqLits "int" "1"
+    , bigNatCompareLiftRecOk (cbIdent top) aF bF iF recB
+    , Just (_gtB, ltB, gtLits) <- primSpineStep "gtWord#"
+        [MVarArg (binderIdent a1B), MVarArg (binderIdent b1B)]
+        ["int"] "int" "int" [("int", "1")] neB
+    , orderingConOk "LT" ltB
+    , Just gtB <- litArmBody gtLits "int" "1"
+    , orderingConOk "GT" gtB
+    , length (nub (map locKey (map binderIdent [aF, bF, iF, a1B, b1B])))
+        == 5
+    -> True
+  _ -> False
+
+-- | The equal-size fallthrough of @bigNatCompare@: a saturated
+-- call @(a, b, szA - 1)@ to a same-module jumped-to top proved
+-- by 'bigNatCompareLiftOk'.  The callee identity comes only
+-- from this call; it must differ from @bigNatCompare@ itself.
+bigNatCompareLiftCallOk :: MCtx -> MstgIdent -> MstgBinder
+                        -> MstgBinder -> MstgBinder -> MstgExpr
+                        -> Bool
+bigNatCompareLiftCallOk ctx cmpId aF bF kB callE = case callE of
+  MApp liftId [MVarArg aId, MVarArg bId, MVarArg kId]
+    | aId == binderIdent aF
+    , bId == binderIdent bF
+    , kId == binderIdent kB
+    , locKey liftId /= locKey cmpId
+    , miUnit liftId == Just (mcUnit ctx)
+    , miModule liftId == Just (mcMod ctx)
+    , Just top <- Map.lookup (locKey liftId) (mcTops ctx)
+    , cbIdent top == liftId
+    , cbArity top == 3
+    , cbArgReps top == ["unlifted", "unlifted", "int"]
+    , saturatedJumpedToOk top
+    , map binderRepString (bigNatFormalsOf top)
+        == map Just ["unlifted", "unlifted", "int"]
+    , bigNatCompareLiftOk top -> True
+  _ -> False
+
+-- | Exact structural proof of this module's own @bigNatCompare@
+-- definition (see the Note above): the pinned identity resolved
+-- in 'mcTops', a two-formal reentrant top returning @lifted@,
+-- sizing @b@ then @a@ (each shifted right by 3), @>#@ literal 1
+-- is @GT@, else @<#@ literal 1 is @LT@, else case the @a@ size
+-- (literal 0 is @EQ@, default calls the proved lift on
+-- @szA - 1@).  Identity is pinned only at the lookup; every
+-- local above is matched by binder identity, so alpha-renaming
+-- keeps the proof while a constant or swapped-branch body
+-- declines it.
+bigNatCompareOk :: MCtx -> MstgIdent -> Bool
+bigNatCompareOk ctx cmpId
+  | miUnit cmpId == Just (mcUnit ctx)
+  , miModule cmpId == Just (mcMod ctx)
+  , Just top <- Map.lookup (locKey cmpId) (mcTops ctx)
+  , cbIdent top == cmpId
+  , cbArity top == 2
+  , cbArgReps top == ["unlifted", "unlifted"]
+  , cbRes top == ResR
+  , cbResReps top == Just ["lifted"]
+  , bigNatCompareBodyOk ctx top = True
+  | otherwise = False
+
+-- | Body half of 'bigNatCompareOk' (see its note).
+bigNatCompareBodyOk :: MCtx -> CodeBind -> Bool
+bigNatCompareBodyOk ctx top = case cbRhs top of
+  MClosure "reentrant" _ [] [aF, bF] body tyReps _
+    | tyReps == Just [MstgRep "lifted"]
+    , map binderRepString [aF, bF] == map Just ["unlifted", "unlifted"]
+    , Just (szBrawB, e1, _) <- primSpineStep "sizeofByteArray#"
+        [MVarArg (binderIdent bF)] ["int"] "int" "int" [] body
+    , Just (szBB, e2, _) <- primSpineStep "uncheckedIShiftRL#"
+        [ MVarArg (binderIdent szBrawB)
+        , MLitArg (NumberLit "int" "3") ]
+        ["int"] "int" "int" [] e1
+    , Just (szArawB, e3, _) <- primSpineStep "sizeofByteArray#"
+        [MVarArg (binderIdent aF)] ["int"] "int" "int" [] e2
+    , Just (szAB, e4, _) <- primSpineStep "uncheckedIShiftRL#"
+        [ MVarArg (binderIdent szArawB)
+        , MLitArg (NumberLit "int" "3") ]
+        ["int"] "int" "int" [] e3
+    , Just (_gtCB, e5, gtLits) <- primSpineStep ">#"
+        [MVarArg (binderIdent szAB), MVarArg (binderIdent szBB)]
+        ["int"] "int" "int" [("int", "1")] e4
+    , Just gtB <- litArmBody gtLits "int" "1"
+    , orderingConOk "GT" gtB
+    , Just (_ltCB, e6, ltLits) <- primSpineStep "<#"
+        [MVarArg (binderIdent szAB), MVarArg (binderIdent szBB)]
+        ["int"] "int" "int" [("int", "1")] e5
+    , Just ltB <- litArmBody ltLits "int" "1"
+    , orderingConOk "LT" ltB
+    , Just (wildB, e7, eqLits) <- bigNatSizeVarStep szAB
+        [("int", "0")] e6
+    , Just eqB <- litArmBody eqLits "int" "0"
+    , orderingConOk "EQ" eqB
+    , Just (kB, callE, _) <- primSpineStep "-#"
+        [MVarArg (binderIdent wildB), MLitArg (NumberLit "int" "1")]
+        ["int"] "int" "int" [] e7
+    , bigNatCompareLiftCallOk ctx (cbIdent top) aF bF kB callE
+    , length (nub (map locKey
+        (map binderIdent [aF, bF, szBrawB, szBB, szArawB, szAB, wildB, kB])))
+        == 8
+    -> True
+  _ -> False
+
+-- | The compare join @$j1@: case @bigNatCompare a b@ on
+-- @Ordering@ with exactly the @LT@/@EQ@/@GT@ binder-free arms.
+-- @LT@ returns the dividend formal itself, @EQ@ the zero alias,
+-- and @GT@ cases the divisor-size formal @m@: literal 1 is the
+-- one-limb branch ('bigNatOneLimbOk'), the default is the
+-- multi-word fallback above.  The callee identity is pinned
+-- exactly and its same-module definition must additionally
+-- pass 'bigNatCompareOk'.
+bigNatRemJ1Ok :: MCtx -> [MstgBinder] -> MstgExpr -> Bool
+bigNatRemJ1Ok ctx formals body = case formals of
+  [aF, bF, mF, _nF, _kF] -> case body of
+    MCase (MApp cmp args) cmpB (MAlgAlt ty) alts
+      | cmp == bigNatCompareIdent
+      , bigNatCompareOk ctx cmp
+      , args == [MVarArg (binderIdent aF), MVarArg (binderIdent bF)]
+      , ty == orderingTyIdent
+      , binderRepString cmpB == Just "lifted"
+      , length alts == 3
+      , Just ltB <- orderingAltBody alts "LT"
+      , Just eqB <- orderingAltBody alts "EQ"
+      , Just gtB <- orderingAltBody alts "GT"
+      , isVarOf (binderIdent aF) ltB
+      , bigNatZeroCaseOk eqB
+      , bigNatRemGtOk formals mF gtB -> True
+    _ -> False
+  _ -> False
+
+-- | The @GT@ arm: case the divisor-size formal on @int@;
+-- literal 1 enters the one-limb branch, the default keeps the
+-- exact multi-word allocation spine of 'bigNatMultiQuotRemOk'.
+bigNatRemGtOk :: [MstgBinder] -> MstgBinder -> MstgExpr -> Bool
+bigNatRemGtOk formals mF gtB = case gtB of
+  MCase (MVar mId) mB (MPrimAlt (MstgRep "int")) alts
+    | mId == binderIdent mF
+    , binderRepString mB == Just "int"
+    , Just (multiB, litBodies) <- caseAltBodies [("int", "1")] alts
+    , Just oneB <- litArmBody litBodies "int" "1"
+    , bigNatMultiQuotRemOk formals mB multiB
+    , bigNatOneLimbOk formals oneB -> True
+  _ -> False
+
+-- | The derived remainder lift body: one non-recursive
+-- let-bound compare join @$j1@ capturing exactly
+-- @(a, b, m, n)@, then case @m@ on @int@: the default returns
+-- @$j1@, literal 1 cases @andI# 1 k@ (default returns @$j1@,
+-- literal 1 is the zero alias for the @b[0] == 1@ hint).
+bigNatRemLiftOk :: MCtx -> CodeBind -> Bool
+bigNatRemLiftOk ctx top = case bigNatFormalsOf top of
+  formals@[aF, bF, mF, nF, kF] -> case cbRhs top of
+    MClosure "jumped-to" _ _ _ body _ _ ->
+      bigNatRemLiftBodyOk ctx formals aF bF mF nF kF body
+    _ -> False
+  _ -> False
+
+-- | Body half of 'bigNatRemLiftOk' (see its note).
+bigNatRemLiftBodyOk :: MCtx -> [MstgBinder] -> MstgBinder -> MstgBinder
+                    -> MstgBinder -> MstgBinder -> MstgBinder
+                    -> MstgExpr -> Bool
+bigNatRemLiftBodyOk ctx formals aF bF mF nF kF body = case body of
+  MLetNoEscape False [MstgBind j1B
+        (MClosure "jumped-to" "current" freeJ1 [] j1Body _ _)] body1
+    | length freeJ1 == 4
+    , Set.fromList freeJ1 == Set.fromList (map binderIdent [aF, bF, mF, nF])
+    , bigNatRemJ1Ok ctx formals j1Body
+    , bigNatRemDispatchOk (binderIdent j1B) mF kF body1 -> True
+  _ -> False
+  where
+    bigNatRemDispatchOk j1Id mF' kF' body1 = case body1 of
+      MCase (MVar mId) mB (MPrimAlt (MstgRep "int")) alts
+        | mId == binderIdent mF'
+        , binderRepString mB == Just "int"
+        , Just (dfltB, litBodies) <- caseAltBodies [("int", "1")] alts
+        , Just lit1B <- litArmBody litBodies "int" "1"
+        , isVarOf j1Id dfltB
+        , Just (_andB, andDflt, andLits) <- primSpineStep "andI#"
+            [MLitArg (NumberLit "int" "1"), MVarArg (binderIdent kF')]
+            ["int"] "int" "int" [("int", "1")] lit1B
+        , Just andLit <- litArmBody andLits "int" "1"
+        , isVarOf j1Id andDflt
+        , bigNatZeroCaseOk andLit -> True
+      _ -> False
+
+-- | Both worker hint arms call the same derived lift with
+-- @(a, b, m, n, hint)@, hint 0 in the default arm and 1 in the
+-- @b[0] == 1@ arm.  The callee identity comes only from the
+-- calls; it must be a saturated same-module jumped-to top with
+-- the exact five formal reps, must not reach back to the
+-- worker, and its body must pass 'bigNatRemLiftOk'.
+bigNatRemLiftCallsOk :: MCtx -> MstgIdent -> MstgBinder -> MstgBinder
+                     -> MstgBinder -> MstgBinder
+                     -> MstgExpr -> MstgExpr -> Bool
+bigNatRemLiftCallsOk ctx worker aB bB wildB wild1B dflt lit
+  = case (dflt, lit) of
+  (MApp callee argsD, MApp callee2 argsL)
+    | callee == callee2
+    , argsD == [ MVarArg (binderIdent aB), MVarArg (binderIdent bB)
+               , MVarArg (binderIdent wildB), MVarArg (binderIdent wild1B)
+               , MLitArg (NumberLit "int" "0") ]
+    , argsL == [ MVarArg (binderIdent aB), MVarArg (binderIdent bB)
+               , MVarArg (binderIdent wildB), MVarArg (binderIdent wild1B)
+               , MLitArg (NumberLit "int" "1") ]
+    , locKey callee /= locKey worker
+    , miUnit callee == Just (mcUnit ctx)
+    , miModule callee == Just (mcMod ctx)
+    , Just top <- Map.lookup (locKey callee) (mcTops ctx)
+    , cbIdent top == callee
+    , cbArity top == 5
+    , cbArgReps top == ["unlifted", "unlifted", "int", "int", "int"]
+    , saturatedJumpedToOk top
+    , map binderRepString (bigNatFormalsOf top)
+        == map Just ["unlifted", "unlifted", "int", "int", "int"]
+    , locKey worker `notElem` map locKey (rhsRefIdents (cbRhs top))
+    , bigNatRemLiftOk ctx top -> True
+  _ -> False
+
+-- | @bigNatRem@ spine (see Note [Fast entry trial at canonical
+-- BigNat workers]): size of @b@ (literal 0 raises the exact
+-- @raiseDivZero@), size of @a@ (literal 0 is the zero alias),
+-- then @b[0]@ case (literal 1 is the hint-1 arm) with both arms
+-- calling the derived lift proved by 'bigNatRemLiftCallsOk'.
+bigNatRemSpineOk :: MCtx -> MstgIdent -> MstgBinder -> MstgBinder
+                 -> MstgExpr -> Bool
+bigNatRemSpineOk ctx worker aB bB body
+  | Just (mB, e1, _) <- primSpineStep "sizeofByteArray#"
+      [MVarArg (binderIdent bB)] ["int"] "int" "int" [] body
+  , Just (wildB, e2, lits0) <- primSpineStep "uncheckedIShiftRL#"
+      [MVarArg (binderIdent mB), MLitArg (NumberLit "int" "3")]
+      ["int"] "int" "int" [("int", "0")] e1
+  , Just lit0B <- litArmBody lits0 "int" "0"
+  , isVarOf raiseDivZeroIdent lit0B
+  , Just (nB, e3, _) <- primSpineStep "sizeofByteArray#"
+      [MVarArg (binderIdent aB)] ["int"] "int" "int" [] e2
+  , Just (wild1B, e4, litsN) <- primSpineStep "uncheckedIShiftRL#"
+      [MVarArg (binderIdent nB), MLitArg (NumberLit "int" "3")]
+      ["int"] "int" "int" [("int", "0")] e3
+  , Just litN0B <- litArmBody litsN "int" "0"
+  , bigNatZeroCaseOk litN0B
+  , Just (_b0B, callDflt, litsW) <- primSpineStep "indexWordArray#"
+      [MVarArg (binderIdent bB), MLitArg (NumberLit "int" "0")]
+      ["word"] "word" "word" [("word", "1")] e4
+  , Just callLit <- litArmBody litsW "word" "1"
+  , bigNatRemLiftCallsOk ctx worker aB bB wildB wild1B callDflt callLit
+  = True
+  | otherwise = False
+
 -- | Exact gate for a @BigNatOps@ entry trial (see the Note above).
 -- On admission: @(method, descriptor, parameter loads)@ in ABI
 -- order; 'bigNatFastTrialOps' prepends the fiber load.
@@ -7341,7 +7974,10 @@ bigNatFastGate ctx env cb body = case cbRhs cb of
     loadX True slot = CLoadLong slot
     loadX False slot = CLoadRef slot
     spineOk True aB xB = bigNatMulSpineOk ctx (cbIdent cb) aB xB
-    spineOk False aB xB = bigNatAddSpineOk ctx (cbIdent cb) aB xB
+    spineOk False aB xB
+      | cbIdent cb == bigNatRemIdent
+      = bigNatRemSpineOk ctx (cbIdent cb) aB xB
+      | otherwise = bigNatAddSpineOk ctx (cbIdent cb) aB xB
 
 -- | Per-worker exact ABI for 'bigNatFastGate'.  The last
 -- component marks the mixed word lane of @bigNatMulWord#@ (and
@@ -7356,6 +7992,10 @@ bigNatWorkerSpec ident
       , ["unlifted", "word"], 1, 1, True )
   | ident == bigNatAddIdent = Just
       ( "tryAddEntry"
+      , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
+      , ["unlifted", "unlifted"], 0, 2, False )
+  | ident == bigNatRemIdent = Just
+      ( "tryRemEntry"
       , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
       , ["unlifted", "unlifted"], 0, 2, False )
   | otherwise = Nothing
