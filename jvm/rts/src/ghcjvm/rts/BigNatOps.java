@@ -4463,6 +4463,186 @@ public final class BigNatOps {
     return true;
   }
 
+  // ------------------------------------------------- typed worker entries
+  //
+  // Note [Typed BigNat worker entries]
+  //
+  // `tryMulWordEntry`/`tryAddEntry` snapshot operands through
+  // {@link ByteArray#bigNatLimbSnapshotOrNull} (one bounded private copy of
+  // the exact logical limbs, taken under the owner Pin monitor when one
+  // exists) and run the general carry loops directly over the snapshot, so
+  // no live backing is ever read outside that monitor and no delegated
+  // per-limb locked leg runs on admitted shapes. Refusal happens only
+  // before commit (a mid-loop gate poll discards the private temporary)
+  // and leaves registers, counter and fuel pristine. Degenerate shapes decline:
+  // pinned `bigNatMulWord#` answers `bigNatZero` for `w == 0` or a zero
+  // operand and the operand itself for `w == 1`; pinned `bigNatAdd`
+  // answers the other operand for a zero side. Charges mirror the pinned
+  // {@code newByteArray#} sizes (`shrinkMutableByteArray#` is uncharged in
+  // production lowering): general legs `(n + 1)` / `(max + 1)` limbs;
+  // one-limb mulWord via `bigNatFromWord2#` (16 B iff the high product limb
+  // is non-zero, else 8 B; the `a == 1` shortcut allocates 8 B, which the
+  // same high-zero test yields). Gate: {@link CatchFrame#isFastRuntime}
+  // (the canonical fast grant, not a local copy), mounted scheduled fibers
+  // only, no raise, no armed allocation limit, no debugger stepping, and
+  // {@link ListOps#yieldNow} clear. Operands are canonical heap payloads
+  // only, fetched through the side-effect-free
+  // {@link ByteArray#bigNatLimbSnapshotOrNull} (virgin or
+  // monitor-touched-but-never-pinned alike, so one unrelated shrink can
+  // never make an operand permanently ineligible, and a refusal installs
+  // no monitor). No input is mutated and nothing is caught.
+  //
+  // Caps: ordinary (owner) operands commit at or under
+  // {@code ENTRY_MAX_LIMBS} limbs; frozen aliases (exact capacity or
+  // shrink-trimmed logical prefix) commit at or under
+  // {@code ENTRY_FROZEN_MAX_LIMBS} limbs in the same snapshot loop, with
+  // the ready gate ({@link #entryGate}) re-polled at most every
+  // {@code ENTRY_CHUNK_LIMBS} limbs and before commit. Charges and debits
+  // are the pinned sizes on every leg; a result over the ordinary cap is
+  // frozen so chained wide calls stay admissible. Unfrozen wide operands
+  // never resolve.
+
+  /** Limb cap for the typed entries (bounds uninterruptible work per entry). */
+  private static final int ENTRY_MAX_LIMBS = 1024;
+
+  /**
+   * Limb cap for frozen-alias operands of the typed entries: wide
+   * {@code BigNat#} operands in production (frozen, shrink-trimmed) sit far
+   * above {@link #ENTRY_MAX_LIMBS}; the snapshot bound plus the strict
+   * {@code n + 1} fuel precheck and chunked ready-gate polling below bound
+   * this width exactly like the ordinary cap.
+   */
+  private static final int ENTRY_FROZEN_MAX_LIMBS = 8192;
+
+  /** Limbs per chunk in the snapshot loops (ready gate re-polled between chunks). */
+  private static final int ENTRY_CHUNK_LIMBS = 512;
+
+  /** True when the fiber must not take a fast entry (see the note above). */
+  private static boolean entryGate(Fiber f) {
+    return !CatchFrame.isFastRuntime() || f == null || f.r == null || f.r.length == 0
+        || (f.scheduled && !f.isMounted()) || f.raised != null
+        || f.allocLimitEnabled || f.debugStepping || ListOps.yieldNow(f);
+  }
+
+  /** Bounded snapshot of one typed-entry operand, or {@code null} to refuse. */
+  private static long[] entrySnapshot(ByteArray ba) {
+    return ba.bigNatLimbSnapshotOrNull(ENTRY_MAX_LIMBS, ENTRY_FROZEN_MAX_LIMBS);
+  }
+
+  /** Logical charge for the non-degenerate mulWord legs (see the note above). */
+  private static long mulWordEntryCharge(long[] aw, int n, long word) {
+    if (n == 1) {
+      return Math.unsignedMultiplyHigh(aw[0], word) != 0L
+          ? AllocationCharge.newByteArrayBytes(16L)
+          : AllocationCharge.newByteArrayBytes(8L);
+    }
+    return AllocationCharge.newByteArrayBytes(((long) n + 1L) << 3);
+  }
+
+  /**
+   * Typed {@code bigNatMulWord#} entry (see Note [Typed BigNat worker
+   * entries]): degenerate shapes and every guard failure return {@code
+   * false} pristine; admitted shapes snapshot, compute, charge, and debit
+   * in full. The carry step mirrors {@link #mulWordLeg} limb-for-limb.
+   */
+  public static boolean tryMulWordEntry(Fiber f, Object a, long word) {
+    if (entryGate(f) || !(a instanceof ByteArray av) || word == 0L || word == 1L) {
+      return false;
+    }
+    long[] aw = entrySnapshot(av);
+    if (aw == null || aw.length == 0) {
+      return false;
+    }
+    long cost = (long) aw.length + 1L;
+    if (f.fuel < cost) {
+      return false;
+    }
+    long charge = mulWordEntryCharge(aw, aw.length, word);
+    long[] out = new long[aw.length + 1];
+    long carry = 0L;
+    for (int start = 0; start < aw.length; start += ENTRY_CHUNK_LIMBS) {
+      if (start > 0 && entryGate(f)) {
+        return false;
+      }
+      int end = Math.min(aw.length, start + ENTRY_CHUNK_LIMBS);
+      for (int i = start; i < end; i++) {
+        long x = aw[i];
+        long lo = x * word;
+        long hi = Math.unsignedMultiplyHigh(x, word);
+        long s = lo + carry;
+        long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
+        out[i] = s;
+        carry = hi + c;
+      }
+    }
+    out[aw.length] = carry;
+    if (entryGate(f)) {
+      return false;
+    }
+    ByteArray res = pack(out, out.length);
+    if (res.capacityPlain() > (ENTRY_MAX_LIMBS << 3)) {
+      res = res.freeze();
+    }
+    f.r[0] = res;
+    AllocationCharge.chargeAfterSuccess(f, charge);
+    f.fuel -= cost;
+    return true;
+  }
+
+  /**
+   * Typed {@code bigNatAdd} entry (see Note [Typed BigNat worker
+   * entries]): as {@link #tryMulWordEntry}, with the {@code max + 1} limb
+   * charge and fuel debit. The carry step mirrors the general leg of
+   * {@link #bigNatAdd} limb-for-limb.
+   */
+  public static boolean tryAddEntry(Fiber f, Object a, Object b) {
+    if (entryGate(f) || !(a instanceof ByteArray av) || !(b instanceof ByteArray bv)) {
+      return false;
+    }
+    long[] aw = entrySnapshot(av);
+    long[] bw = entrySnapshot(bv);
+    if (aw == null || bw == null || aw.length == 0 || bw.length == 0) {
+      return false;
+    }
+    int max = Math.max(aw.length, bw.length);
+    long cost = (long) max + 1L;
+    if (f.fuel < cost) {
+      return false;
+    }
+    long charge = AllocationCharge.newByteArrayBytes(((long) max + 1L) << 3);
+    long[] out = new long[max + 1];
+    long carry = 0L;
+    for (int start = 0; start < max; start += ENTRY_CHUNK_LIMBS) {
+      if (start > 0 && entryGate(f)) {
+        return false;
+      }
+      int end = Math.min(max, start + ENTRY_CHUNK_LIMBS);
+      for (int i = start; i < end; i++) {
+        long x = i < aw.length ? aw[i] : 0L;
+        long y = i < bw.length ? bw[i] : 0L;
+        long s = x + y;
+        long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
+        s += carry;
+        c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+        out[i] = s;
+        carry = c;
+      }
+    }
+    out[max] = carry;
+    if (entryGate(f)) {
+      return false;
+    }
+    ByteArray res = pack(out, out.length);
+    if (res.capacityPlain() > (ENTRY_MAX_LIMBS << 3)) {
+      res = res.freeze();
+    }
+    f.r[0] = res;
+    AllocationCharge.chargeAfterSuccess(f, charge);
+    f.fuel -= cost;
+    return true;
+  }
+
+
   /**
    * W20-1: Toom-3 crossover in 64-bit limbs. Operand pairs whose longer side
    * reaches this size (and whose shorter side has at least three limbs) use

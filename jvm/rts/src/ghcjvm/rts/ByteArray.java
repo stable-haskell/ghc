@@ -562,6 +562,110 @@ public final class ByteArray {
   }
 
   /**
+   * Bounded immutable snapshot of the logical {@code BigNat#} limbs of this
+   * read-only operand, or {@code null} to refuse without touching the fiber
+   * or installing a monitor. The returned {@code long[]} is a private copy
+   * of exactly the logical limbs ({@code long[].length} is the limb count,
+   * never the backing capacity), so no later pin/shrink/resize/native
+   * transition or alias write on the live backing can tear or alter a
+   * result already computed from it; {@code words[]} is never read outside
+   * the owner Pin monitor or the virgin revalidation below.
+   *
+   * <p>Admission (every refusal is pristine and pre-copy): little-endian
+   * heap words only; a thawed alias ({@code lengthOwner != this} and not
+   * frozen) refuses, while the owner itself and a frozen alias are
+   * admitted. The logical length ({@code lengthOwner.inlineLength}, shared
+   * with aliases) must be limb-aligned with a limb-aligned capacity whose
+   * backing length matches exactly; the owner itself must be exact-capacity
+   * ({@code inlineLength == capacity}, so an unfrozen shrink-trimmed shape
+   * refuses), while a frozen alias may be a shrink-trimmed logical prefix
+   * ({@code inlineLength <= capacity}). The top logical limb must be
+   * non-zero (zero is the empty snapshot). The limb count must be at most
+   * {@code maxFrozenLimbs} for a frozen alias or {@code maxOrdinaryLimbs}
+   * for the owner, checked before any copy, so over-cap shapes allocate
+   * nothing.
+   *
+   * <p>Monitor-touched operands ({@code lengthOwner.pin != null}) copy under
+   * the existing owner Pin monitor after re-checking, under it, real pinned
+   * storage, a live native view or owner (lifted cells live on the owner),
+   * a native-touched mark, and an even atomic sequence. Monitor-virgin
+   * operands never install a monitor: the copy runs inside the fast epoch
+   * when {@link #enterFastEpoch} enrolls (lifecycle transitions drain the
+   * epoch before mutating, so no pin/shrink/resize can interleave), and is
+   * published only if the post-copy revalidation still observes the same
+   * pin-null state, logical length, and atomic sequence (the seqlock
+   * bracket a lifecycle transition cannot forge: installing the monitor
+   * and bracketing a length move both move these volatile stamps). A
+   * failed revalidation discards the private copy and refuses. Additive
+   * package-private helper: existing {@code SP_NO_PIN_OR_SHRINK} /
+   * {@code Pin} / {@code shrink} invariants and every general array op are
+   * untouched.
+   */
+  long[] bigNatLimbSnapshotOrNull(int maxOrdinaryLimbs, int maxFrozenLimbs) {
+    if (!HEAP_WORDS_LE) {
+      return null;
+    }
+    ByteArray o = lengthOwner;
+    boolean frozenAlias = frozen && o != this;
+    if (o != this && !frozen) {
+      return null;
+    }
+    int capLimbs = frozenAlias ? maxFrozenLimbs : maxOrdinaryLimbs;
+    long[] w = words;
+    if (capLimbs < 0 || (capacity & 7) != 0 || w.length != (capacity >>> 3)) {
+      return null;
+    }
+    Pin p = o.pin;
+    if (p == null) {
+      long seq = o.atomicSeq;
+      if ((seq & 1L) != 0L) {
+        return null;
+      }
+      int len = o.inlineLength;
+      int n = bigNatSnapshotLimbsOrNeg(len, frozenAlias, capLimbs, w);
+      if (n < 0) {
+        return null;
+      }
+      long[] copy = new long[n];
+      int slot = enterFastEpoch();
+      try {
+        System.arraycopy(w, 0, copy, 0, n);
+        if (o.pin != null || o.inlineLength != len || o.atomicSeq != seq) {
+          return null;
+        }
+      } finally {
+        exitFastEpoch(slot);
+      }
+      return copy;
+    }
+    synchronized (p) {
+      if (p.pinned || p.nativeView != null || p.nativeOwner != null
+          || p.nativeTouched || (o.atomicSeq & 1L) != 0L) {
+        return null;
+      }
+      int n = bigNatSnapshotLimbsOrNeg(o.inlineLength, frozenAlias, capLimbs, w);
+      if (n < 0) {
+        return null;
+      }
+      long[] copy = new long[n];
+      System.arraycopy(w, 0, copy, 0, n);
+      return copy;
+    }
+  }
+
+  /** Shape leg of {@link #bigNatLimbSnapshotOrNull}; caller holds any monitor (virgin leg: revalidated after the copy). */
+  private int bigNatSnapshotLimbsOrNeg(int len, boolean frozenAlias, int capLimbs, long[] w) {
+    if (len < 0 || (len & 7) != 0 || (frozenAlias ? len > capacity : len != capacity)) {
+      return -1;
+    }
+    int n = len >>> 3;
+    if (n > capLimbs || (n > 0 && w[n - 1] == 0L)) {
+      return -1;
+    }
+    return n;
+  }
+
+  /**
    * W28F: fast effective-limb count scanned directly over {@code words[]},
    * or {@code -1} when the caller must take the exact {@code readInt64}
    * loop. Gated on {@link #HEAP_WORDS_LE} plus an unpinned fast lane

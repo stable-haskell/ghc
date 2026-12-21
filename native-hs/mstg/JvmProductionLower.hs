@@ -5810,13 +5810,23 @@ emitBody ctx origin cb = do
                    Just trialOps -> trialOps
                    Nothing -> pure []
             else pure []
+          -- See Note [Fast entry trial at canonical BigNat workers]:
+          -- the @bigNatFastGate@ prepends the @BigNatOps@ entry trial
+          -- to the same untouched eager ops.  The size-fallback replay
+          -- clears @prOk@, which disables this trial exactly like the
+          -- other trials, reproducing the exact guest body.
+          bnTrial <- if prOk
+            then case bigNatFastGate ctx env cb body of
+                   Just gate -> bigNatFastTrialOps gate
+                   Nothing -> pure []
+            else pure []
           eager <- if elig
             then withCurrentBlock (label, nw, nr, True)
                    (withWideSelf (wideSelfCfg cb)
                      (lowerBodyTail ctx env cb body))
             else lowerBodyTail ctx env cb body
           loopCons0 <- GenM (\st -> Right (gsLoopCons st, st))
-          pure ((((trial ++ showTrial) ++ sfTrial) ++ bsTrial) ++ eager, (mpr0, loopCons0)))
+          pure (((((trial ++ showTrial) ++ sfTrial) ++ bsTrial) ++ bnTrial) ++ eager, (mpr0, loopCons0)))
         -- A dispatcher re-entry zeroes @kinds@ in the @$direct@
         -- prologue; the backedge branches past that prologue, so it
         -- re-zeroes the same slots except for proven invariant
@@ -5872,11 +5882,17 @@ emitBody ctx origin cb = do
                 isByteStripInvoke (CInvokeStatic o n _)
                   = o == "ghcjvm/rts/ByteArrayOps" && n == "writeWord8Strip"
                 isByteStripInvoke _ = False
+            hasBigNatFast = any isBigNatFastInvoke ops0
+              where
+                isBigNatFastInvoke (CInvokeStatic o n _)
+                  = o == "ghcjvm/rts/BigNatOps"
+                    && n `elem` ["tryMulWordEntry", "tryAddEntry"]
+                isBigNatFastInvoke _ = False
             ops = if elig && hasBackedge
                     then CLabel bent : withBackedgeInit ops0
                     else ops0
         pure (ops, kinds
-          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold || hasByteStrip, mpr)
+          , (elig && (hasBackedge || hasCrossDirect)) || hasPureRec || hasStrictFold || hasByteStrip || hasBigNatFast, mpr)
   (ops, kinds, mpr) <- GenM (\st0 ->
     case runGenM (lowerOnce eligible prEligible) st0 of
     Left why -> Left why
@@ -6760,6 +6776,604 @@ showFastTrialOps operands = do
            "(Lghcjvm/rts/Fiber;JLjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Z"
        , CIfEq lEager ]
     ++ integerTrialHit ++ [CPushInt 2, CIReturn, CLabel lEager])
+
+-- Note [Fast entry trial at canonical BigNat workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned ghc-internal @GHC.Internal.Bignum.BigNat@ primitive
+-- workers @bigNatMulWord#@ (@[unlifted,word]@) and @bigNatAdd@
+-- (@[unlifted,unlifted]@), each returning one @unlifted@
+-- reference, are ABI contracts with the boot library, not rules
+-- for arbitrary code with a similar name or type.  Their
+-- @unlifted@ formals are raw @ByteArray#@ operands.
+-- 'bigNatFastGate' admits only the exact capture-free reentrant
+-- workers whose post-'lambdaLift' body follows the pinned spine
+-- (see 'bigNatMulSpineOk' / 'bigNatAddSpineOk'): censused
+-- primitive cases, exact literal arms, and both final arms
+-- tail-calling the one same-module lifted callee derived from
+-- the call dataflow, never matched by name.  Arity and reps
+-- alone do not admit that callee: 'liftBodyOk' follows the
+-- reached jumped-to lifts and requires, over that closed
+-- graph, the allocation spine @+# x 1@ ->
+-- @uncheckedIShiftL# _ 3@ -> @newByteArray# _ realWorld#@
+-- through @MkSolo#@ in the callee itself, plus the worker's
+-- word-pair case (@timesWord2#@ / @plusWord2#@) with both
+-- lanes used in its alternative body.  Reached bodies must
+-- be plain primop STG over the exact closed primop set of
+-- the pinned reached graphs ('bigNatPlainPrimOps'); every
+-- binding-namespace reference must resolve to a reached lift
+-- or, for the multiply worker only, the qualified
+-- @bigNatFromWord2#@ external -- any back-reference to the
+-- worker, any other-module bind, and any unknown reference
+-- declines (the @realWorld#@/@void#@ tokens and inert @d@
+-- constructors aside).  Mutable writes are confined to the
+-- private allocation of the spine: the destination operand
+-- of each write, shrink or copy must be that allocation or a
+-- formal proved (by propagation over the reached call graph)
+-- to carry it, never an operand formal.  An identity or
+-- lookalike lift declines.  The RTS entry
+-- writes @f.r[0]@ only on a committed hit, never forcing or
+-- mutating the operands; a miss runs the original body
+-- (INV-STACK-003).  Fuel: the poll proves room for the RTS
+-- debit; a hit's @n+1@ debit includes this entry, so the
+-- trial debits nothing on either path.
+
+-- | The pinned @BigNat@ primitive-worker identities.
+bigNatMulWordIdent, bigNatAddIdent :: MstgIdent
+bigNatMulWordIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Bignum.BigNat") "v" "bigNatMulWord#" Nothing Nothing
+bigNatAddIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Bignum.BigNat") "v" "bigNatAdd" Nothing Nothing
+
+-- | The one qualified external the multiply callee graph may
+-- call (its single-limb branch); the addition graph may call
+-- no external top.
+bigNatFromWord2Ident :: MstgIdent
+bigNatFromWord2Ident = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Bignum.BigNat") "v" "bigNatFromWord2#" Nothing Nothing
+
+-- | Census a case's alternatives exactly: one binder-free
+-- default plus precisely the given binder-free literal arms
+-- (@(kind, raw)@), in any order, with no unknown, data or
+-- duplicated arm.  Returns @(default body, literal bodies in
+-- the given order)@.
+caseAltBodies :: [(String, String)] -> [MstgAlt]
+              -> Maybe (MstgExpr, [(String, String, MstgExpr)])
+caseAltBodies lits alts
+  | length alts == length lits + 1
+  , [body] <- [e | MstgAlt MDefaultAlt [] e <- alts]
+  , all altOk alts
+  , Just litBodies <- mapM litBody lits
+  = Just (body, litBodies)
+  | otherwise = Nothing
+  where
+    altOk (MstgAlt MDefaultAlt [] _) = True
+    altOk (MstgAlt (MLitAlt (NumberLit k r)) [] _) = (k, r) `elem` lits
+    altOk _ = False
+    litBody (k, r) = case
+        [ e | MstgAlt (MLitAlt (NumberLit k' r')) [] e <- alts
+            , k' == k, r' == r ] of
+      [e] -> Just (k, r, e)
+      _ -> Nothing
+
+-- | The body of one censused literal arm.
+litArmBody :: [(String, String, MstgExpr)] -> String -> String
+           -> Maybe MstgExpr
+litArmBody bodies k r = case
+    [e | (k', r', e) <- bodies, k' == k, r' == r] of
+  [e] -> Just e
+  _ -> Nothing
+
+-- | Is this expression a bare variable use of the identity (a
+-- plain 'MVar', or a nullary 'MApp' of it)?
+isVarOf :: MstgIdent -> MstgExpr -> Bool
+isVarOf ident expr = case expr of
+  MVar v -> v == ident
+  MApp v [] -> v == ident
+  _ -> False
+
+-- | One exact primitive-case spine step: a case over @primop@
+-- applied to the exact expected arguments, with the given
+-- result reps and alt kind, binding the output (checked reps),
+-- whose alternatives census exactly as 'caseAltBodies' demands.
+-- On success: @(out binder, default body, literal bodies)@.
+primSpineStep :: String -> [MstgArg] -> [String] -> String -> String
+              -> [(String, String)] -> MstgExpr
+              -> Maybe (MstgBinder, MstgExpr, [(String, String, MstgExpr)])
+primSpineStep nm wantArgs reps outRep altRep lits body = case body of
+  MCase (MOp (MPrimOp pnm) args opReps _) outB (MPrimAlt (MstgRep arep)) alts
+    | pnm == nm
+    , opReps == map MstgRep reps
+    , arep == altRep
+    , args == wantArgs
+    , binderRepString outB == Just outRep
+    , Just (next, litBodies) <- caseAltBodies lits alts
+    -> Just (outB, next, litBodies)
+  _ -> Nothing
+
+-- | The single rep of an actual argument: a scoped binder's
+-- own rep, or a numeric literal's kind.
+argRepOf :: [MstgBinder] -> MstgArg -> Maybe String
+argRepOf _ (MLitArg (NumberLit k _)) = Just k
+argRepOf binders (MVarArg v) = case
+    [rep | binder <- binders, binderIdent binder == v
+         , Just rep <- [binderRepString binder]] of
+  [rep] -> Just rep
+  _ -> Nothing
+argRepOf _ _ = Nothing
+
+-- | Is this top bind a saturated jumped-to closure whose
+-- formal reps are exactly its planned argument reps?
+saturatedJumpedToOk :: CodeBind -> Bool
+saturatedJumpedToOk top = case cbRhs top of
+  MClosure "jumped-to" _ _ formals _ _ _ ->
+    length formals == length (cbArgReps top)
+    && map binderRepString formals == map Just (cbArgReps top)
+  _ -> False
+
+-- | The jumped-to lifts reached from a top bind in this
+-- module: the bind itself plus, transitively, every
+-- same-module jumped-to top it references.  Cycles are
+-- visited once.
+reachedLifts :: MCtx -> CodeBind -> [CodeBind]
+reachedLifts ctx start =
+  loop (Set.singleton (locKey (cbIdent start))) Set.empty [start] []
+  where
+    -- 'queued' holds every key ever enqueued, 'done' those already
+    -- emitted: each bind is emitted once, in linear total work.
+    loop _ _ [] acc = acc
+    loop queued done (top : queue) acc
+      | Set.member key done = loop queued done queue acc
+      | otherwise =
+          loop queued' (Set.insert key done) (fresh ++ queue)
+            (top : acc)
+      where
+        key = locKey (cbIdent top)
+        fresh = [ nxt | nxt <- nextTops top
+                      , not (Set.member (locKey (cbIdent nxt)) queued) ]
+        queued' = foldl (flip Set.insert) queued
+                    (map (locKey . cbIdent) fresh)
+    nextTops top =
+      [ nxt
+      | ref <- rhsRefIdents (cbRhs top)
+      , Just nxt <- [Map.lookup (locKey ref) (mcTops ctx)]
+      , isJumpedTo nxt
+      ]
+    isJumpedTo cb = case cbRhs cb of
+      MClosure "jumped-to" _ _ _ _ _ _ -> True
+      _ -> False
+
+-- | The exact closed primop set of the pinned reached graphs:
+-- the word-multiplication graph (17 primops) union the
+-- addition graph (18), censused from the pinned lifted
+-- 'GHC.Internal.Bignum.BigNat' bodies and their transitive
+-- jumped-to lifts.  Its only writes (@writeWordArray#@,
+-- @shrinkMutableByteArray#@, @copyByteArray#@) are the graphs'
+-- expected writes to the private allocation of the spine.
+-- Anything else -- an extra write, an atomic, or an invented
+-- name -- declines.
+bigNatPlainPrimOps :: Set.Set String
+bigNatPlainPrimOps = Set.fromList
+  [ "+#", "-#", "<#", "<=#", "==#"
+  , "andI#", "copyByteArray#", "getSizeofMutableByteArray#"
+  , "indexWordArray#", "newByteArray#", "plusWord#", "plusWord2#"
+  , "readWordArray#", "shrinkMutableByteArray#", "sizeofByteArray#"
+  , "timesWord2#", "uncheckedIShiftL#", "uncheckedIShiftRL#"
+  , "unsafeFreezeByteArray#", "writeWordArray#" ]
+
+-- | Plain primop STG only: primops only from
+-- 'bigNatPlainPrimOps', calls only to a bound local or a
+-- same-module top, anywhere in the body, nested binds
+-- included.  Bound locals are tracked by 'locKey'.
+plainRhsOk :: MCtx -> MstgRhs -> Bool
+plainRhsOk ctx rhs = case rhs of
+  MClosure _ _ free args body _ _ ->
+    plainExprOk ctx (Set.fromList
+      (map locKey (free ++ map binderIdent args))) body
+  MThunk body -> plainExprOk ctx Set.empty body
+  MSingleEntry body -> plainExprOk ctx Set.empty body
+  _ -> False
+
+plainExprOk :: MCtx -> Set.Set LocKey -> MstgExpr -> Bool
+plainExprOk ctx bound expr = case expr of
+  MApp callee _ -> Set.member (locKey callee) bound
+    || Map.member (locKey callee) (mcTops ctx)
+  MVar _ -> True
+  MLit _ -> True
+  MCon _ _ -> True
+  MOp (MPrimOp nm) _ _ _ -> Set.member nm bigNatPlainPrimOps
+  MUnboxedReturn _ _ -> True
+  MAllocCon _ _ _ -> True
+  MAllocSelector _ _ _ -> True
+  MCase scrut b _ alts ->
+    plainExprOk ctx bound scrut
+      && all (plainAltOk (bindAlt bound b)) alts
+  MLet rec binds body -> plainLetOk rec binds body
+  MLetNoEscape rec binds body -> plainLetOk rec binds body
+  MTick _ body -> plainExprOk ctx bound body
+  MChargeBytes _ body -> plainExprOk ctx bound body
+  _ -> False
+  where
+    bindAlt bnd b = Set.insert (locKey (binderIdent b)) bnd
+    plainAltOk bnd (MstgAlt _ fields body) =
+      plainExprOk ctx (bnd <> Set.fromList
+        (map (locKey . binderIdent) fields)) body
+    plainLetOk rec binds body =
+      let boundHere = Set.fromList
+            (map (locKey . binderIdent . binderOf) binds)
+      in plainBindsOk binds (if rec then bound <> boundHere else bound)
+           && plainExprOk ctx (bound <> boundHere) body
+    binderOf (MstgBind binder _) = binder
+    plainBindsOk binds rhsBound =
+      all (\(MstgBind _ r) -> plainRhsBoundOk rhsBound r) binds
+    plainRhsBoundOk rhsBound rhs = case rhs of
+      MClosure _ _ free args body _ _ ->
+        plainExprOk ctx (rhsBound <> Set.fromList
+          (map locKey (free ++ map binderIdent args))) body
+      MThunk body -> plainExprOk ctx rhsBound body
+      MSingleEntry body -> plainExprOk ctx rhsBound body
+      _ -> False
+
+-- | The allocation-size projection at one case node:
+-- @case +# x 1 of sat -> case uncheckedIShiftL# sat 3 of@
+-- @sat2 -> case newByteArray# sat2 realWorld# of@.
+allocSpineAt :: MstgExpr -> Bool
+allocSpineAt expr = case expr of
+  MCase (MOp _ [MVarArg x, _] _ _) _ _ _
+    | Just (satB, e2, _) <- primSpineStep "+#"
+        [MVarArg x, MLitArg (NumberLit "int" "1")]
+        ["int"] "int" "int" [] expr
+    , Just (sat2B, e3, _) <- primSpineStep "uncheckedIShiftL#"
+        [MVarArg (binderIdent satB), MLitArg (NumberLit "int" "3")]
+        ["int"] "int" "int" [] e2
+    , allocCaseOk (binderIdent sat2B) e3 -> True
+  _ -> False
+
+-- | Final allocation case of 'allocSpineAt': the shifted
+-- size and the @realWorld#@ token allocate one @unlifted@
+-- array projected through @MkSolo#@.
+allocCaseOk :: MstgIdent -> MstgExpr -> Bool
+allocCaseOk sizeId expr = case expr of
+  MCase (MOp (MPrimOp "newByteArray#") [MVarArg sz, MVarArg world] _ _)
+        _ (MMultiAlt 1) [MstgAlt (MDataAlt con) [arrB] _]
+    | sz == sizeId, world == realWorldToken, con == addrSoloCon
+    , binderRepString arrB == Just "unlifted" -> True
+  _ -> False
+
+-- | Every subexpression of a plain body, nested binds and
+-- alternatives included (other constructors are leaves).
+bigNatSubexprs :: MstgExpr -> [MstgExpr]
+bigNatSubexprs expr = expr : case expr of
+  MCase scrut _ _ alts ->
+    bigNatSubexprs scrut ++ concatMap altExprs alts
+  MLet _ binds body -> concatMap bindExprs binds ++ bigNatSubexprs body
+  MLetNoEscape _ binds body ->
+    concatMap bindExprs binds ++ bigNatSubexprs body
+  MTick _ body -> bigNatSubexprs body
+  MChargeBytes _ body -> bigNatSubexprs body
+  MSpeculativeEval _ a b -> bigNatSubexprs a ++ bigNatSubexprs b
+  MTmcLoop _ _ body _ _ _ -> bigNatSubexprs body
+  MSimdCountedLoop _ _ _ body -> bigNatSubexprs body
+  _ -> []
+  where
+    altExprs (MstgAlt _ _ body) = bigNatSubexprs body
+    bindExprs (MstgBind _ rhs) = bigNatRhsExprs rhs
+
+bigNatRhsExprs :: MstgRhs -> [MstgExpr]
+bigNatRhsExprs (MClosure _ _ _ _ body _ _) = bigNatSubexprs body
+bigNatRhsExprs (MThunk body) = bigNatSubexprs body
+bigNatRhsExprs (MSingleEntry body) = bigNatSubexprs body
+bigNatRhsExprs _ = []
+
+-- | Variable identities occurring in one expression's own
+-- applications, operators and returns (not its subexpressions).
+bigNatOwnVars :: MstgExpr -> [MstgIdent]
+bigNatOwnVars expr = case expr of
+  MVar v -> [v]
+  MApp _ args -> argVars args
+  MCon _ args -> argVars args
+  MOp _ args _ mid -> argVars args ++ maybe [] (\v -> [v]) mid
+  MDirectCall _ args _ -> argVars args
+  MPureRecCall _ args _ _ -> argVars args
+  MUnboxedReturn _ args -> argVars args
+  MAllocCon _ _ args -> argVars args
+  MAllocSelector _ _ a -> argVars [a]
+  _ -> []
+  where
+    argVars args = [v | MVarArg v <- args]
+
+-- | Every word-pair arithmetic case for @want@ in a right-hand
+-- side, as @(first field, second field, alternative body)@,
+-- requiring the pinned unboxed pair constructor.
+bigNatWord2Cases :: String -> MstgRhs
+                 -> [(MstgBinder, MstgBinder, MstgExpr)]
+bigNatWord2Cases want rhs =
+  [ (b0, b1, body)
+  | MCase (MOp (MPrimOp nm) [MVarArg _, MVarArg _] reps _) outB
+          (MMultiAlt 2) [MstgAlt (MDataAlt con) [b0, b1] body]
+      <- bigNatRhsExprs rhs
+  , con == addrSoloCon { miName = "(#,#)" }
+  , nm == want
+  , reps == [MstgRep "word", MstgRep "word"]
+  , map repSpelling (binderReps outB) == ["word", "word"]
+  , map binderRepString [b0, b1] == [Just "word", Just "word"]
+  ]
+
+-- | Both lanes of every such case are used in its alternative
+-- body: a swapped or dropped lane (the carry) declines.
+bigNatWord2LanesOk :: String -> MstgRhs -> Bool
+bigNatWord2LanesOk want rhs = all laneOk (bigNatWord2Cases want rhs)
+  where
+    laneOk (b0, b1, body) =
+      let used = Set.fromList (map locKey (concatMap bigNatOwnVars
+                                             (bigNatSubexprs body)))
+      in Set.member (locKey (binderIdent b0)) used
+         && Set.member (locKey (binderIdent b1)) used
+
+-- | Arrays allocated by @newByteArray#@ in a right-hand side:
+-- the @unlifted@ field binder of its @MkSolo#@ case.  These are
+-- the private arrays of the allocation spine.
+bigNatAllocBinders :: MstgRhs -> [MstgIdent]
+bigNatAllocBinders rhs =
+  [ binderIdent arrB
+  | MCase (MOp (MPrimOp "newByteArray#") _ _ _) _ (MMultiAlt 1)
+          [MstgAlt (MDataAlt con) [arrB] _] <- bigNatRhsExprs rhs
+  , con == addrSoloCon
+  , binderRepString arrB == Just "unlifted"
+  ]
+
+bigNatFormalsOf :: CodeBind -> [MstgBinder]
+bigNatFormalsOf cb = case cbRhs cb of
+  MClosure _ _ _ formals _ _ _ -> formals
+  _ -> []
+
+-- | See Note [Fast entry trial at canonical BigNat workers].
+-- Mark a formal private only when every incoming edge supplies a
+-- private array. Entry operands belong to the caller. Start other
+-- unlifted formals at the top of the lattice so a loop can pass its
+-- own destination unchanged. Each round can only remove positions.
+bigNatPrivateFormals :: CodeBind -> [CodeBind] -> Map.Map LocKey (Set.Set Int)
+bigNatPrivateFormals entry reached = settle initial
+  where
+    initial = Map.fromList
+      [ (locKey (cbIdent cb), Set.fromList
+          [ i | cbIdent cb /= cbIdent entry
+              , (i, b) <- zip [0 ..] (bigNatFormalsOf cb)
+              , binderRepString b == Just "unlifted" ])
+      | cb <- reached ]
+    edges =
+      [ (caller, locKey callee, args)
+      | caller <- reached
+      , MApp callee args <- bigNatRhsExprs (cbRhs caller)
+      , Map.member (locKey callee) initial ]
+    settle marks =
+      let incoming = Map.fromListWith Set.intersection
+            [ (callee, Set.fromList
+                [ i | (i, MVarArg v) <- zip [0 ..] args
+                    , Set.member (locKey v) private ])
+            | (caller, callee, args) <- edges
+            , let private = bigNatPrivateKeys marks caller ]
+          next = Map.intersectionWith Set.intersection marks incoming
+      in if next == marks then marks else settle next
+
+bigNatPrivateKeys :: Map.Map LocKey (Set.Set Int) -> CodeBind -> Set.Set LocKey
+bigNatPrivateKeys marks cb =
+  let known = Map.findWithDefault Set.empty (locKey (cbIdent cb)) marks
+  in Set.fromList (map locKey (bigNatAllocBinders (cbRhs cb) ++
+       [ binderIdent b | (i, b) <- zip [0 ..] (bigNatFormalsOf cb), Set.member i known ]))
+
+-- | Every mutable write in a reached body targets the private
+-- array: @writeWordArray#@ and @shrinkMutableByteArray#@ their
+-- first operand, @copyByteArray#@ its destination (third
+-- operand; the source is read-only).  Any other shape declines.
+bigNatWritesOk :: Map.Map LocKey (Set.Set Int) -> CodeBind -> Bool
+bigNatWritesOk marks cb = all writeOk (bigNatRhsExprs (cbRhs cb))
+  where
+    privKeys = bigNatPrivateKeys marks cb
+    isPriv (MVarArg v) = Set.member (locKey v) privKeys
+    isPriv _ = False
+    writeOk (MOp (MPrimOp "writeWordArray#") [arr, _, _, _] _ _) =
+      isPriv arr
+    writeOk (MOp (MPrimOp "writeWordArray#") _ _ _) = False
+    writeOk (MOp (MPrimOp "shrinkMutableByteArray#") [arr, _, _] _ _) =
+      isPriv arr
+    writeOk (MOp (MPrimOp "shrinkMutableByteArray#") _ _ _) = False
+    writeOk (MOp (MPrimOp "copyByteArray#") [_, _, dst, _, _, _] _ _) =
+      isPriv dst
+    writeOk (MOp (MPrimOp "copyByteArray#") _ _ _) = False
+    writeOk _ = True
+
+-- | Closed-world reference check for a reached body: the
+-- @realWorld#@\/@void#@ tokens aside, a binding-namespace
+-- reference must be a reached lift or the one qualified
+-- external allowed for this worker; any back-reference to the
+-- worker, any other-module bind, and any unknown reference
+-- declines.  Constructor (@d@) references are inert.
+bigNatClosedRefOk :: MCtx -> MstgIdent -> [MstgIdent]
+                  -> Set.Set LocKey -> MstgIdent -> Bool
+bigNatClosedRefOk ctx worker allowedExt reachedKeys ref
+  | ref == realWorldToken || ref == forkVoidToken = True
+  | locKey ref == locKey worker = False
+  | Map.member (locKey ref) (mcOthers ctx) = False
+  | Set.member (locKey ref) reachedKeys = True
+  | ref `elem` allowedExt = True
+  | ref `elem` [addrSoloCon, addrUnitCon, addrSoloCon { miName = "(#,#)" }] = True
+  | otherwise = False
+
+-- | Body evidence in the lifts actually reached from the
+-- callee (see the Note above), over the closed reached graph:
+-- the allocation spine occurs in the callee itself, both lanes
+-- of every word-pair case are used, reached bodies are plain,
+-- mutable writes are confined to the private allocation, no
+-- reached body references anything outside the reached lifts
+-- (plus the one qualified external for the multiply worker),
+-- and the worker is not reached.
+liftBodyOk :: MCtx -> MstgIdent -> String -> CodeBind -> Bool
+liftBodyOk ctx worker word2Name callee
+  | any (== locKey worker) reachedKeys = False
+  | any (not . bigNatClosedRefOk ctx worker allowedExt reachedKeys)
+        reachedRefs = False
+  | not (all (plainRhsOk ctx . cbRhs) reached) = False
+  | not (all (bigNatWritesOk privMarks) reached) = False
+  | not (any allocSpineAt (bigNatRhsExprs (cbRhs callee))) = False
+  | all (null . bigNatWord2Cases word2Name . cbRhs) reached = False
+  | not (all (bigNatWord2LanesOk word2Name . cbRhs) reached) = False
+  | otherwise = True
+  where
+    reached = reachedLifts ctx callee
+    reachedKeys = Set.fromList (map (locKey . cbIdent) reached)
+    reachedRefs = concatMap (rhsRefIdents . cbRhs) reached
+    allowedExt = if word2Name == "timesWord2#"
+                 then [bigNatFromWord2Ident] else []
+    privMarks = bigNatPrivateFormals callee reached
+
+-- | Both final arms call the same derived callee with the exact
+-- expected actual arguments, and that callee is a saturated,
+-- module-local jumped-to lift with matching argument reps
+-- whose reached bodies carry the evidence of 'liftBodyOk'
+-- (see the Note above).  The callee identity comes only from
+-- the calls themselves.
+liftCallsOk :: MCtx -> MstgIdent -> String -> [MstgBinder]
+            -> [MstgArg] -> [MstgArg] -> MstgExpr -> MstgExpr -> Bool
+liftCallsOk ctx worker word2Name binders wantDflt wantLit dflt lit
+  = case (dflt, lit) of
+  (MApp callee argsD, MApp callee2 argsL)
+    | callee == callee2, argsD == wantDflt, argsL == wantLit
+    , locKey callee /= locKey worker
+    , miUnit callee == Just (mcUnit ctx), miModule callee == Just (mcMod ctx)
+    , Just top <- Map.lookup (locKey callee) (mcTops ctx)
+    , cbIdent top == callee
+    , cbArity top == length wantDflt, length (cbArgReps top) == length wantDflt
+    , map (argRepOf binders) wantDflt == map Just (cbArgReps top)
+    , map (argRepOf binders) wantLit == map Just (cbArgReps top)
+    , saturatedJumpedToOk top
+    , liftBodyOk ctx worker word2Name top
+    , locKey callee `notElem` map locKey (rhsRefIdents (cbRhs top))
+    -> True
+  _ -> False
+
+-- | @bigNatMulWord#@ spine (see the Note above).
+bigNatMulSpineOk :: MCtx -> MstgIdent -> MstgBinder -> MstgBinder
+                 -> MstgExpr -> Bool
+bigNatMulSpineOk ctx worker aB wB body = case body of
+  MCase scrut dsB (MPrimAlt (MstgRep "word")) alts
+    | isVarOf (binderIdent wB) scrut
+    , binderRepString dsB == Just "word"
+    , Just (e1, outerLits) <- caseAltBodies [("word", "0"), ("word", "1")] alts
+    , Just litOne <- litArmBody outerLits "word" "1"
+    , isVarOf (binderIdent aB) litOne
+    , Just (satB, e2, _) <- primSpineStep "sizeofByteArray#"
+        [MVarArg (binderIdent aB)] ["int"] "int" "int" [] e1
+    , Just (wildB, e3, _) <- primSpineStep "uncheckedIShiftRL#"
+        [MVarArg (binderIdent satB), MLitArg (NumberLit "int" "3")]
+        ["int"] "int" "int" [("int", "0")] e2
+    , Just (_wild1B, callDflt, idxLits) <- primSpineStep "indexWordArray#"
+        [MVarArg (binderIdent aB), MLitArg (NumberLit "int" "0")]
+        ["word"] "word" "word" [("word", "1")] e3
+    , Just callLit <- litArmBody idxLits "word" "1"
+    -> liftCallsOk ctx worker "timesWord2#" [aB, wB, dsB, wildB]
+         [MVarArg (binderIdent aB), MVarArg (binderIdent dsB), MVarArg (binderIdent wildB), MLitArg (NumberLit "int" "0")]
+         [MVarArg (binderIdent aB), MVarArg (binderIdent dsB), MVarArg (binderIdent wildB), MLitArg (NumberLit "int" "1")]
+         callDflt callLit
+  _ -> False
+
+-- | @bigNatAdd@ spine (see the Note above): the default-arm
+-- call passes @wild1@ last, the literal-@1@ arm passes @wild@.
+bigNatAddSpineOk :: MCtx -> MstgIdent -> MstgBinder -> MstgBinder
+                 -> MstgExpr -> Bool
+bigNatAddSpineOk ctx worker aB bB body
+  | Just (satB, e1, _) <- primSpineStep "sizeofByteArray#"
+      [MVarArg (binderIdent aB)] ["int"] "int" "int" [] body
+  , Just (wildB, e2, _) <- primSpineStep "uncheckedIShiftRL#"
+      [MVarArg (binderIdent satB), MLitArg (NumberLit "int" "3")]
+      ["int"] "int" "int" [("int", "0")] e1
+  , Just (sat1B, e3, _) <- primSpineStep "sizeofByteArray#"
+      [MVarArg (binderIdent bB)] ["int"] "int" "int" [] e2
+  , Just (wild1B, e4, _) <- primSpineStep "uncheckedIShiftRL#"
+      [MVarArg (binderIdent sat1B), MLitArg (NumberLit "int" "3")]
+      ["int"] "int" "int" [("int", "0")] e3
+  , Just (_lwildB, callDflt, cmpLits) <- primSpineStep ">=#"
+      [MVarArg (binderIdent wildB), MVarArg (binderIdent wild1B)]
+      ["int"] "int" "int" [("int", "1")] e4
+  , Just callLit <- litArmBody cmpLits "int" "1"
+  = liftCallsOk ctx worker "plusWord2#" [aB, bB, wildB, wild1B]
+      [MVarArg (binderIdent aB), MVarArg (binderIdent bB), MVarArg (binderIdent wildB), MVarArg (binderIdent wild1B), MVarArg (binderIdent wild1B)]
+      [MVarArg (binderIdent aB), MVarArg (binderIdent bB), MVarArg (binderIdent wildB), MVarArg (binderIdent wild1B), MVarArg (binderIdent wildB)]
+      callDflt callLit
+  | otherwise = False
+
+-- | Exact gate for a @BigNatOps@ entry trial (see the Note above).
+-- On admission: @(method, descriptor, parameter loads)@ in ABI
+-- order; 'bigNatFastTrialOps' prepends the fiber load.
+bigNatFastGate :: MCtx -> LEnv -> CodeBind -> MstgExpr
+               -> Maybe (String, String, [COp])
+bigNatFastGate ctx env cb body = case cbRhs cb of
+  MClosure "reentrant" _ [] [aB, xB] _ tyReps _
+    | mcMod ctx == "GHC.Internal.Bignum.BigNat"
+    , mcUnit ctx == "ghc-internal"
+    , tyReps == Just [MstgRep "unlifted"]
+    , cbRes cb == ResR, cbResReps cb == Just ["unlifted"]
+    , Just (method, desc, argReps, nw, nr, mulLane)
+        <- bigNatWorkerSpec (cbIdent cb)
+    , cbArity cb == 2 && cbWords cb == nw && cbRefs cb == nr
+    , cbArgReps cb == argReps
+    , map binderRepString [aB, xB] == map Just argReps
+    , spineOk mulLane aB xB body
+    , Just aSlot <- paramSlot (locKey (binderIdent aB))
+    , Just xSlot <- anySlot (locKey (binderIdent xB))
+    , laneOk mulLane xB
+    -> Just (method, desc
+          , [CLoadRef aSlot] ++ [loadX mulLane xSlot])
+  _ -> Nothing
+  where
+    paramSlot key = case lookup key (leLocs env) of
+      Just (LRParam slot) -> Just slot
+      _ -> Nothing
+    anySlot key = case lookup key (leLocs env) of
+      Just (LWParam slot) -> Just slot
+      Just (LRParam slot) -> Just slot
+      _ -> Nothing
+    laneOk True xB = case lookup (locKey (binderIdent xB)) (leLocs env) of
+      Just (LWParam _) -> True
+      _ -> False
+    laneOk False xB = case lookup (locKey (binderIdent xB)) (leLocs env) of
+      Just (LRParam _) -> True
+      _ -> False
+    loadX True slot = CLoadLong slot
+    loadX False slot = CLoadRef slot
+    spineOk True aB xB = bigNatMulSpineOk ctx (cbIdent cb) aB xB
+    spineOk False aB xB = bigNatAddSpineOk ctx (cbIdent cb) aB xB
+
+-- | Per-worker exact ABI for 'bigNatFastGate'.  The last
+-- component marks the mixed word lane of @bigNatMulWord#@ (and
+-- selects its spine); the body fingerprint itself is the
+-- structural spine check above, not a primop list.
+bigNatWorkerSpec :: MstgIdent
+                -> Maybe (String, String, [String], Int, Int, Bool)
+bigNatWorkerSpec ident
+  | ident == bigNatMulWordIdent = Just
+      ( "tryMulWordEntry"
+      , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)Z"
+      , ["unlifted", "word"], 1, 1, True )
+  | ident == bigNatAddIdent = Just
+      ( "tryAddEntry"
+      , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
+      , ["unlifted", "unlifted"], 0, 2, False )
+  | otherwise = Nothing
+
+-- | The @$direct@ entry trial for a canonical @BigNat@ worker (see
+-- the Note above): gate poll, one @BigNatOps@ entry call over the
+-- parameter slots, @RETURN@ on success (the worker already wrote
+-- @f.r[0]@), fallthrough to the exact guest body on decline.  No
+-- fuel debit is emitted here: on a committed hit the RTS entry
+-- consumes @n+1@ fuel including this entry, and on either
+-- decline path the trial debits nothing.
+bigNatFastTrialOps :: (String, String, [COp]) -> GenM [COp]
+bigNatFastTrialOps (method, desc, operands) = do
+  lEager <- freshLabel "bignatfast"
+  pure (integerTrialGate lEager ++ [CLoadRef 1] ++ operands
+    ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps" method desc
+       , CIfEq lEager ]
+    ++ [CPushInt 2, CIReturn, CLabel lEager])
 
 -- Note [Strict list-fold fast loop at join workers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
