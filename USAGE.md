@@ -75,6 +75,13 @@ in its boot archive evidence. Pixel, NoFib and the JVM wave entrypoint
 reject stale evidence before constructing a closure. Rebuild into a clean
 output directory and prefix when switching compilers or link versions.
 
+To profile a NoFib program after a run, use
+`scripts/nofib.sh temurin-jar@HEAD fast -- --only pidigits --keep-work`.
+The runner prints the retained workspace path. Its
+`shootout/pidigits/build/program.jar` and `shootout/pidigits/runs/`
+remain available even if the output comparison fails. Omit `--keep-work`
+to reclaim the workspace automatically.
+
 Link manifests now use `ghc-jvm-link` version 3. A function can carry
 `forwarded: true` only when the compiler established that it returns its
 callee’s result unchanged. Its class binds the exact manifest bytes in

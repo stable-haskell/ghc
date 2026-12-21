@@ -5956,6 +5956,9 @@ def _run_campaign_impl(args: argparse.Namespace, cleanup: contextlib.ExitStack) 
             return 2
 
     work_root = Path(tempfile.mkdtemp(prefix="nofib-campaign-"))
+    keep_work = getattr(args, "keep_work", False)
+    if keep_work:
+        print(f"run_nofib: retaining campaign workspace {work_root}", flush=True)
     home = work_root / "home"
     home.mkdir(parents=True, exist_ok=True)
 
@@ -6035,7 +6038,7 @@ def _run_campaign_impl(args: argparse.Namespace, cleanup: contextlib.ExitStack) 
                     jvm_extra_flags=jvm_extra_flags,
                     frontend_cotune=args.frontend_cotune,
                     aot=aot_triple,
-                    keep_work=getattr(args, "keep_work", False),
+                    keep_work=keep_work,
                     canary_state=canary_state,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -6172,7 +6175,8 @@ def _run_campaign_impl(args: argparse.Namespace, cleanup: contextlib.ExitStack) 
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(campaign, indent=2), encoding="utf-8")
     write_report(Path(args.report), provenance, summary, records, campaign)
-    shutil.rmtree(work_root, ignore_errors=True)
+    if not keep_work:
+        shutil.rmtree(work_root, ignore_errors=True)
 
     total = len(records)
     passed = sum(1 for record in records if record.get("ok"))
@@ -6290,7 +6294,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "without Leyden support)")
     parser.add_argument("--keep-work", action="store_true", default=False,
                         help="preserve per-benchmark build/ and runs/ staging "
-                        "dirs inside the campaign work dir for post-mortem "
+                        "dirs in the printed campaign workspace for post-mortem "
                         "inspection (default: removed after each benchmark "
                         "record completes)")
     parser.add_argument("--out", default=str(ROOT / "docs" / "reports"

@@ -9,7 +9,9 @@ end-to-end native+GHC-JVM byte-identical smoke run.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -20,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1072,6 +1075,77 @@ class RunFarmTests(unittest.TestCase):
                 self.assertIsNone(call["run_cwd"])
                 self.assertEqual(call["sandbox_extra"], ())
             self.assertEqual(record["run_cwd"], "sandbox-work")
+
+
+class CampaignWorkDirTests(unittest.TestCase):
+    """Exercise the campaign teardown that runs after per-program cleanup."""
+
+    def run_fixture(self, *, keep: bool, passed: bool) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        work = base / "nofib-campaign"
+        boot = base / "boot.jar"
+        boot.write_bytes(b"original")
+        combined = base / "ephemeral" / "combined.jar"
+        combined.parent.mkdir()
+        combined.write_bytes(b"combined")
+        report = base / "results.json"
+
+        def bench(item, *, work_root, keep_work, **kwargs):
+            self.assertEqual(keep_work, keep)
+            for name in ("build/program.jar", "runs/output"):
+                path = work_root / item.category / item.name / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(item.name.encode())
+            return {"category": item.category, "benchmark": item.name,
+                    "native_compile": {"status": "ok"}, "jvm_compile": {"status": "ok"},
+                    "ok": passed, "status": "ok" if passed else "blocked: stdout-mismatch"}
+
+        fixtures = [SimpleNamespace(category="spectral", name="exact-reals"),
+                    SimpleNamespace(category="shootout", name="pidigits")]
+        argv = ["--use-exe-ghc", "--no-aot-cache", "--out", str(report),
+                "--report", str(base / "results.md")]
+        if keep:
+            argv.append("--keep-work")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.multiple(
+            nofib, _USE_EXE_GHC=True, install_signal_handlers=mock.Mock(),
+            set_frontend_opt_override=mock.Mock(), bridge_exe_ghc_env=mock.Mock(),
+            resolve_exe_ghc=mock.Mock(), resolve_production_boot_jar=lambda: boot,
+            ensure_combined_production_boot_jar=lambda: combined,
+            discover_nofib_root=mock.Mock(return_value=base),
+            discover_benchmarks=mock.Mock(return_value=fixtures),
+            resolve_toolchain=mock.Mock(return_value="ghc"),
+            resolve_java_for_variant=mock.Mock(return_value=("java", base)),
+            run_benchmark=bench, collect_provenance=mock.Mock(return_value={}),
+            git_provenance=dict, write_report=mock.Mock(),
+        ), mock.patch.object(nofib.tempfile, "mkdtemp", return_value=str(work)):
+            status = nofib.main(argv)
+        self.assertEqual(status, 0 if passed else 1)
+        rows = json.loads(report.read_text())["results"]
+        self.assertEqual([row["ok"] for row in rows], [passed, passed])
+        self.assertFalse(combined.parent.exists())
+        self.assertEqual(boot.read_bytes(), b"original")
+        if keep:
+            self.assertTrue(work.exists())
+            self.assertIn(str(work), output.getvalue())
+        return work
+
+    def test_regression_keep_work_preserves_both_program_jars(self) -> None:
+        work = self.run_fixture(keep=True, passed=True)
+        for key in ("spectral/exact-reals", "shootout/pidigits"):
+            jar = work / key / "build/program.jar"
+            self.assertEqual(jar.read_bytes(), Path(key).name.encode())
+
+    def test_keep_work_preserves_diagnostics_on_mismatch(self) -> None:
+        work = self.run_fixture(keep=True, passed=False)
+        self.assertEqual((work / "shootout/pidigits/runs/output").read_bytes(), b"pidigits")
+
+    def test_default_cleans_workspace_even_after_mismatch(self) -> None:
+        for passed in (True, False):
+            with self.subTest(passed=passed):
+                self.assertFalse(self.run_fixture(keep=False, passed=passed).exists())
 
 
 class WorkDirCleanupTests(unittest.TestCase):
