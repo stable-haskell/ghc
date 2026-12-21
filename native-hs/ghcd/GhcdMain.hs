@@ -276,7 +276,7 @@ import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import MstgDriverPipeline (knownPassNames, parseOptMstg)
-import MstgOptGeneral (lambdaLift)
+import MstgOptGeneral (fuseCountedIterate, lambdaLift)
 import MstgLibraryTargets (compileLibraryTargets)
 import MstgAst (MstgBind (..), MstgDataCon (..), MstgExternal (..),
                 MstgIdent, MstgItem (..), MstgModule, MstgTyCon (..), TargetProfile,
@@ -4526,6 +4526,12 @@ compileForAbi RtsAbiProduction = \opts modules ->
       _ <- verifyProductionAbiClasses [productionHostClass mm] (prodClasses prog)
       productionJar prog
 
+-- | Keep the serialized MSTG unchanged. The lazy producer rewrite
+-- creates a local recursive function, so it must precede lifting on
+-- every production archive path. See Note [Counted Iterate Fusion].
+prepareJvmArchiveModule :: MstgModule -> MstgModule
+prepareJvmArchiveModule = lambdaLift . fuseCountedIterate
+
 -- | Whole modules have no host launcher. Check every guest before
 -- making any output available, including in multi-target builds.
 compileJvmArchive :: RtsAbi -> Int -> [MstgModule] -> IO (Either String B.ByteString)
@@ -4533,7 +4539,7 @@ compileJvmArchive RtsAbiProduction _ modules = pure $ do
   -- Captured join points need explicit parameters before they become
   -- separate methods. Reuse the saturated-call lifting pass on this
   -- private lowering input. Serialized phase boundaries stay unchanged.
-  (classes, jar) <- lowerProductionArchive (map lambdaLift modules)
+  (classes, jar) <- lowerProductionArchive (map prepareJvmArchiveModule modules)
   assertNoBridgeRt classes
   _ <- verifyProductionAbiClasses [] classes
   pure jar
@@ -4694,8 +4700,8 @@ compileJvmArchiveWith :: [LM.Manifest] -> [MstgModule] -> IO (Either String B.By
 compileJvmArchiveWith manifests modules = do
   timingOn <- archiveTimingOn
   lowered <- if timingOn
-    then lowerProductionArchiveWithTimed ioArchiveTimer manifests (map lambdaLift modules)
-    else pure (lowerProductionArchiveWith manifests (map lambdaLift modules))
+    then lowerProductionArchiveWithTimed ioArchiveTimer manifests (map prepareJvmArchiveModule modules)
+    else pure (lowerProductionArchiveWith manifests (map prepareJvmArchiveModule modules))
   finishCompileJvmArchive timingOn lowered
 
 -- Note [Checked C companion binding door]
@@ -4738,8 +4744,8 @@ compileJvmArchiveWithCheckedC :: [CheckedCBinding] -> [LM.Manifest] -> [MstgModu
 compileJvmArchiveWithCheckedC bindings manifests modules = do
   timingOn <- archiveTimingOn
   lowered <- if timingOn
-    then lowerProductionArchiveWithTimedCheckedCs bindings ioArchiveTimer manifests (map lambdaLift modules)
-    else pure (lowerProductionArchiveWithCheckedCs bindings manifests (map lambdaLift modules))
+    then lowerProductionArchiveWithTimedCheckedCs bindings ioArchiveTimer manifests (map prepareJvmArchiveModule modules)
+    else pure (lowerProductionArchiveWithCheckedCs bindings manifests (map prepareJvmArchiveModule modules))
   finishCompileJvmArchive timingOn lowered
 
 -- | Shared verification tail of the two archive doors above.

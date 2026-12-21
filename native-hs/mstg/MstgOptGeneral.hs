@@ -92,7 +92,8 @@
 -- and 'moDemandProducerClone' default flag values so the pipeline can
 -- adopt them without touching any analysis code.
 module MstgOptGeneral
-  ( lambdaLift
+  ( fuseCountedIterate
+  , lambdaLift
   , contify
   , strictFusion
   , strictConProjectionElim
@@ -448,8 +449,464 @@ substVarExpr target repl = go Set.empty
       | otherwise = blocked
     hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
 
+-- Counted iterate fusion: @take n (drop k (iterate f seed))@.
+--------------------------------------------------------------------------------
+--
+-- Note [Counted Iterate Fusion]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The library workers satisfy, for every @f@, @seed@, @n@ and literal
+-- @k >= 1@:
+--
+-- @
+--   $wunsafeTake n ($wunsafeDrop k (iterate f seed))
+--     = go n (f^k seed)
+--   where go 1 cur = [cur]; go m cur = cur : go (m-1) (f cur)
+-- @
+--
+-- @iterate@ spine cells are always cons cells (the seed is never
+-- evaluated to expose the spine), so dropping @k >= 1@ cells lands on
+-- a cons whose head is the bound-once updatable closure @f^k seed@.
+-- The fused worker reproduces both library workers exactly: the @1@
+-- alternative is a singleton with no tail; every other count
+-- (including @<= 0@, which never reaches @1@ by decrement) is a cons
+-- whose tail is a fresh updatable closure, and the decrement itself
+-- is an eager primop case mirroring the take worker (an unboxed
+-- @Int#@ is never stored in a heap thunk), so one bounded dispatcher
+-- entry still occurs per list step. Heads are never evaluated while
+-- producing spine: each element closure is shared verbatim as both
+-- the cons head and the argument of the next @f@ application,
+-- preserving updatable-thunk sharing, and the skipped @f@
+-- applications stay lazy closures that a spine-only consumer never
+-- forces. The drop count is a literal only: a variable
+-- skip loop inside one thunk entry could delay asynchronous delivery
+-- without bound, so variable counts decline. @k = 0@ declines too:
+-- @$wunsafeDrop 0@ decrements forever and is not the identity.
+--
+-- The drop callee is either the canonical library @$wunsafeDrop@ or a
+-- module-local clone whose right-hand side is structurally proved to
+-- be that worker ('isCiDropClone'): nil returns nil, cons with count
+-- @1@ returns the tail, and cons with any other count recurses on
+-- @count-1@ and the tail. Canonical library identities are the GHC
+-- @List@ ABI, matched exactly; no user module, binder, benchmark, or
+-- literal value is special-cased (the count literal is read, never
+-- compared against a workload constant). Every gate failure leaves
+-- the site byte-identical. The pass is designed to run before
+-- 'lambdaLift', which then lifts the fused recursive worker.
+--
+-- | Maximum literal drop count the fusion will unroll. Each counted
+-- step materializes one lazy skip-thunk closure at the site, so the
+-- unroll is held to a small compile budget: counts above this decline
+-- byte-identical instead of expanding to hundreds of thunks.
+ciMaxDrop :: Integer
+ciMaxDrop = 16
+
+ciIntRep, ciLiftedRep :: MstgRep
+ciIntRep = MstgRep "int"
+ciLiftedRep = MstgRep "lifted"
+
+ciOneLit :: MstgLit
+ciOneLit = NumberLit "int" "1"
+
+ciListTyconId, ciNilId, ciConsId :: MstgIdent
+ciListTyconId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "List" Nothing Nothing
+ciNilId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "[]" Nothing Nothing
+ciConsId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" ":" Nothing Nothing
+
+ciIterateId, ciUnsafeTakeId, ciUnsafeDropId :: MstgIdent
+ciIterateId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.List") "v" "iterate" Nothing Nothing
+ciUnsafeTakeId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.List") "v" "$wunsafeTake" Nothing Nothing
+ciUnsafeDropId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.List") "v" "$wunsafeDrop" Nothing Nothing
+
+data CiCtx = CiCtx
+  { ciTopBinds :: Map.Map MstgIdent MstgRhs
+  , ciBinders :: Map.Map MstgIdent MstgBinder
+  , ciFreshBase :: Integer
+  }
+
+ciCtxOf :: MstgModule -> CiCtx
+ciCtxOf mm = CiCtx tops binders freshBase
+  where
+    itemBinds (MBindGroup _ binds) = binds
+    itemBinds (MStringItem _ _) = []
+    topBindList = concatMap itemBinds (mstgItems mm)
+    tops = Map.fromList [(binderIdent b, rhs) | MstgBind b rhs <- topBindList]
+    bodyBinders = concatMap ciBindersItem (mstgItems mm)
+    allBinders = [b | MstgBind b _ <- topBindList] ++ bodyBinders
+    binders = Map.fromList [(binderIdent b, b) | b <- allBinders]
+    ordOf ident = case miOrdinal ident of
+      Just o -> o
+      Nothing -> 0
+    -- Fresh locals are 'localIdent's, which no global external can
+    -- equal, so only binder ordinals bound the fresh base; no second
+    -- traversal of the module items is needed here.
+    freshBase = 1 + strictLeft max 0 (map ordOf (map binderIdent allBinders))
+
+ciBindersItem :: MstgItem -> [MstgBinder]
+ciBindersItem (MBindGroup _ binds) = concatMap (ciBindersRhs . rhsOf) binds
+  where
+    rhsOf (MstgBind _ rhs) = rhs
+ciBindersItem (MStringItem binder _) = [binder]
+
+-- | Every binder introduced inside a right-hand side (total mirror of
+-- 'boundIdentsExpr', returning the binders with their reps).
+ciBindersRhs :: MstgRhs -> [MstgBinder]
+ciBindersRhs rhs = goRhs rhs
+  where
+    goRhs (MClosure _ _ _ args body _ _) = args ++ goExpr body
+    goRhs (MConRhs _ _ args _) = concatMap argBinders args
+    goRhs (MThunk body) = goExpr body
+    goRhs (MSingleEntry body) = goExpr body
+    goRhs (MSelector _ _ scrut) = argBinders scrut
+    argBinders _ = []
+    goExpr e = case e of
+      MApp _ args -> concatMap argBinders args
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ args -> concatMap argBinders args
+      MOp _ args _ _ -> concatMap argBinders args
+      MCase scrut binder _ alts ->
+        binder : goExpr scrut ++ concatMap goAlt alts
+      MLet _ binds body -> concatMap goBind binds ++ goExpr body
+      MLetNoEscape _ binds body -> concatMap goBind binds ++ goExpr body
+      MTick _ body -> goExpr body
+      MDirectCall _ args _ -> concatMap argBinders args
+      MPureRecCall _ args _ _ -> concatMap argBinders args
+      MUnboxedReturn _ args -> concatMap argBinders args
+      MAllocCon _ _ args -> concatMap argBinders args
+      MAllocSelector _ _ scrut -> argBinders scrut
+      MSpeculativeEval _ fast fallback -> goExpr fast ++ goExpr fallback
+      MRegionVirtualCon _ args -> concatMap argBinders args
+      MTmcLoop hole input nil _ _ _ -> hole : goExpr nil ++ argBinders input
+      MManagedSlice owner off len -> concatMap argBinders [owner, off, len]
+      MSimdCountedLoop _ idx bound body -> idx : goExpr body ++ argBinders bound
+      MMakeHaskellWeak key val fin -> concatMap argBinders (key : val : maybe [] (: []) fin)
+      MChargeBytes _ body -> goExpr body
+    goAlt (MstgAlt _ binders rhs) = binders ++ goExpr rhs
+    goBind (MstgBind binder rhs) = binder : goRhs rhs
+
+ciIsDigit :: Char -> Bool
+ciIsDigit c = c >= '0' && c <= '9'
+
+-- | Canonical nonnegative decimal literal value, total and bounded:
+-- the accumulator is abandoned as soon as it exceeds 'ciMaxDrop', so
+-- an arbitrarily long digit string costs no big-integer growth, and
+-- a leading zero (other than the literal @0@ itself) is refused,
+-- matching the canonical spelling 'MstgLint' requires.
+ciNatValue :: String -> Maybe Integer
+ciNatValue text = case text of
+  [] -> Nothing
+  c : rest
+    | c == '0' -> case rest of
+        [] -> Just 0
+        _ -> Nothing
+    | ciIsDigit c -> go (toInteger (fromEnum c - fromEnum '0')) rest
+    | otherwise -> Nothing
+  where
+    go acc [] = Just acc
+    go acc (d : ds)
+      | ciIsDigit d =
+          let n = acc * 10 + toInteger (fromEnum d - fromEnum '0')
+           in if n > ciMaxDrop then Nothing else go n ds
+      | otherwise = Nothing
+
+-- | Whether the text is a canonical decimal literal of either sign.
+-- Validity only: the take count is passed through unchanged, so its
+-- value is never computed (no unbounded integer is built from it).
+ciIntTextOk :: String -> Bool
+ciIntTextOk ('-' : rest) = ciNatTextOk rest
+ciIntTextOk text = ciNatTextOk text
+
+ciNatTextOk :: String -> Bool
+ciNatTextOk text = case text of
+  [] -> False
+  '0' : rest -> null rest
+  c : rest -> ciIsDigit c && all ciIsDigit rest
+
+-- | Fuse every structurally proved counted-iterate site in the
+-- module. Declines (leaves the site unchanged) on any shape, count,
+-- occurrence, capture, or representation mismatch. See
+-- Note [Counted Iterate Fusion].
+fuseCountedIterate :: MstgModule -> MstgModule
+fuseCountedIterate mm
+  | not (present ciIterateId && present ciUnsafeTakeId) = mm
+  | malformedBinderInput mm = mm
+  | otherwise =
+      let ctx = ciCtxOf mm
+          mm2 = mm {mstgItems = map (ciItem ctx) (mstgItems mm)}
+       in if mm2 == mm then mm else refreshFrees mm2
+  where
+    -- Imported workers are listed in the interface. Check that small
+    -- table before walking any bodies, including for boot modules.
+    present f = any (matches f) (mstgExternals mm)
+      || any (any ((== f) . binderIdent) . boundBindersItem) (mstgItems mm)
+    matches f (MstgExternal ident arity kind _ reps _) =
+      ident == f && arity == 2 && kind == "function" && reps == Just [ciLiftedRep]
+
+ciItem :: CiCtx -> MstgItem -> MstgItem
+ciItem ctx item = case item of
+  MBindGroup rec binds -> MBindGroup rec (map (ciBind ctx) binds)
+  other@(MStringItem _ _) -> other
+
+ciBind :: CiCtx -> MstgBind -> MstgBind
+ciBind ctx (MstgBind binder rhs) = MstgBind binder (ciRhs ctx rhs)
+
+ciRhs :: CiCtx -> MstgRhs -> MstgRhs
+ciRhs ctx rhs = case rhs of
+  MClosure u c free args body tr dd -> MClosure u c free args (ciExpr ctx body) tr dd
+  MThunk body -> MThunk (ciExpr ctx body)
+  MSingleEntry body -> MSingleEntry (ciExpr ctx body)
+  other -> other
+
+ciExpr :: CiCtx -> MstgExpr -> MstgExpr
+ciExpr ctx expr = case expr of
+  MCase scrut binder altType alts ->
+    case ciMatchSite ctx scrut binder altType alts of
+      Just fused -> fused
+      Nothing ->
+        MCase (ciExpr ctx scrut) binder altType (map (ciAlt ctx) alts)
+  MLet rec binds body -> MLet rec (map (ciBind ctx) binds) (ciExpr ctx body)
+  MLetNoEscape rec binds body ->
+    MLetNoEscape rec (map (ciBind ctx) binds) (ciExpr ctx body)
+  MTick tick body -> MTick tick (ciExpr ctx body)
+  MSpeculativeEval budget fast fallback ->
+    MSpeculativeEval budget (ciExpr ctx fast) (ciExpr ctx fallback)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    MTmcLoop hole input (ciExpr ctx nil) cons elemFn tailFn
+  MSimdCountedLoop width idx bound body ->
+    MSimdCountedLoop width idx bound (ciExpr ctx body)
+  MChargeBytes n body -> MChargeBytes n (ciExpr ctx body)
+  _ -> expr
+
+ciAlt :: CiCtx -> MstgAlt -> MstgAlt
+ciAlt ctx (MstgAlt con binders rhs) = MstgAlt con binders (ciExpr ctx rhs)
+
+-- | Every free occurrence of a watched binder in an expression.
+ciUseCount :: MstgIdent -> MstgExpr -> Int
+ciUseCount target expr = length (collectUses (Map.singleton target 0) False expr)
+
+-- | A site's index in the ordered binder map distinguishes complete
+-- identities, including names ending in digits. The ordinal range
+-- above the input maximum keeps the new locals disjoint from the input.
+ciFresh :: CiCtx -> String -> String -> Integer -> [MstgRep] -> MstgBinder
+ciFresh ctx siteTag name slot reps =
+  MstgBinder (localIdent (name ++ siteTag) (ciFreshBase ctx + slot)) reps Nothing
+
+-- | Match @case iterate f seed of _ -> case dropC k xs of _ -> takeC n ys@
+-- and build the fused form of Note [Counted Iterate Fusion].
+ciMatchSite :: CiCtx -> MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt] -> Maybe MstgExpr
+ciMatchSite ctx scrut binder altType alts = do
+  (fId, seedId) <- case scrut of
+    MApp fun [MVarArg a, MVarArg b]
+      | fun == ciIterateId -> Just (a, b)
+    _ -> Nothing
+  if altType == MAlgAlt ciListTyconId then Just () else Nothing
+  (innerExpr, v1) <- case alts of
+    [MstgAlt MDefaultAlt [] body] -> Just (body, binderIdent binder)
+    _ -> Nothing
+  (dropId, takeFun, kText, nArg, v2) <- ciInnerParts v1 innerExpr
+  if takeFun == ciUnsafeTakeId then Just () else Nothing
+  kVal <- ciNatValue kText
+  if kVal >= 1 && kVal <= ciMaxDrop then Just () else Nothing
+  if ciDropOk ctx dropId then Just () else Nothing
+  let seedOk = case Map.lookup seedId (ciBinders ctx) of
+        Just seedBinder -> binderReps seedBinder == [ciLiftedRep]
+        Nothing -> False
+      nOk = case nArg of
+        MVarArg nId -> case Map.lookup nId (ciBinders ctx) of
+          Just nBinder -> binderReps nBinder == [ciIntRep]
+          Nothing -> False
+        MLitArg (NumberLit "int" nText) -> ciIntTextOk nText
+        MLitArg _ -> False
+      -- A local step must be a known lifted binder this module bound;
+      -- an unbound or otherwise-repped local would be captured into
+      -- the fused thunks under a freshness proof it does not meet.
+      -- A global step (a library function value) needs no local
+      -- binder and is captured only by reference.
+      fOk = if isLocalIdent fId
+              then case Map.lookup fId (ciBinders ctx) of
+                Just fBinder -> binderReps fBinder == [ciLiftedRep]
+                Nothing -> False
+              else True
+  if seedOk && nOk && fOk then Just () else Nothing
+  if fId /= v1 && fId /= v2 && seedId /= v1 && seedId /= v2
+       && fId /= seedId
+     then Just () else Nothing
+  case nArg of
+    MVarArg nId | nId == v1 || nId == v2 -> Nothing
+    _ -> Just ()
+  if ciUseCount v1 innerExpr == 1
+       && v1 `Set.notMember` closureFreeIdentsExpr innerExpr
+     then Just () else Nothing
+  if isLocalIdent v1 && isLocalIdent v2 then Just () else Nothing
+  siteIndex <- Map.lookupIndex v1 (ciBinders ctx)
+  let siteTag = show siteIndex
+      elemReps = [ciLiftedRep]
+      goB = ciFresh ctx siteTag "$ciGo" 0 elemReps
+      nPB = ciFresh ctx siteTag "$ciN" 1 [ciIntRep]
+      curB = ciFresh ctx siteTag "$ciCur" 2 elemReps
+      caseB = ciFresh ctx siteTag "$ciCase" 3 [ciIntRep]
+      nextB = ciFresh ctx siteTag "$ciNext" 4 elemReps
+      decB = ciFresh ctx siteTag "$ciDec" 5 [ciIntRep]
+      tailB = ciFresh ctx siteTag "$ciTail" 6 elemReps
+      nilB = ciFresh ctx siteTag "$ciNil" 7 elemReps
+      skipBs = [ciFresh ctx siteTag "$ciSkip" (8 + i) elemReps | i <- [1 .. kVal]]
+      goId = binderIdent goB
+      curId = binderIdent curB
+      decId = binderIdent decB
+      nextId = binderIdent nextB
+      lastSkipId = strictLeft (\_ b -> binderIdent b) seedId skipBs
+      oneArg = MLitArg ciOneLit
+      singletonBody =
+        MLet False [MstgBind nilB (MConRhs "current" ciNilId [] Nothing)]
+          (MCon ciConsId [MVarArg curId, MVarArg (binderIdent nilB)])
+      -- The decrement is an eager primop case, mirroring the library
+      -- take worker: an unboxed @Int#@ is never stored in a thunk.
+      -- The lazy steps are real updatable nullary closures with
+      -- explicit lifted result reps (the pinned thunk form), bound
+      -- by nested non-recursive lets.
+      defaultBody =
+        MCase (MOp (MPrimOp "-#") [MVarArg (binderIdent caseB), oneArg]
+                   [ciIntRep] Nothing)
+              decB (MPrimAlt ciIntRep)
+          [ MstgAlt MDefaultAlt []
+              (MLet False
+                 [MstgBind nextB
+                     (ciThunkClosure [fId, curId] (MApp fId [MVarArg curId]))]
+                 (MLet False
+                    [MstgBind tailB
+                        (ciThunkClosure [goId, decId, nextId]
+                           (MApp goId [MVarArg decId, MVarArg nextId]))]
+                    (MCon ciConsId [MVarArg curId, MVarArg (binderIdent tailB)])))
+          ]
+      goBody =
+        MCase (MVar (binderIdent nPB)) caseB (MPrimAlt ciIntRep)
+          [ MstgAlt MDefaultAlt [] defaultBody
+          , MstgAlt (MLitAlt ciOneLit) [] singletonBody
+          ]
+      goFree = if isLocalIdent fId then [fId] else []
+      goClosure = MClosure "reentrant" "dont-care" goFree [nPB, curB] goBody
+          (Just elemReps) Nothing
+      chainBinds = ciChainBinds fId seedId skipBs
+      chainExpr =
+        foldr (\b acc -> MLet False [b] acc)
+              (MApp goId [nArg, MVarArg lastSkipId]) chainBinds
+  Just (MLet True [MstgBind goB goClosure] chainExpr)
+
+-- | Inner site parts: drop callee, take callee, count literal text,
+-- take count argument, and dropped-list binder, all tied together.
+ciInnerParts :: MstgIdent -> MstgExpr -> Maybe (MstgIdent, MstgIdent, String, MstgArg, MstgIdent)
+ciInnerParts v1 innerExpr = case innerExpr of
+  MCase (MApp dfun [MLitArg (NumberLit "int" kStr), MVarArg xs])
+        binder2 (MAlgAlt listId2)
+        [MstgAlt MDefaultAlt [] takeBody]
+    | listId2 == ciListTyconId
+    , xs == v1 ->
+        case takeBody of
+          MApp tfun [nA, MVarArg ys]
+            | binderIdent binder2 == ys -> Just (dfun, tfun, kStr, nA, ys)
+          _ -> Nothing
+  _ -> Nothing
+
+-- | A lazy lifted step in the pinned thunk form: a real updatable
+-- nullary closure with explicit lifted result reps. ('MThunk' bodies
+-- carry no result-rep field, so production planning must infer them
+-- and refuses the opaque application tail; unboxed results are
+-- never bound this way at all.)
+ciThunkClosure :: [MstgIdent] -> MstgExpr -> MstgRhs
+ciThunkClosure frees body =
+  MClosure "updatable" "current" (filter isLocalIdent frees) []
+    body (Just [ciLiftedRep]) Nothing
+
+-- | Lazy @f@-application steps @x1 = f seed, x2 = f x1, ..@ sharing
+-- each previous element closure verbatim.
+ciChainBinds :: MstgIdent -> MstgIdent -> [MstgBinder] -> [MstgBind]
+ciChainBinds fId seedId = go seedId
+  where
+    go _ [] = []
+    go prev (b : rest) =
+      MstgBind b (ciThunkClosure [fId, prev] (MApp fId [MVarArg prev]))
+        : go (binderIdent b) rest
+
+-- | The drop callee is the canonical worker, or a top-level local
+-- clone whose right-hand side is structurally that worker.
+ciDropOk :: CiCtx -> MstgIdent -> Bool
+ciDropOk ctx dropId
+  | dropId == ciUnsafeDropId = True
+  | otherwise = case Map.lookup dropId (ciTopBinds ctx) of
+      Just rhs -> isCiDropClone dropId rhs
+      Nothing -> False
+
+-- | Structural proof of the @$wunsafeDrop@ worker shape (the actual
+-- local-clone form emitted for @drop@): empty capture list, int count
+-- then list arguments; nil returns nil; cons returns the tail at
+-- count @1@ and otherwise recurses on @count-1@ and the tail. Any
+-- deviation declines.
+isCiDropClone :: MstgIdent -> MstgRhs -> Bool
+isCiDropClone cloneId rhs = case rhs of
+  MClosure _ _ free [wwB, dsB] body _ _
+    | null free
+    , binderReps wwB == [ciIntRep]
+    , binderReps dsB == [ciLiftedRep] ->
+        case body of
+          MCase (MVar dsId) _ (MAlgAlt listId)
+                [ MstgAlt (MDataAlt nilId) [] (MCon nilId2 [])
+                , MstgAlt (MDataAlt consId) [_headB, tailB] consBody
+                ]
+            | listId == ciListTyconId
+            , dsId == binderIdent dsB
+            , nilId == ciNilId
+            , nilId2 == ciNilId
+            , consId == ciConsId ->
+                case consBody of
+                  MCase (MVar wwId) ds3B (MPrimAlt repId) primAlts
+                    | wwId == binderIdent wwB
+                    , repId == ciIntRep ->
+                        ciDropPrimOk cloneId (binderIdent ds3B) (binderIdent tailB) primAlts
+                  _ -> False
+          _ -> False
+  _ -> False
+
+-- | The cons alternative of the clone: default recurses on
+-- @count-1@, literal @1@ returns the tail, in either order.
+ciDropPrimOk :: MstgIdent -> MstgIdent -> MstgIdent -> [MstgAlt] -> Bool
+ciDropPrimOk cloneId ds3Id tailId primAlts = case primAlts of
+  [firstAlt, secondAlt] -> case (firstAlt, secondAlt) of
+    (MstgAlt MDefaultAlt [] _, MstgAlt (MLitAlt _) [] _) -> ok firstAlt secondAlt
+    (MstgAlt (MLitAlt _) [] _, MstgAlt MDefaultAlt [] _) -> ok secondAlt firstAlt
+    _ -> False
+  _ -> False
+  where
+    ok defAlt litAlt =
+      ciDropDefOk cloneId ds3Id tailId defAlt && ciDropLitOk tailId litAlt
+
+ciDropLitOk :: MstgIdent -> MstgAlt -> Bool
+ciDropLitOk tailId alt = case alt of
+  MstgAlt (MLitAlt lit) [] (MVar got) -> lit == ciOneLit && got == tailId
+  _ -> False
+
+ciDropDefOk :: MstgIdent -> MstgIdent -> MstgIdent -> MstgAlt -> Bool
+ciDropDefOk cloneId ds3Id tailId alt = case alt of
+  MstgAlt MDefaultAlt []
+          (MCase (MOp (MPrimOp "-#") [MVarArg ds3Got, MLitArg lit] [rep] Nothing)
+                 satB (MPrimAlt rep2)
+                 [MstgAlt MDefaultAlt []
+                           (MCase (MVar tailGot) tailB2 (MAlgAlt listId)
+                                  [MstgAlt MDefaultAlt []
+                                            (MApp callId [MVarArg satGot, MVarArg tailGot2])])])
+    | lit == ciOneLit
+    , rep == ciIntRep
+    , rep2 == ciIntRep
+    , listId == ciListTyconId
+    , tailGot == tailId
+    , satGot == binderIdent satB
+    , ds3Got == ds3Id
+    , tailGot2 == binderIdent tailB2
+    , callId == cloneId -> True
+  _ -> False
+
 -- Pass 1: lambda lifting (closure hoisting with explicit parameters).
 --------------------------------------------------------------------------------
+
 
 -- | Maximum number of captured locals generalized into explicit
 -- parameters. Closed local closures (zero captured locals) always
