@@ -11568,12 +11568,21 @@ public final class BigNatOps {
     return null;
   }
 
-  /** Limb {@code i} of a valid {@code Con} through a hoisted view (see {@link #wordsView}). */
+  /** Read a limb known to be inside the magnitude, using the hoisted view if available. */
   private static long limbOf(Con c, long[] w, int i) {
     if (w != null && i < w.length) {
       return w[i];
     }
     return magLimbOfValid(c, i);
+  }
+
+  // Note [Zero extension of Integer magnitudes]
+  // A ByteArray can wrap more words than its logical length. Its
+  // unpinned view exposes that whole backing store. For unrolled
+  // kernels and unequal operands, use the validated effective limb
+  // count to zero-extend each operand before indexing the view.
+  private static long limbOf(Con c, long[] w, int eff, int i) {
+    return i < eff ? limbOf(c, w, i) : 0L;
   }
 
   /**
@@ -11628,35 +11637,38 @@ public final class BigNatOps {
    * besides {@link #packTrimmed}'s canonical shell. Kept tiny so it inlines
    * into the hot direct helpers.
    */
-  private static Con addSameSign4(Fiber f, Con a, Con b, int sign,
+  private static Con addSameSign4(Fiber f, Con a, Con b, int sign, int an, int bn,
       Info infoIS, Info infoIP, Info infoIN) {
     // Wave 33N: accumulate in 5 scalar longs and allocate exact-size long[eff]
     // once so packTrimmed never performs a second Arrays.copyOf.
     // P2 sub2x: one view fetch per operand; every limb below reads the
     // hoisted view (no per-limb volatile fetch).
+    // See Note [Zero extension of Integer magnitudes]. an/bn are the caller's probe-measured
+    // trimmed lengths, so limbs 1..3 past an operand's eff answer virtual
+    // zero here instead of a speculative over-width backing derivation.
     long[] aw = wordsView(a);
     long[] bw = wordsView(b);
-    long x0 = limbOf(a, aw, 0);
-    long y0 = limbOf(b, bw, 0);
+    long x0 = limbOf(a, aw, an, 0);
+    long y0 = limbOf(b, bw, bn, 0);
     long s0 = x0 + y0;
     long carry = (Long.compareUnsigned(s0, x0) >> 31) & 1;
 
-    long x1 = limbOf(a, aw, 1);
-    long y1 = limbOf(b, bw, 1);
+    long x1 = limbOf(a, aw, an, 1);
+    long y1 = limbOf(b, bw, bn, 1);
     long s1 = x1 + y1;
     long c1 = (Long.compareUnsigned(s1, x1) >> 31) & 1;
     s1 += carry;
     carry = c1 + ((Long.compareUnsigned(s1, carry) >> 31) & 1);
 
-    long x2 = limbOf(a, aw, 2);
-    long y2 = limbOf(b, bw, 2);
+    long x2 = limbOf(a, aw, an, 2);
+    long y2 = limbOf(b, bw, bn, 2);
     long s2 = x2 + y2;
     long c2 = (Long.compareUnsigned(s2, x2) >> 31) & 1;
     s2 += carry;
     carry = c2 + ((Long.compareUnsigned(s2, carry) >> 31) & 1);
 
-    long x3 = limbOf(a, aw, 3);
-    long y3 = limbOf(b, bw, 3);
+    long x3 = limbOf(a, aw, an, 3);
+    long y3 = limbOf(b, bw, bn, 3);
     long s3 = x3 + y3;
     long c3 = (Long.compareUnsigned(s3, x3) >> 31) & 1;
     s3 += carry;
@@ -11685,19 +11697,20 @@ public final class BigNatOps {
    * {@code |minu| >= |subt|}) in pure {@code long} locals, allocating
    * exact-size {@code long[eff]} once with zero {@code Arrays.copyOf}.
    */
-  private static Con subMag4(Fiber f, Con minu, Con subt, int sign,
+  private static Con subMag4(Fiber f, Con minu, Con subt, int sign, int minuEff, int subtEff,
       Info infoIS, Info infoIP, Info infoIN) {
     // P2 sub2x: one view fetch per operand (see addSameSign4).
+    // See Note [Zero extension of Integer magnitudes].
     long[] mw = wordsView(minu);
     long[] rw = wordsView(subt);
-    long m0 = limbOf(minu, mw, 0);
-    long r0 = limbOf(subt, rw, 0);
-    long m1 = limbOf(minu, mw, 1);
-    long r1 = limbOf(subt, rw, 1);
-    long m2 = limbOf(minu, mw, 2);
-    long r2 = limbOf(subt, rw, 2);
-    long m3 = limbOf(minu, mw, 3);
-    long r3 = limbOf(subt, rw, 3);
+    long m0 = limbOf(minu, mw, minuEff, 0);
+    long r0 = limbOf(subt, rw, subtEff, 0);
+    long m1 = limbOf(minu, mw, minuEff, 1);
+    long r1 = limbOf(subt, rw, subtEff, 1);
+    long m2 = limbOf(minu, mw, minuEff, 2);
+    long r2 = limbOf(subt, rw, subtEff, 2);
+    long m3 = limbOf(minu, mw, minuEff, 3);
+    long r3 = limbOf(subt, rw, subtEff, 3);
     long d0 = m0 - r0;
     long br = Long.compareUnsigned(m0, r0) < 0 ? 1L : 0L;
     long d1 = m1 - r1 - br;
@@ -11774,7 +11787,7 @@ public final class BigNatOps {
       n = Math.max(an, bn);
     }
     if (n <= 4) {
-      return addSameSign4(f, a, b, sign, infoIS, infoIP, infoIN);
+      return addSameSign4(f, a, b, sign, an, bn, infoIS, infoIP, infoIN);
     }
     long[] out = new long[n + 1];
     long carry = 0L;
@@ -11782,8 +11795,8 @@ public final class BigNatOps {
     long[] aw = wordsView(a);
     long[] bw = wordsView(b);
     for (int i = 0; i <= n; i++) {
-      long x = limbOf(a, aw, i);
-      long y = limbOf(b, bw, i);
+      long x = limbOf(a, aw, an, i);
+      long y = limbOf(b, bw, bn, i);
       long s = x + y;
       long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
       s += carry;
@@ -11818,19 +11831,22 @@ public final class BigNatOps {
     Con minu;
     Con subt;
     int n;
+    int subtEff;
     if (cmp > 0) {
       sign = aSign;
       minu = a;
       subt = b;
       n = an;
+      subtEff = bn;
     } else {
       sign = bSign;
       minu = b;
       subt = a;
       n = bn;
+      subtEff = an;
     }
     if (n <= 4) {
-      return subMag4(f, minu, subt, sign, infoIS, infoIP, infoIN);
+      return subMag4(f, minu, subt, sign, n, subtEff, infoIS, infoIP, infoIN);
     }
     long[] out = new long[n];
     long borrow = 0L;
@@ -11838,8 +11854,8 @@ public final class BigNatOps {
     long[] mw = wordsView(minu);
     long[] rw = wordsView(subt);
     for (int i = 0; i < n; i++) {
-      long x = limbOf(minu, mw, i);
-      long y = limbOf(subt, rw, i);
+      long x = limbOf(minu, mw, n, i);
+      long y = limbOf(subt, rw, subtEff, i);
       out[i] = x - y - borrow;
       borrow = Long.compareUnsigned(x, y) < 0 || (borrow != 0L && x - y == 0L) ? 1L : 0L;
     }
@@ -11959,8 +11975,8 @@ public final class BigNatOps {
       // P2 sub2x: one view fetch per operand (see addSameSign4).
       long[] aw = wordsView(a);
       long[] bw = wordsView(b);
-      long[] q = mulMag2x2(limbOf(a, aw, 0), limbOf(a, aw, 1),
-          limbOf(b, bw, 0), limbOf(b, bw, 1));
+      long[] q = mulMag2x2(limbOf(a, aw, an, 0), limbOf(a, aw, an, 1),
+          limbOf(b, bw, bn, 0), limbOf(b, bw, bn, 1));
       int eff = 4;
       while (eff > 0 && q[eff - 1] == 0L) {
         eff--;
@@ -12836,7 +12852,7 @@ public final class BigNatOps {
    * and the wide leg above.
    */
   private static Con[] floorShortBelow(Fiber f, Con a, Con b, int aSign, int bSign,
-      int bEff, int need, Info infoIS, Info infoIP, Info infoIN) {
+      int aEff, int bEff, int need, Info infoIS, Info infoIP, Info infoIN) {
     if (aSign == 0) {
       Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
       Con r = (need & NEED_R) != 0 ? a : null;
@@ -12855,7 +12871,7 @@ public final class BigNatOps {
     Con r = null;
     if ((need & NEED_R) != 0) {
       r = bEff <= 4
-          ? subMag4(f, b, a, bSign, infoIS, infoIP, infoIN)
+          ? subMag4(f, b, a, bSign, bEff, aEff, infoIS, infoIP, infoIN)
           : subMagWide(f, b, a, bSign, bEff, infoIS, infoIP, infoIN);
     }
     return new Con[]{q, r};
@@ -12879,7 +12895,7 @@ public final class BigNatOps {
     int bEff = probeEff(pb);
     int cmp = compareMagEff(a, aEff, b, bEff);
     if (cmp < 0) {
-      return floorShortBelow(f, a, b, aSign, bSign, bEff, need, infoIS, infoIP, infoIN);
+      return floorShortBelow(f, a, b, aSign, bSign, aEff, bEff, need, infoIS, infoIP, infoIN);
     }
     if (cmp == 0) {
       Con q = (need & NEED_Q) != 0 ? newIS(f, aSign == bSign ? 1L : -1L, infoIS) : null;

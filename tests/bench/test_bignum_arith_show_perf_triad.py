@@ -186,8 +186,19 @@ class RegressionSourcePins(unittest.TestCase):
         text = BIG_NAT_OPS.read_text(encoding="utf-8")
         # All six hot entries (3 eager + 3 $jvmDirect) probe each operand
         # once through the fused probe (pre-fix: isValidIntCon per side).
-        self.assertEqual(text.count("probeValidEff(ca)"), 6)
-        self.assertEqual(text.count("probeValidEff(cb)"), 6)
+        # Scope each count to its method. The floor division correction
+        # also validates a divisor named cb, and an aggregate count could
+        # hide a duplicate probe offset by a missing one in a sibling.
+        for op in ("Add", "Sub", "Mul"):
+            for signature in (f"boolean integer{op}", f"Con integer{op}Direct"):
+                declaration = f"  public static {signature}("
+                with self.subTest(entry=signature):
+                    self.assertEqual(text.count(declaration), 1)
+                    body, end, _ = text.split(declaration, 1)[1].partition("\n  }")
+                    self.assertTrue(end, signature)
+                    for operand in ("ca", "cb"):
+                        self.assertEqual(body.count(f"probeValidEff({operand})"), 1)
+                    self.assertEqual(body.count("probeValidEff("), 2)
         for call in FUSED_ENTRY_CALLS:
             self.assertIn(call, text)
 
