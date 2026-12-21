@@ -225,11 +225,14 @@ skipBOM _ _ offset = return offset
 -- (EF BB BF).  Callers guarantee at least three readable bytes.
 hasBOMPrefix :: Ptr Word8 -> IO Bool
 hasBOMPrefix ptr = do
-  b0 <- peek ptr
+  -- Annotate each peek: MicroHs plusPtr has a polymorphic result
+  -- element type, so unannotated peeks at offset pointers would
+  -- default to Double instead of Word8.
+  b0 <- peek ptr :: IO Word8
   if b0 /= 0xEF then return False else do
-    b1 <- peek (ptr `plusPtr` 1)
+    b1 <- peek (ptr `plusPtr` 1) :: IO Word8
     if b1 /= 0xBB then return False else do
-      b2 <- peek (ptr `plusPtr` 2)
+      b2 <- peek (ptr `plusPtr` 2) :: IO Word8
       return (b2 == 0xBF)
 #else
 skipBOM h size offset =
