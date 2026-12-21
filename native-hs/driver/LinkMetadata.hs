@@ -76,7 +76,7 @@ module LinkMetadata
   ) where
 
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
-import Data.List (sortOn)
+import Data.List (sortOn, stripPrefix)
 
 -- ------------------------------------------------------------ constants
 
@@ -206,8 +206,43 @@ hexVal c
   | isDigit c = ord c - ord '0'
   | otherwise = ord c - ord 'a' + 10
 
+-- Note [Shared manifest keys]
+-- A boot index contains hundreds of thousands of short object keys.
+-- Reuse literals for plain schema keys, avoiding the reversed and
+-- forward character lists the generic parser builds. Match the closing
+-- quote too: a prefix, escape or unknown key takes the original parser
+-- with its original input. The schema and canonical order checks below
+-- apply to both paths.
 parseKey :: String -> Either String (String, String)
-parseKey ('"' : rest) = parseString rest
+parseKey ('"' : text@(initial : _)) = match candidates
+  where
+    -- See Note [Shared manifest keys].
+    candidates = case initial of
+      'a' -> ["arg_reps", "args", "arity"]
+      'b' -> ["bindings", "bytes"]
+      'c' -> ["class", "con", "constructors"]
+      'd' -> ["dead_end"]
+      'e' -> ["entity"]
+      'f' -> ["field_reps", "format", "forwarded"]
+      'i' -> ["id", "imports"]
+      'k' -> ["kind"]
+      'l' -> ["label"]
+      'm' -> ["module"]
+      'n' -> ["name", "ns", "null_addr"]
+      'o' -> ["ord"]
+      'p' -> ["parent"]
+      'r' -> ["refs", "refusal", "result_reps", "rts_abi"]
+      's' -> ["static", "static_defs", "statics"]
+      't' -> ["tag"]
+      'u' -> ["unit"]
+      'v' -> ["version"]
+      'w' -> ["word"]
+      _ -> []
+    match [] = parseString text
+    match (key : keys) = case stripPrefix key text of
+      Just ('"' : rest) -> Right (key, rest)
+      _ -> match keys
+parseKey ('"' : []) = parseString []
 parseKey _ = Left "V1.1: expected a key"
 
 expectColon :: String -> Either String String

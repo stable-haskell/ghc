@@ -30,6 +30,7 @@ import LinkMetadata
   , encodeManifest
   , hasDuplicateBindings
   , parseCanonical
+  , renderCanonical
   )
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -95,6 +96,26 @@ checkCanonRefuse label input =
   case parseCanonical input of
     Left _ -> pass (label ++ " refused")
     Right _ -> refuse (label ++ " parsed")
+
+-- | Canonical-JSON refuse vector with one exact expected diagnostic
+-- (pins error precedence after a plain run and on schema-like keys).
+checkCanonExactError :: String -> String -> String -> IO Int
+checkCanonExactError label input expected =
+  case parseCanonical input of
+    Left err
+      | err == expected -> pass (label ++ " refused with preserved diagnostic")
+      | otherwise -> refuse (label ++ " diagnostic differs: " ++ err ++ " /= " ++ expected)
+    Right _ -> refuse (label ++ " parsed")
+
+-- | Canonical roundtrip vector: parsing and rendering reproduces the
+-- input bytes exactly, so every decoded key spelling is pinned.
+checkCanonRoundtrip :: String -> String -> IO Int
+checkCanonRoundtrip label input =
+  case parseCanonical input of
+    Left err -> refuse (label ++ " refused: " ++ err)
+    Right val
+      | renderCanonical val /= input -> refuse (label ++ " re-render differs")
+      | otherwise -> pass (label ++ " parsed with byte-exact roundtrip")
 
 -- | Checked accept vector: both decoders agree, the flag is exactly
 -- @encodeManifest m == input@ (and the expected verdict), and the
@@ -369,6 +390,8 @@ canonAccepts :: [(String, String)]
 canonAccepts =
   [ ("empty-object", "{}")
   , ("empty-array", "[]")
+  , ("empty-string", "\"\"")
+  , ("plain-long-string", "\"" ++ replicate 300 'a' ++ "\"")
   , ("zero", "0")
   , ("max-int", "2147483647")
   , ("string", "\"a\"")
@@ -377,6 +400,21 @@ canonAccepts =
   , ("false", "false")
   , ("small-object", "{\"a\":1}")
   , ("depth-128", deep 128)
+  , ("schema-near-miss-keys", "{\"arg\":0,\"binding\":0,\"constr\":0,\"ids\":0,\"nam\":0,\"stati\":0,\"zzz\":0}")
+  , ("schema-prefix-keys", "{\"con\":0,\"constructors\":0,\"id\":0,\"ids\":0,\"static\":0,\"static_defs\":0,\"statics\":0}")
+  , ("mixed-unknown-schema-order", "{\"aaa\":0,\"id\":0,\"name\":0,\"zzzz\":0}")
+  ]
+
+-- | Every fixed manifest schema key in canonical (sorted) order, plus
+-- near-miss unknown keys: rendering must reproduce the input exactly,
+-- pinning each recognized spelling and the generic fallback alike.
+schemaKeyRoundtrips :: [(String, String)]
+schemaKeyRoundtrips =
+  [ ("schema-all-keys", "{\"arg_reps\":0,\"args\":0,\"arity\":0,\"bindings\":0,\"bytes\":0,\"class\":0,\"con\":0,\"constructors\":0,\"dead_end\":0,\"entity\":0,\"field_reps\":0,\"format\":0,\"forwarded\":0,\"id\":0,\"imports\":0,\"kind\":0,\"label\":0,\"module\":0,\"name\":0,\"ns\":0,\"null_addr\":0,\"ord\":0,\"parent\":0,\"refs\":0,\"refusal\":0,\"result_reps\":0,\"rts_abi\":0,\"static\":0,\"static_defs\":0,\"statics\":0,\"tag\":0,\"unit\":0,\"version\":0,\"word\":0}")
+  , ("schema-near-miss-keys-rt", "{\"arg\":0,\"binding\":0,\"constr\":0,\"ids\":0,\"nam\":0,\"stati\":0,\"zzz\":0}")
+  , ("schema-prefix-keys-rt", "{\"con\":0,\"constructors\":0,\"id\":0,\"ids\":0,\"static\":0,\"static_defs\":0,\"statics\":0}")
+  , ("mixed-unknown-schema-order-rt", "{\"aaa\":0,\"id\":0,\"name\":0,\"zzzz\":0}")
+  , ("schema-escaped-unknown-key", "{\"a\\u001fb\":0,\"id\":0}")
   ]
 
 canonRefuses :: [(String, String)]
@@ -409,6 +447,31 @@ canonRefuses =
   , ("stray-brace", "}")
   , ("missing-comma", "{\"a\":1\"b\":2}")
   , ("depth-129", deep 129)
+  , ("raw-control-after-plain", "\"abc" ++ ['\x01'] ++ "\"")
+  , ("bad-escape-after-plain", "\"abc\\n\"")
+  , ("unterminated-after-plain", "\"abcdef")
+  , ("unterminated-escape-after-plain", "\"abc\\")
+  , ("truncated-unicode-after-plain", "\"abc\\u00")
+  ]
+
+-- | Exact diagnostics after a plain run and on schema-like keys
+-- (error precedence preserved through the generic fallback).
+canonExactRefuses :: [(String, String, String)]
+canonExactRefuses =
+  [ ("canon-duplicate-schema-key", "{\"id\":1,\"id\":2}", "V1.1: duplicate key \"id\"")
+  , ("canon-unsorted-schema-after-unknown", "{\"zzz\":1,\"id\":2}", "V1.1: keys not sorted at \"id\"")
+  , ("canon-unsorted-unknown-after-schema", "{\"id\":1,\"aaa\":2}", "V1.1: keys not sorted at \"aaa\"")
+  , ("canon-bad-escape-in-schema-like-key", "{\"arg\\n\":1}", "V1.1: non-canonical escape \\n")
+  , ("canon-noncontrol-unicode-in-schema-like-key", "{\"arg\\u0041\":1}", "V1.1: escaped a character that is not a control character")
+  , ("canon-unterminated-schema-like-key", "{\"arg_reps", "V1.1: unterminated string")
+  , ("canon-raw-control-in-schema-like-key", "{\"ar" ++ ['\x01'] ++ "g\":1}", "V1.1: raw control character in string")
+  , ("canon-raw-control-after-plain", "\"abc" ++ ['\x01'] ++ "def\"", "V1.1: raw control character in string")
+  , ("canon-bad-escape-after-plain", "\"abc\\n\"", "V1.1: non-canonical escape \\n")
+  , ("canon-noncontrol-unicode-after-plain", "\"abc\\u0041\"", "V1.1: escaped a character that is not a control character")
+  , ("canon-uppercase-unicode-after-plain", "\"abc\\u00AB\"", "V1.1: only \\u00xx escapes of control characters are canonical")
+  , ("canon-truncated-unicode-after-plain", "\"abc\\u00\"", "V1.1: only \\u00xx escapes of control characters are canonical")
+  , ("canon-unterminated-escape-after-plain", "\"abc\\", "V1.1: unterminated escape")
+  , ("canon-unterminated-after-plain", "\"abcdef", "V1.1: unterminated string")
   ]
 
 -- ------------------------------------------ decodeManifestChecked vectors
@@ -466,6 +529,50 @@ escapeNameShaped m =
     [b] -> identName (bindingId b) == "s\"\\\x1f\x1F600"
     _ -> False
 
+-- | Long plain runs exercise the generic string parser; the mixed
+-- form then falls through to escape handling and must reproduce the
+-- identical decoded name and byte-exact re-encoding.
+longPlainName :: String
+longPlainName = replicate 300 'a'
+
+longPlainBytes :: String
+longPlainBytes = escapeNameDoc longPlainName
+
+longPlainShaped :: Manifest -> Bool
+longPlainShaped m =
+  case manifestBindings m of
+    [b] -> identName (bindingId b) == longPlainName
+    _ -> False
+
+longMixedName :: String
+longMixedName =
+  replicate 120 'x' ++ "\"\\" ++ ['\x1f'] ++ replicate 40 'y' ++ ['\x1F600']
+
+longMixedBytes :: String
+longMixedBytes =
+  escapeNameDoc (replicate 120 'x' ++ "\\\"" ++ "\\\\" ++ "\\u001f" ++ replicate 40 'y' ++ ['\x1F600'])
+
+longMixedShaped :: Manifest -> Bool
+longMixedShaped m =
+  case manifestBindings m of
+    [b] -> identName (bindingId b) == longMixedName
+    _ -> False
+
+-- | Manifest-level exact diagnostics for malformed strings after a
+-- plain run: both decoders refuse with the parse diagnostic verbatim.
+plainRunExactRefuses :: [(String, String, String)]
+plainRunExactRefuses =
+  [ ("checked-raw-control-after-plain"
+    , escapeNameDoc ("abc" ++ ['\x01'] ++ "def")
+    , "V1.1: raw control character in string")
+  , ("checked-bad-escape-after-long-plain"
+    , escapeNameDoc (replicate 80 'a' ++ "\\n")
+    , "V1.1: non-canonical escape \\n")
+  , ("checked-truncated-unicode-after-plain"
+    , escapeNameDoc ("abc\\u00")
+    , "V1.1: only \\u00xx escapes of control characters are canonical")
+  ]
+
 testBinding :: Identity -> Binding
 testBinding ident = Binding ident [] KindStatic Nothing Nothing Nothing Nothing Nothing Nothing
 
@@ -522,6 +629,8 @@ runChecked = do
       , checkChecked "checked-ident-ord" ordBytes True ordShaped
       , checkChecked "checked-ident-plain" (mkDoc "u" "M" staticBinding "" "" "") True plainShaped
       , checkChecked "checked-escape-supplementary-name" escapeNameBytes True escapeNameShaped
+      , checkChecked "checked-long-plain-name" longPlainBytes True longPlainShaped
+      , checkChecked "checked-long-mixed-escape-name" longMixedBytes True longMixedShaped
       , checkChecked "checked-ctor-dup-merge" ctorDupBytes False (\m -> length (manifestConstructors m) == 1)
       ]
         ++ map (\(label, doc) -> checkChecked label doc True notDupShaped) advDocs
@@ -533,6 +642,7 @@ runChecked = do
                "duplicate binding {\"entity\":\"binding\",\"module\":\"M\",\"name\":\"s\",\"ns\":\"v\",\"unit\":\"u\"}"
            ]
         ++ map (\(label, doc, err) -> checkCheckedExactError label doc err) coldDupDocs
+        ++ map (\(label, doc, err) -> checkCheckedExactError label doc err) plainRunExactRefuses
 
 -- ------------------------------------------------------------ driver
 
@@ -609,6 +719,8 @@ runEmbedded = do
     canon =
       map (uncurry checkCanonAccept) canonAccepts
         ++ map (uncurry checkCanonRefuse) canonRefuses
+        ++ map (\(label, doc, err) -> checkCanonExactError label doc err) canonExactRefuses
+        ++ map (uncurry checkCanonRoundtrip) schemaKeyRoundtrips
 
 -- | File leg: decode must succeed and re-encoding must reproduce the
 -- file bytes exactly (any accepted file is canonical by construction).
