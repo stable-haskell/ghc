@@ -1181,16 +1181,19 @@ instance Outputable XXExprGhcTc where
 
 ppr_infix_expr :: forall p. (OutputableBndrId p) => HsExpr (GhcPass p) -> Maybe SDoc
 ppr_infix_expr (HsVar _ (L _ v))    = Just (pprInfixOcc v)
-ppr_infix_expr (HsHole x) = Just $ pprInfixOcc $ case ghcPass @p of
-  GhcPs -> case x of
-    HoleVar (L _ v) -> v
-    HoleError -> unnamedHoleRdrName
-  GhcRn -> case x of
-    HoleVar (L _ v) -> v
-    HoleError -> unnamedHoleRdrName
-  GhcTc -> case unsafeCoerce x :: (HoleKind, HoleExprRef) of
-    (HoleVar (L _ v), _) -> v
-    (HoleError, _) -> unnamedHoleRdrName
+ppr_infix_expr (HsHole x) = Just $ pprInfixOcc (hole_rdr :: RdrName)
+  where
+    hole_rdr :: RdrName
+    hole_rdr = case ghcPass @p of
+      GhcPs -> case x of
+        HoleVar (L _ v) -> v
+        HoleError -> unnamedHoleRdrName
+      GhcRn -> case x of
+        HoleVar (L _ v) -> v
+        HoleError -> unnamedHoleRdrName
+      GhcTc -> case unsafeCoerce x :: (HoleKind, HoleExprRef) of
+        (HoleVar (L _ v), _) -> v
+        (HoleError, _) -> unnamedHoleRdrName
 ppr_infix_expr (XExpr x)            = case ghcPass @p of
                                         GhcRn -> ppr_infix_expr_rn (unsafeCoerce x)
                                         GhcTc -> ppr_infix_expr_tc (unsafeCoerce x)
