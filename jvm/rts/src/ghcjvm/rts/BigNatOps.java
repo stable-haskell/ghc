@@ -4472,7 +4472,13 @@ public final class BigNatOps {
   // the exact logical limbs, taken under the owner Pin monitor when one
   // exists) and run the general carry loops directly over the snapshot, so
   // no live backing is ever read outside that monitor and no delegated
-  // per-limb locked leg runs on admitted shapes. Refusal happens only
+  // per-limb locked leg runs on admitted shapes. The loops overwrite the
+  // private snapshots limb by limb (each limb read before its write; add
+  // computes in the longer snapshot and reads the other snapshot
+  // untouched, and same-object operands hold two distinct snapshots), and
+  // a final `(n + 1)` / `(max + 1)`-limb buffer is grown only when the
+  // closing carry is nonzero, so the no-carry legs pack the snapshot
+  // itself instead of a staging array plus a trim copy. Refusal happens only
   // before commit (a mid-loop gate poll discards the private temporary)
   // and leaves registers, counter and fuel pristine. Degenerate shapes decline:
   // pinned `bigNatMulWord#` answers `bigNatZero` for `w == 0` or a zero
@@ -4529,6 +4535,16 @@ public final class BigNatOps {
     return ba.bigNatLimbSnapshotOrNull(ENTRY_MAX_LIMBS, ENTRY_FROZEN_MAX_LIMBS);
   }
 
+  /** The result owns this snapshot. Only a final carry needs another limb. */
+  private static ByteArray packEntryResult(long[] limbs, long carry) {
+    if (carry != 0L) {
+      limbs = Arrays.copyOf(limbs, limbs.length + 1);
+      limbs[limbs.length - 1] = carry;
+    }
+    ByteArray result = pack(limbs, limbs.length);
+    return result.capacityPlain() > (ENTRY_MAX_LIMBS << 3) ? result.freeze() : result;
+  }
+
   /** Logical charge for the non-degenerate mulWord legs (see the note above). */
   private static long mulWordEntryCharge(long[] aw, int n, long word) {
     if (n == 1) {
@@ -4558,7 +4574,6 @@ public final class BigNatOps {
       return false;
     }
     long charge = mulWordEntryCharge(aw, aw.length, word);
-    long[] out = new long[aw.length + 1];
     long carry = 0L;
     for (int start = 0; start < aw.length; start += ENTRY_CHUNK_LIMBS) {
       if (start > 0 && entryGate(f)) {
@@ -4571,19 +4586,14 @@ public final class BigNatOps {
         long hi = Math.unsignedMultiplyHigh(x, word);
         long s = lo + carry;
         long c = Long.compareUnsigned(s, lo) < 0 ? 1L : 0L;
-        out[i] = s;
+        aw[i] = s;
         carry = hi + c;
       }
     }
-    out[aw.length] = carry;
     if (entryGate(f)) {
       return false;
     }
-    ByteArray res = pack(out, out.length);
-    if (res.capacityPlain() > (ENTRY_MAX_LIMBS << 3)) {
-      res = res.freeze();
-    }
-    f.r[0] = res;
+    f.r[0] = packEntryResult(aw, carry);
     AllocationCharge.chargeAfterSuccess(f, charge);
     f.fuel -= cost;
     return true;
@@ -4610,7 +4620,8 @@ public final class BigNatOps {
       return false;
     }
     long charge = AllocationCharge.newByteArrayBytes(((long) max + 1L) << 3);
-    long[] out = new long[max + 1];
+    long[] buf = aw.length >= bw.length ? aw : bw;
+    long[] shorter = aw.length >= bw.length ? bw : aw;
     long carry = 0L;
     for (int start = 0; start < max; start += ENTRY_CHUNK_LIMBS) {
       if (start > 0 && entryGate(f)) {
@@ -4618,25 +4629,20 @@ public final class BigNatOps {
       }
       int end = Math.min(max, start + ENTRY_CHUNK_LIMBS);
       for (int i = start; i < end; i++) {
-        long x = i < aw.length ? aw[i] : 0L;
-        long y = i < bw.length ? bw[i] : 0L;
+        long x = buf[i];
+        long y = i < shorter.length ? shorter[i] : 0L;
         long s = x + y;
         long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
         s += carry;
         c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
-        out[i] = s;
+        buf[i] = s;
         carry = c;
       }
     }
-    out[max] = carry;
     if (entryGate(f)) {
       return false;
     }
-    ByteArray res = pack(out, out.length);
-    if (res.capacityPlain() > (ENTRY_MAX_LIMBS << 3)) {
-      res = res.freeze();
-    }
-    f.r[0] = res;
+    f.r[0] = packEntryResult(buf, carry);
     AllocationCharge.chargeAfterSuccess(f, charge);
     f.fuel -= cost;
     return true;
