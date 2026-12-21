@@ -26,7 +26,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code Long.MAX_VALUE}, negative seeds at that divisor, the signed
  * {@code Long.MAX_VALUE -> Long.MIN_VALUE} wrap of {@code i + seed}
  * (exact recompute there; a naive increment diverges), the wrap carried
- * across the chunk cap, an unaligned word-boundary span leaving every
+ * across the chunk cap, the wrap landing exactly on the first element
+ * of the next chunk (the second call re-derives the residue at
+ * {@code t = Long.MIN_VALUE} instead of rolling the previous chunk's
+ * residue forward), an unaligned word-boundary span leaving every
  * neighbouring byte untouched, and a thawed-alias strip visible through
  * the shared storage. Refusals landing after the wrapped store keep the
  * exact next index and grant accounting.
@@ -267,6 +270,67 @@ public final class ByteArrayWriteStripCheck {
     check("pos-thawed-alias-shared-storage", stA == 1L && outA[0] == 16L
         && bytesMatch(thawed, 0, 16, 5, 251)
         && bytesMatch(base, 0, 16, 5, 251));
+  }
+
+  // Signed wrap exactly at the chunk transition: with
+  // seedWord = Long.MAX_VALUE - 4095 and the per-element step of 1 in
+  // t = i + seedWord, element 4095 is the last of the first chunk at
+  // t = Long.MAX_VALUE and element 4096 opens the next chunk at
+  // t = Long.MIN_VALUE. The intra-chunk MAX->MIN recompute branch is
+  // never taken across the calls; the second call must re-derive the
+  // residue exactly from MIN_VALUE (floorMod(MIN_VALUE, 251) = 91,
+  // where rolling the MAX residue forward by one would give 160).
+  // Default mode declines both calls before any store or charge.
+  private static void chunkTransitionWrapLegs(boolean fast) {
+    long seedWord = Long.MAX_VALUE - 4095L;
+    if (!fast) {
+      ByteArray off = filledN(8200);
+      Fiber fo1 = fiber(100000, 100000);
+      long[] outOff1 = {-9L};
+      long stOff1 = ByteArrayOps.writeWord8Strip(fo1, off, seed(seedWord),
+          0, 8200, 251, outOff1);
+      Fiber fo2 = fiber(100000, 100000);
+      long[] outOff2 = {-9L};
+      long stOff2 = ByteArrayOps.writeWord8Strip(fo2, off, seed(seedWord),
+          4096, 8200, 251, outOff2);
+      check("off-wrap-at-chunk-transition-decline", stOff1 == 0L && outOff1[0] == -9L
+          && stOff2 == 0L && outOff2[0] == -9L
+          && fo1.fuel == 100000L && fo1.mountedCap.tailBudget == 100000
+          && fo2.fuel == 100000L && fo2.mountedCap.tailBudget == 100000
+          && ByteArrayOps.indexWord8(off, 0) == 0xEEL
+          && ByteArrayOps.indexWord8(off, 4095) == 0xEEL
+          && ByteArrayOps.indexWord8(off, 4096) == 0xEEL
+          && ByteArrayOps.indexWord8(off, 8199) == 0xEEL
+          && epochFreeAfter());
+      return;
+    }
+    // First call: span past the cap stores exactly the first chunk
+    // (status 3 at 4096); everything from 4096 on stays untouched and
+    // the charges are exactly one grant per stored element.
+    ByteArray big = filledN(8200);
+    Fiber f = fiber(100000, 100000);
+    long[] out1 = {-1L};
+    long st1 = ByteArrayOps.writeWord8Strip(f, big, seed(seedWord),
+        0, 8200, 251, out1);
+    check("pos-wrap-at-chunk-transition-first-cap", st1 == 3L && out1[0] == 4096L
+        && bytesMatch(big, 0, 4096, seedWord, 251)
+        && ByteArrayOps.indexWord8(big, 4096) == 0xEEL
+        && ByteArrayOps.indexWord8(big, 8191) == 0xEEL
+        && ByteArrayOps.indexWord8(big, 8199) == 0xEEL
+        && f.fuel == 100000L - 4096L && f.mountedCap.tailBudget == 100000 - 4096
+        && epochFreeAfter());
+    // Second call resumes at the wrapped element: a full chunk that
+    // ends exactly at hi completes with status 1 (not the cap status).
+    long[] out2 = {-1L};
+    long st2 = ByteArrayOps.writeWord8Strip(f, big, seed(seedWord),
+        out1[0], 8192, 251, out2);
+    check("pos-wrap-at-chunk-transition-second-call", st2 == 1L && out2[0] == 8192L
+        && bytesMatch(big, 4096, 8192, seedWord, 251)
+        && ByteArrayOps.indexWord8(big, 4096) == 91L
+        && ByteArrayOps.indexWord8(big, 8192) == 0xEEL
+        && ByteArrayOps.indexWord8(big, 8199) == 0xEEL
+        && f.fuel == 100000L - 8192L && f.mountedCap.tailBudget == 100000 - 8192
+        && epochFreeAfter());
   }
 
   private static void midRefusalLeg(boolean fast) {
@@ -536,6 +600,7 @@ public final class ByteArrayWriteStripCheck {
     boolean fast = fastMode();
     positiveLegs(fast);
     residueLegs(fast);
+    chunkTransitionWrapLegs(fast);
     midRefusalLeg(fast);
     negativeLegs();
     epochSafetyLeg();
