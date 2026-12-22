@@ -181,9 +181,11 @@ boundIdentsExpr expr = go Set.empty expr
       MAllocSelector _ _ scrut -> foldArg acc scrut
       MSpeculativeEval _ fast fallback -> go (go acc fast) fallback
       MRegionVirtualCon _ args -> foldArgs acc args
-      MTmcLoop hole input nil _ _ _ -> go (add hole acc) nil `seq` foldArg acc input
+      MTmcLoop hole input nil _ _ _ ->
+        let accT = go (add hole acc) nil in accT `seq` foldArg accT input
       MManagedSlice owner off len -> foldArgs acc [owner, off, len]
-      MSimdCountedLoop _ idx bound body -> go (add idx acc) body `seq` foldArg acc bound
+      MSimdCountedLoop _ idx bound body ->
+        let accS = go (add idx acc) body in accS `seq` foldArg accS bound
       MMakeHaskellWeak key val fin -> foldArgs acc (key : val : maybe [] (: []) fin)
       MChargeBytes _ body -> go acc body
     add binder acc = Set.insert (binderIdent binder) acc

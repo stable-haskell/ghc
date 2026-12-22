@@ -646,7 +646,7 @@ badGroupModule =
 
 main :: IO ()
 main = do
-  results <- sequence (gatingChecks ++ regressionChecks ++ positiveChecks ++ negativeChecks ++ demandGroupChecks)
+  results <- sequence (gatingChecks ++ regressionChecks ++ positiveChecks ++ negativeChecks ++ demandGroupChecks ++ loopScopeChecks)
   putStrLn ("w41 checks: " ++ show (length [ok | ok <- results, ok]) ++ "/" ++ show (length results) ++ " passed")
   if and results then exitSuccess else exitFailure
 
@@ -769,3 +769,63 @@ demandGroupChecks =
     isSibSingleton (False, [sib]) = sib `elem` multiSibs
     isSibSingleton _ = False
     takenOut = demandProducerClone True takenModule
+
+-- Note [Loop binders across spliced alternatives]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A nullary join used in both alternatives duplicates its body. Backends
+-- key locals by identity even across disjoint alternatives. Check the
+-- actual copies, including a nested binder and its use, since checking
+-- only the free variables cannot distinguish accidental reuse.
+loopScopeChecks :: [Check]
+loopScopeChecks =
+  [ runCheck "regression: copied SIMD indices and case binders are distinct"
+      (case copies simd of
+         Just (MSimdCountedLoop _ a _ _, MSimdCountedLoop _ b _ _) ->
+           binderIdent a /= binderIdent b && distinctCopies simd
+         _ -> False)
+  , runCheck "regression: copied TMC holes are distinct"
+      (case copies tmc of
+         Just (MTmcLoop a _ _ _ _ _, MTmcLoop b _ _ _ _ _) ->
+           binderIdent a /= binderIdent b
+         _ -> False)
+  , runCheck "positive (+) each copied loop refers to its own index and result"
+      (case copies simd of
+         Just (a, b) -> localUses a && localUses b
+         Nothing -> False)
+  , runCheck "negative (-) a non-tail jump inside a loop prevents splicing"
+      (case entryBody (rewrite simd (MSimdCountedLoop 4 idx (litInt 2) jump)) of
+         Just (MLetNoEscape False [_] _) -> True
+         _ -> False)
+  ]
+  where
+    idx = intB "idx" 10
+    tmp = intB "tmp" 11
+    join = liftedB "done" 12
+    jump = MApp (binderIdent join) []
+    simd = MSimdCountedLoop 4 idx (litInt 3)
+      (MCase (MVar (binderIdent idx)) tmp (MPrimAlt intR)
+        [MstgAlt MDefaultAlt [] (MVar (binderIdent tmp))])
+    tmc = MTmcLoop (liftedB "hole" 13) (MVarArg (g "input"))
+      (MVar (g "empty")) pairC (g "element") (g "next")
+    rewrite rhs cont = inlineNullaryJoins (fixtureModule "W41"
+      [MBindGroup False [closure0 (g "loops")
+        (MLetNoEscape False
+          [MstgBind join (MClosure "jumped-to" "current" [] [] rhs Nothing Nothing)]
+          cont)]])
+    entryBody mm = case mstgItems mm of
+      [MBindGroup _ [MstgBind _ (MClosure _ _ _ _ body _ _)]] -> Just body
+      _ -> Nothing
+    copies rhs =
+      let branches = MCase (MLit (NumberLit "int" "0")) (intB "tag" 14) (MPrimAlt intR)
+            [ MstgAlt MDefaultAlt [] jump
+            , MstgAlt (MLitAlt (NumberLit "int" "1")) [] jump ]
+       in case entryBody (rewrite rhs branches) of
+            Just (MCase _ _ _ [MstgAlt _ _ a, MstgAlt _ _ b]) -> Just (a, b)
+            _ -> Nothing
+    distinctCopies rhs = case copies rhs of
+      Just ( MSimdCountedLoop _ _ _ (MCase _ a _ _)
+           , MSimdCountedLoop _ _ _ (MCase _ b _ _)) -> binderIdent a /= binderIdent b
+      _ -> False
+    localUses (MSimdCountedLoop _ i _ (MCase (MVar v) b _
+        [MstgAlt _ [] (MVar result)])) = v == binderIdent i && result == binderIdent b
+    localUses _ = False
