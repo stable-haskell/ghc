@@ -720,8 +720,14 @@ public final class PerfRtsCoreEvalB3Check {
   }
 
   private static Scheduler timerScheduler(TimerService[] out) {
+    return timerScheduler(out, new ArrayList<>());
+  }
+
+  // The production scheduler deliberately discards trace entries. Observe
+  // the timer service directly so fire assertions still check real events.
+  private static Scheduler timerScheduler(TimerService[] out, List<String> events) {
     Scheduler s = new Scheduler(1);
-    TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, s.trace);
+    TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, events);
     s.attachTimers(ts);
     out[0] = ts;
     return s;
@@ -730,7 +736,8 @@ public final class PerfRtsCoreEvalB3Check {
   /** (+): the ceiling map parks with the exact virtual deadline. */
   private static void posDelayNumeric() {
     TimerService[] box = new TimerService[1];
-    Scheduler s = timerScheduler(box);
+    List<String> events = new ArrayList<>();
+    Scheduler s = timerScheduler(box, events);
     try {
       TimerService ts = box[0];
       Fiber f = s.newFiber(0);
@@ -741,6 +748,11 @@ public final class PerfRtsCoreEvalB3Check {
       check("b3-pos-delay-block",
           st == Abi.BLOCK && f.state == FiberState.BLOCKED);
       check("b3-pos-delay-deadline", gotMs == 2L);
+      ts.advanceVirtual(1);
+      check("b3-neg-delay-no-early-fire",
+          !events.contains("timer-fire") && f.state == FiberState.BLOCKED);
+      ts.advanceVirtual(1);
+      check("b3-pos-delay-fire-at-deadline", events.contains("timer-fire"));
       Fiber z = s.newFiber(0);
       z.next = ContinueResume.frame();
       long now0 = ts.now();
@@ -755,7 +767,8 @@ public final class PerfRtsCoreEvalB3Check {
   /** (+): a zero delay parks, fires at now, and resumes to DONE. */
   private static void posDelayResume() {
     TimerService[] box = new TimerService[1];
-    Scheduler s = timerScheduler(box);
+    List<String> events = new ArrayList<>();
+    Scheduler s = timerScheduler(box, events);
     try {
       TimerService ts = box[0];
       Fiber f = s.newFiber(0);
@@ -763,7 +776,10 @@ public final class PerfRtsCoreEvalB3Check {
       int st = Delay.delayUs(f, 0L);
       check("b3-pos-delay-zero-block", st == Abi.BLOCK);
       ts.advanceVirtual(0);
-      check("b3-pos-delay-zero-fire", s.trace.contains("timer-fire"));
+      check("b3-pos-delay-zero-fire", events.contains("timer-fire"));
+      ts.advanceVirtual(0);
+      check("b3-neg-delay-no-double-fire",
+          java.util.Collections.frequency(events, "timer-fire") == 1);
       s.caps.get(0).drainInbox();
       int guard = 10;
       while (f.state != FiberState.DONE && guard-- > 0) {
