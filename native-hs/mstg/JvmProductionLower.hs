@@ -9236,8 +9236,11 @@ lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
       Just spec -> lowerWideMulAdd ctx env refTransfer res spec
       Nothing -> lowerRefCaseOrdinary ctx env refTransfer scrut binder
                    dataAlts defBody res
-    _ -> lowerRefCaseOrdinary ctx env refTransfer scrut binder
-           dataAlts defBody res
+    _ -> let slow = lowerRefCaseOrdinary ctx env refTransfer scrut binder
+                       dataAlts defBody res
+         in case guardedDivision ctx env scrut binder dataAlts defBody res slow of
+              Just trial -> trial
+              Nothing -> slow
 
 lowerRefCaseOrdinary :: MCtx -> LEnv -> GenM [COp] -> MstgExpr -> MstgBinder
             -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
@@ -29973,24 +29976,106 @@ lowerIntegerBinaryTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> 
 lowerIntegerBinaryTail ctx env callee args res =
   case integerFastPlan ctx env callee args res of
     Nothing -> lowerAppTailGeneral ctx env callee args res
-    Just (opcode, isIx, ipIx, inIx, aArg, bArg) -> do
-      aSlot <- freshSlot SRef
-      bSlot <- freshSlot SRef
-      outSlot <- freshSlot SRef
-      lSlow <- freshLabel "intslow"
-      aOps <- lowerRArg ctx env aArg
-      bOps <- lowerRArg ctx env bArg
-      slowOps <- lowerAppTailGeneral ctx env callee args res
-      let call =
-            [ CLoadRef 1, CPushInt opcode, CLoadRef aSlot, CLoadRef bSlot ]
-            ++ loadCons ctx isIx ++ loadCons ctx ipIx ++ loadCons ctx inIx
-            ++ [ CInvokeStatic "ghcjvm/rts/IntegerFastOps" "evalBinaryOrNull"
-                   "(Lghcjvm/rts/Fiber;ILjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Lghcjvm/rts/Con;"
-               , CStoreRef outSlot, CLoadRef outSlot, CIfNull lSlow ]
-      pure (aOps ++ [CStoreRef aSlot] ++ bOps ++ [CStoreRef bSlot]
-        ++ integerTrialGate lSlow ++ call ++ integerTrialHit
-        ++ deliverR [CLoadRef outSlot]
-        ++ [CLabel lSlow] ++ slowOps)
+    Just plan -> emitIntegerTrial ctx env plan integerTrialGate
+      (\slot -> pure (deliverR [CLoadRef slot]))
+      (lowerAppTailGeneral ctx env callee args res)
+
+-- Both the ordinary binary call and the guarded case use the same ABI.
+-- See Note [Division after a zero test].
+emitIntegerTrial :: MCtx -> LEnv -> (Int, Int, Int, Int, MstgArg, MstgArg)
+                 -> (String -> [COp]) -> (Int -> GenM [COp]) -> GenM [COp] -> GenM [COp]
+emitIntegerTrial ctx env (opcode, isIx, ipIx, inIx, aArg, bArg) gate onHit onMiss = do
+  aSlot <- freshSlot SRef
+  bSlot <- freshSlot SRef
+  outSlot <- freshSlot SRef
+  lSlow <- freshLabel "intslow"
+  aOps <- lowerRArg ctx env aArg
+  bOps <- lowerRArg ctx env bArg
+  hitOps <- onHit outSlot
+  slowOps <- onMiss
+  let call =
+        [ CLoadRef 1, CPushInt opcode, CLoadRef aSlot, CLoadRef bSlot ]
+        ++ loadCons ctx isIx ++ loadCons ctx ipIx ++ loadCons ctx inIx
+        ++ [ CInvokeStatic "ghcjvm/rts/IntegerFastOps" "evalBinaryOrNull"
+               "(Lghcjvm/rts/Fiber;ILjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Lghcjvm/rts/Con;"
+           , CStoreRef outSlot, CLoadRef outSlot, CIfNull lSlow ]
+  pure (aOps ++ [CStoreRef aSlot] ++ bOps ++ [CStoreRef bSlot]
+    ++ gate lSlow ++ call ++ integerTrialHit
+    ++ hitOps
+    ++ [CLabel lSlow] ++ slowOps)
+
+-- Note [Division after a zero test]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A checked Integer division can split on the divisor and call the same
+-- worker in all three nonzero arms. Try that worker before entering the
+-- divisor. Its exact-Info trial only reads evaluated operands and declines
+-- zero, so the original case still determines demand and exception order.
+-- See Note [Integer fast calls]. The ordinary case is emitted in full.
+--
+-- Accept only an immediate return or the same tail call passing the
+-- result at the same position. Comparing the remaining arguments and
+-- callee verbatim avoids alpha-renaming under nested binders. No operand
+-- or shared continuation may depend on a binder lost by skipping the case.
+-- Leave a unit of fuel after a hit for the transfer into the continuation.
+guardedDivision :: MCtx -> LEnv -> MstgExpr -> MstgBinder
+                -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
+                -> ResShape -> GenM [COp] -> Maybe (GenM [COp])
+guardedDivision ctx env (MVar divisor) whole arms Nothing res slow = do
+  guard (hasRep "lifted" whole)
+  guard (length arms == 3 && Set.fromList [con | (con, _, _) <- arms]
+         == Set.fromList [showIsIdent, showIpIdent, showInIdent])
+  parsed <- mapM arm arms
+  ((worker, dividend, k), result, body, _) : rest <- pure parsed
+  guard (all (\(sig, _, _, _) -> sig == (worker, dividend, k)) rest)
+  let lost = locKey (binderIdent whole) : concat [ks | (_, _, _, ks) <- parsed]
+      keys = map locKey [worker, dividend, divisor] ++ lost
+      visible i = notElem (locKey i) lost
+               && (not (isLocalIdent i) || elem (locKey i) (map fst (leLocs env)))
+  guard (Set.size (Set.fromList keys) == length keys)
+  case k of
+    Nothing -> pure ()
+    Just (fun, pre, post) ->
+      guard (all visible (Set.toList (freeVarsExprSet (MApp fun (pre ++ post)))))
+  let args = [MVarArg dividend, MVarArg divisor]
+  plan@(opcode, _, _, _, _, _) <- integerFastPlanFor ctx env worker args ResR
+      (integerBinaryFastOp worker) ResR (Just ["lifted"]) (pairSpeculativeOk ctx env)
+  guard (elem opcode [6, 7, 8, 9])
+  let onHit slot = lowerTail ctx (extendEnvBinders [(result, LRJava slot)] env) body res
+      trial = emitIntegerTrial ctx env plan integerTrialGate2 onHit slow
+  pure (GenM (\st ->
+    if not (gsCarryFuse st) then runGenM slow st
+    else case runGenM trial st of
+      Left _ -> runGenM slow st
+      Right (ops, st') -> Right (ops, st' {gsCarryFired = True})))
+  where
+    hasRep rep b = isLocalIdent (binderIdent b) && map repSpelling (binderReps b) == [rep]
+    integerTy = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Bignum.Integer")
+                  "t" "Integer" Nothing Nothing
+    arm (con, [field], rhs) = do
+      (inner, extra) <- if con == showIsIdent
+        then case rhs of
+          MCase (MVar v) wild (MPrimAlt (MstgRep "int")) alts
+            | hasRep "int" field && hasRep "int" wild && v == binderIdent field
+            , length alts == 2
+            , [_] <- [() | MstgAlt (MLitAlt (NumberLit "int" "0")) [] _ <- alts]
+            , [e] <- [x | MstgAlt MDefaultAlt [] x <- alts]
+            -> Just (e, [locKey (binderIdent wild)])
+          _ -> Nothing
+        else do
+          guard (hasRep "unlifted" field)
+          pure (rhs, [])
+      MCase (MApp op [MVarArg x, MVarArg y]) r (MAlgAlt ty)
+        [MstgAlt MDefaultAlt [] next] <- pure inner
+      guard (y == binderIdent whole && ty == integerTy && hasRep "lifted" r)
+      kont <- case next of
+        MVar v | v == binderIdent r -> Just Nothing
+        MApp fun as
+          | (pre, _ : post) <- break (== MVarArg (binderIdent r)) as
+          -> Just (Just (fun, pre, post))
+        _ -> Nothing
+      pure ((op, x, kont), r, next, map (locKey . binderIdent) [field, r] ++ extra)
+    arm _ = Nothing
+guardedDivision _ _ _ _ _ _ _ _ = Nothing
 
 -- Note [Scalar IS elimination]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

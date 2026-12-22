@@ -98,6 +98,30 @@ main = do
   print (quotChain n s acc)
 """
 
+GUARDED_SRC = """{-# LANGUAGE BangPatterns #-}
+module Main where
+import Control.Exception (ArithException (DivideByZero), evaluate, try)
+import System.Environment (getArgs)
+
+{-# NOINLINE reduce #-}
+reduce :: Integer -> Integer -> Int -> Integer
+reduce x divisor rounds = go 0 0
+  where
+    go !acc r
+      | r >= rounds = acc
+      | otherwise = go (mod (acc + x) divisor) (r + 1)
+
+main :: IO ()
+main = do
+  [xs, ds, ns] <- getArgs
+  result <- try (evaluate (reduce (read xs) (read ds) (read ns)))
+  case result of
+    Left DivideByZero -> putStrLn "DivideByZero"
+    Left e -> error (show e)
+    Right value -> print value
+"""
+
+
 def posi_relative():
     if platform.system() == "Darwin":
         return "native/darwin64/libposixsignal.dylib"
@@ -243,6 +267,53 @@ class ScalarIntegerChainFuelCarrierTriad(InstalledCompilerFixture):
             self.assertNotEqual(r.returncode, 0, f"{java}: quot-by-0 ran")
             self.assertEqual(r.stdout, b"", f"{java}: quot-by-0 printed")
         self.assertNotEqual(self._run_native(land, "7", "0", "10").returncode, 0)
+
+
+    def test_regression_guarded_division_before_split(self):
+        # Per-arm binary trials guard fuel > 0. The shared trial must
+        # leave fuel for its continuation, so inspect the gate attached
+        # to the resolved binary call rather than counting opcodes.
+        jar, land = self._jar("guarded", GUARDED_SRC)
+        lines = self._main_lines(jar, land)
+        calls = []
+        gate = None
+        for i, line in enumerate(lines):
+            if line.startswith("Code:"):
+                gate = None
+            if "getfield" in line and "Fiber.fuel:J" in line:
+                gate = i
+            if ("invokestatic" in line
+                    and "ghcjvm/rts/IntegerFastOps.evalBinaryOrNull:" in line
+                    and gate is not None):
+                window = lines[gate:i]
+                if (len(window) >= 4 and "long 1l" in window[1]
+                        and "lcmp" in window[2] and "ifle" in window[3]
+                        and any("JvmDirectSupport.pureRecMustBail" in w for w in window)):
+                    calls.append(line)
+                gate = None
+        self.assertTrue(calls, "no guarded binary trial before the divisor split")
+
+    def test_positive_guarded_continuation_and_fuel(self):
+        rows = []
+        for x, d in ((-101, 13), (101, -13), (0, -13),
+                     (MIN_INT, -1), (2**121 + 7, 2**70 - 1),
+                     (-(2**210 + 7), 2**133 - 5)):
+            rows.append(((str(x), str(d), "7"), (7 * x) % d))
+        jar, _ = self._check("guarded", GUARDED_SRC, rows)
+        argv, expected = rows[0]
+        for java in self.vms:
+            for fuel in (1, 2):
+                r = self._run_fuel(java, jar, fuel, *argv)
+                self.assertEqual((r.returncode, r.stdout, r.stderr),
+                                 (0, f"{expected}\n".encode(), b""),
+                                 f"fuel={fuel} {java}")
+
+    def test_negative_guarded_zero_and_lazy_arguments(self):
+        self._check("guarded", GUARDED_SRC, [
+            (("7", "0", "1"), "DivideByZero"),
+            (("bad", "bad", "0"), 0),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
