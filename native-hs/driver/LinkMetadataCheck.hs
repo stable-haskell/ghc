@@ -566,6 +566,97 @@ notDupShaped m =
   length (manifestBindings m) == 2
     && not (hasDuplicateBindings (manifestBindings m))
 
+-- | Canonical-flag triad for the structural (no-rebuild) checked
+-- decoder: @checkChecked@ independently requires the flag to equal
+-- @encodeManifest m == input@, so these vectors pin the flag to the
+-- canonical encoder on every normalisation path. Regression: an
+-- identical duplicate constructor row is the one lossy decode step
+-- (flag @False@ even beside a @dead_end@ promotion); positives: the
+-- @dead_end@\/@forwarded@ promotions and absent\/empty @bytes@
+-- re-encode verbatim (flag @True@); negatives below pin the exact
+-- refusal when a marker or extra field is out of place.
+canonFlagIdent :: String
+canonFlagIdent = mkIdent "binding" "u" "M" "s" "v"
+
+deadEndCafBytes :: String
+deadEndCafBytes =
+  mkDoc "u" "M"
+    ("{\"dead_end\":true,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"caf\",\"label\":3,\"refs\":[]}")
+    "" "" ""
+
+forwardedBytes :: String
+forwardedBytes =
+  mkDoc "u" "M"
+    ("{\"arg_reps\":[\"lifted\"],\"arity\":2,\"forwarded\":true,\"id\":" ++ canonFlagIdent
+      ++ ",\"kind\":\"function\",\"label\":5,\"refs\":[]}")
+    "" "" ""
+
+addrNoBytes :: String
+addrNoBytes =
+  mkDoc "u" "M"
+    ("{\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"addr\",\"refs\":[]}") "" "" ""
+
+addrEmptyBytes :: String
+addrEmptyBytes =
+  mkDoc "u" "M"
+    ("{\"bytes\":\"\",\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"addr\",\"refs\":[]}") "" "" ""
+
+plainCafBytes :: String
+plainCafBytes =
+  mkDoc "u" "M"
+    ("{\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"caf\",\"refs\":[]}") "" "" ""
+
+deadEndDupCtorBytes :: String
+deadEndDupCtorBytes =
+  mkDoc "u" "M"
+    ("{\"dead_end\":true,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"caf\",\"label\":3,\"refs\":[]}")
+    (ctor ++ "," ++ ctor) "" ""
+
+singleKindShaped :: BindingKind -> Manifest -> Bool
+singleKindShaped expected m =
+  case manifestBindings m of
+    [b] -> bindingKind b == expected
+    _ -> False
+
+addrBytesShaped :: Maybe String -> Manifest -> Bool
+addrBytesShaped expected m =
+  case manifestBindings m of
+    [b] -> bindingKind b == KindAddr && bindingBytes b == expected
+    _ -> False
+
+deadEndDupCtorShaped :: Manifest -> Bool
+deadEndDupCtorShaped m =
+  singleKindShaped KindBottomCaf m && length (manifestConstructors m) == 1
+
+canonFlagRefuses :: [(String, String, String)]
+canonFlagRefuses =
+  [ ("checked-dead-end-on-function"
+    , mkDoc "u" "M" ("{\"dead_end\":true,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"function\",\"refs\":[]}") "" "" ""
+    , "binding: unknown key \"dead_end\"")
+  , ("checked-dead-end-false"
+    , mkDoc "u" "M" ("{\"dead_end\":false,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"caf\",\"label\":3,\"refs\":[]}") "" "" ""
+    , "binding: \"dead_end\" must be true when present")
+  , ("checked-dead-end-no-label"
+    , mkDoc "u" "M" ("{\"dead_end\":true,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"caf\",\"refs\":[]}") "" "" ""
+    , "binding: \"dead_end\" requires \"label\"")
+  , ("checked-forwarded-with-result"
+    , mkDoc "u" "M" ("{\"arg_reps\":[\"lifted\"],\"arity\":1,\"forwarded\":true,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"function\",\"label\":5,\"refs\":[],\"result_reps\":[\"lifted\"]}") "" "" ""
+    , "binding: forwarded forbids result_reps")
+  , ("checked-forwarded-false"
+    , mkDoc "u" "M" ("{\"forwarded\":false,\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"function\",\"refs\":[]}") "" "" ""
+    , "binding: \"forwarded\" must be true when present")
+  , ("checked-bytes-on-function"
+    , mkDoc "u" "M" ("{\"bytes\":\"00\",\"id\":" ++ canonFlagIdent ++ ",\"kind\":\"function\",\"refs\":[]}") "" "" ""
+    , "binding: unknown key \"bytes\"")
+  , ("checked-ctor-conflict-reps"
+    , mkDoc "u" "M" "" (ctor ++ "," ++ ctorReps2) "" ""
+    , "constructor " ++ mkIdent "constructor" "u" "M" "K" "d" ++ " is described two different ways")
+  ]
+  where
+    ctorReps2 =
+      "{\"field_reps\":[\"word\"],\"id\":"
+        ++ mkIdent "constructor" "u" "M" "K" "d" ++ ",\"tag\":1}"
+
 -- | Name spliced with a raw JSON escape (malformed vectors keep the
 -- exact bytes @mkIdent@ inserts between the quotes).
 escapeNameDoc :: String -> String
@@ -698,6 +789,12 @@ runChecked = do
       , checkChecked "checked-long-plain-name" longPlainBytes True longPlainShaped
       , checkChecked "checked-long-mixed-escape-name" longMixedBytes True longMixedShaped
       , checkChecked "checked-ctor-dup-merge" ctorDupBytes False (\m -> length (manifestConstructors m) == 1)
+      , checkChecked "checked-dead-end-caf" deadEndCafBytes True (singleKindShaped KindBottomCaf)
+      , checkChecked "checked-forwarded-function" forwardedBytes True (singleKindShaped KindForwardFunction)
+      , checkChecked "checked-addr-no-bytes" addrNoBytes True (addrBytesShaped Nothing)
+      , checkChecked "checked-addr-empty-bytes" addrEmptyBytes True (addrBytesShaped (Just ""))
+      , checkChecked "checked-plain-caf" plainCafBytes True (singleKindShaped KindCaf)
+      , checkChecked "checked-dead-end-dup-ctor" deadEndDupCtorBytes False deadEndDupCtorShaped
       ]
         ++ map (\(label, doc) -> checkChecked label doc True notDupShaped) advDocs
     checkedRefuses =
@@ -709,6 +806,7 @@ runChecked = do
            ]
         ++ map (\(label, doc, err) -> checkCheckedExactError label doc err) coldDupDocs
         ++ map (\(label, doc, err) -> checkCheckedExactError label doc err) plainRunExactRefuses
+        ++ map (\(label, doc, err) -> checkCheckedExactError label doc err) canonFlagRefuses
 
 -- ------------------------------------------------------------ driver
 

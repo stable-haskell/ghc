@@ -79,7 +79,7 @@ module LinkMetadata
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
-import Data.List (sortOn, stripPrefix)
+import Data.List (sortBy, sortOn, stripPrefix)
 import Data.Word (Word8)
 
 -- ------------------------------------------------------------ constants
@@ -682,11 +682,52 @@ required what kvs key =
     Just v -> Right v
     Nothing -> Left (what ++ ": missing required key \"" ++ key ++ "\"")
 
+-- | First unknown key in list order, scanning without building the
+-- filtered list the batch form allocated per object.
 forbidUnknown :: String -> [String] -> [(String, JVal)] -> Either String ()
-forbidUnknown what allowed kvs =
-  case filter (\(k, _) -> not (elem k allowed)) kvs of
-    ((k, _) : _) -> Left (what ++ ": unknown key \"" ++ k ++ "\"")
-    [] -> Right ()
+forbidUnknown what allowed = go
+  where
+    go [] = Right ()
+    go ((k, _) : rest)
+      | k `elem` allowed = go rest
+      | otherwise = Left (what ++ ": unknown key \"" ++ k ++ "\"")
+
+-- | One-pass field slots (see Note [Single-pass field slots]): the
+-- slot helpers below take the extracted @Maybe JVal@ in place of a
+-- repeated 'lookup', with identical diagnostics.
+requiredSlot :: String -> Maybe JVal -> String -> Either String JVal
+requiredSlot what Nothing key =
+  Left (what ++ ": missing required key \"" ++ key ++ "\"")
+requiredSlot _ (Just v) _ = Right v
+
+reqTextSlot :: String -> Maybe JVal -> String -> Either String String
+reqTextSlot what mv key = do
+  v <- requiredSlot what mv key
+  s <- asStr (what ++ " \"" ++ key ++ "\"") v
+  if null s
+    then Left (what ++ ": \"" ++ key ++ "\" must be a non-empty string")
+    else Right s
+
+optNumSlot :: String -> Maybe JVal -> String -> Either String (Maybe Int)
+optNumSlot _ Nothing _ = Right Nothing
+optNumSlot what (Just v) key =
+  fmap Just (asNum (what ++ " \"" ++ key ++ "\"") v)
+
+optTextSlot :: String -> Maybe JVal -> String -> Either String (Maybe String)
+optTextSlot _ Nothing _ = Right Nothing
+optTextSlot what (Just v) key =
+  fmap Just (asStr (what ++ " \"" ++ key ++ "\"") v)
+
+stringsVal :: String -> String -> JVal -> Either String [String]
+stringsVal what key v = do
+  xs <- asArr (what ++ " \"" ++ key ++ "\"") v
+  mapM (asStr (what ++ " \"" ++ key ++ " element\"")) xs
+
+-- | First occurrence wins, exactly as 'lookup' reads a duplicated
+-- (programmatically built) object; parsed objects have unique keys.
+setSlot :: Maybe a -> a -> Maybe a
+setSlot (Just old) _ = Just old
+setSlot Nothing v = Just v
 
 -- | Required non-empty string field.
 reqText :: String -> [(String, JVal)] -> String -> Either String String
@@ -701,18 +742,6 @@ reqNum :: String -> [(String, JVal)] -> String -> Either String Int
 reqNum what kvs key = do
   v <- required what kvs key
   asNum (what ++ " \"" ++ key ++ "\"") v
-
-optNum :: String -> [(String, JVal)] -> String -> Either String (Maybe Int)
-optNum what kvs key =
-  case lookup key kvs of
-    Nothing -> Right Nothing
-    Just v -> fmap Just (asNum (what ++ " \"" ++ key ++ "\"") v)
-
-optText :: String -> [(String, JVal)] -> String -> Either String (Maybe String)
-optText what kvs key =
-  case lookup key kvs of
-    Nothing -> Right Nothing
-    Just v -> fmap Just (asStr (what ++ " \"" ++ key ++ "\"") v)
 
 reqStrings :: String -> [(String, JVal)] -> String -> Either String [String]
 reqStrings what kvs key = do
@@ -730,23 +759,58 @@ optStrings what kvs key =
 
 -- ------------------------------------------------------------ identities
 
+-- Note [Single-pass field slots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Identities and bindings are the overwhelming majority of decoded
+-- objects, and the previous decoder re-scanned their key lists once
+-- per field ('lookup' per field plus a filtered unknown-key scan).
+-- 'identSlots' and 'bindingSlots' instead walk the key list once,
+-- filling one slot per recognised key (first occurrence wins, as
+-- 'lookup' reads) and, for identities, the first unknown key. No
+-- type checks happen during extraction: the decoders below run the
+-- checks in exactly their previous order over the slots, so every
+-- diagnostic and its precedence are unchanged. Parsed keys are
+-- already canonical-sorted, so the walk also visits fields in the
+-- order the encoder emits them.
+identSlots
+  :: [(String, JVal)]
+  -> ( Maybe String, Maybe JVal, Maybe JVal, Maybe JVal
+     , Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal )
+identSlots = go Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+  where
+    go unk ent unt modV nameV nsV ordV parentV []
+      = (unk, ent, unt, modV, nameV, nsV, ordV, parentV)
+    go unk ent unt modV nameV nsV ordV parentV ((k, v) : rest) =
+      case k of
+        "entity" -> go unk (setSlot ent v) unt modV nameV nsV ordV parentV rest
+        "unit" -> go unk ent (setSlot unt v) modV nameV nsV ordV parentV rest
+        "module" -> go unk ent unt (setSlot modV v) nameV nsV ordV parentV rest
+        "name" -> go unk ent unt modV (setSlot nameV v) nsV ordV parentV rest
+        "ns" -> go unk ent unt modV nameV (setSlot nsV v) ordV parentV rest
+        "ord" -> go unk ent unt modV nameV nsV (setSlot ordV v) parentV rest
+        "parent" -> go unk ent unt modV nameV nsV ordV (setSlot parentV v) rest
+        _ -> go (setSlot unk k) ent unt modV nameV nsV ordV parentV rest
+
 decodeIdentity :: JVal -> Either String Identity
 decodeIdentity val = do
   kvs <- asObj "identity" val
-  forbidUnknown "identity" ["entity", "module", "name", "ns", "unit", "ord", "parent"] kvs
-  entity <- reqText "identity" kvs "entity"
+  let (unk, entityV, unitV, modV, nameV, nsV, ordV, parentV) = identSlots kvs
+  case unk of
+    Just k -> Left ("identity: unknown key \"" ++ k ++ "\"")
+    Nothing -> Right ()
+  entity <- reqTextSlot "identity" entityV "entity"
   case entity of
     "binding" -> Right ()
     "constructor" -> Right ()
     _ -> Left ("identity: unknown entity \"" ++ entity ++ "\"")
-  unitName <- reqText "identity" kvs "unit"
-  modName <- reqText "identity" kvs "module"
-  name <- reqText "identity" kvs "name"
-  ns <- reqText "identity" kvs "ns"
-  ordVal <- optNum "identity" kvs "ord"
+  unitName <- reqTextSlot "identity" unitV "unit"
+  modName <- reqTextSlot "identity" modV "module"
+  name <- reqTextSlot "identity" nameV "name"
+  ns <- reqTextSlot "identity" nsV "ns"
+  ordVal <- optNumSlot "identity" ordV "ord"
   -- @parent@ is any string when present (empty admitted), exactly as
   -- @Reader.ident@ reads it with @Json.str@ (no non-empty check there).
-  parentVal <- optText "identity" kvs "parent"
+  parentVal <- optTextSlot "identity" parentV "parent"
   Right (Identity entity unitName modName name ns ordVal parentVal)
 
 identityToJVal :: Identity -> JVal
@@ -825,12 +889,18 @@ bindingKeys kind =
         KindRefused -> ["refusal"]
 
 -- | Even-length hexadecimal, mirroring @HexFormat@ writer output. Empty
--- is admitted (an empty @Addr#@ renders as @""@).
+-- is admitted (an empty @Addr#@ renders as @""@). One pass carries
+-- the parity instead of re-walking for @all@ then @length@.
 checkHexBytes :: String -> Either String String
 checkHexBytes bytesStr =
-  if all isHexDigit bytesStr && even (length bytesStr)
+  if go bytesStr False
     then Right bytesStr
     else Left "binding: \"bytes\" must be even-length hexadecimal"
+  where
+    go [] !odd = not odd
+    go (c : cs) !odd
+      | isHexDigit c = go cs (not odd)
+      | otherwise = False
 
 -- | Strict metadata for a @forwarded@:true @function@ binding: numeric
 -- nonnegative @label@ present, positive logical @arity@ covering every
@@ -839,14 +909,14 @@ checkHexBytes bytesStr =
 -- Conflicting extras (@dead_end@, @bytes@, @refusal@) never reach here:
 -- they are not admitted @function@ keys and fail as unknown keys.
 checkForwarded :: Maybe Int -> Maybe Int -> Maybe [String]
-               -> [(String, JVal)] -> Either String BindingKind
-checkForwarded labelVal arityVal argRepsVal kvs =
+               -> Bool -> Either String BindingKind
+checkForwarded labelVal arityVal argRepsVal hasResultReps =
   case (labelVal, arityVal, argRepsVal) of
     (Just label, Just arity, Just reps)
       | label < 0 -> invalid "requires a nonnegative label"
       | arity <= 0 -> invalid "requires a positive logical arity"
       | arity < length reps -> invalid "arity below the physical argument count"
-      | Just _ <- lookup "result_reps" kvs -> invalid "forbids result_reps"
+      | hasResultReps -> invalid "forbids result_reps"
       | not (all (`elem` physicalReps) reps) -> invalid "unknown physical argument representation"
       | otherwise -> Right KindForwardFunction
     _ -> invalid "requires label, arity and arg_reps"
@@ -871,15 +941,46 @@ bindingIdentity modName unitName val = do
       !m = share modName (identModule ident)
   pure $! ident { identUnit = u, identModule = m }
 
+-- | Binding field slots (see Note [Single-pass field slots]). Keys
+-- outside this set are not recorded here: the kind-dependent
+-- unknown-key scan in 'decodeBinding' still reads the original key
+-- list at its original point in the check order.
+bindingSlots
+  :: [(String, JVal)]
+  -> ( Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal
+     , Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal, Maybe JVal
+     , Maybe JVal )
+bindingSlots =
+  go Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+  where
+    go idV refsV kindV labelV arityV argV resultV bytesV refusalV deadV fwdV [] =
+      (idV, refsV, kindV, labelV, arityV, argV, resultV, bytesV, refusalV, deadV, fwdV)
+    go idV refsV kindV labelV arityV argV resultV bytesV refusalV deadV fwdV ((k, v) : rest) =
+      case k of
+        "id" -> go (setSlot idV v) refsV kindV labelV arityV argV resultV bytesV refusalV deadV fwdV rest
+        "refs" -> go idV (setSlot refsV v) kindV labelV arityV argV resultV bytesV refusalV deadV fwdV rest
+        "kind" -> go idV refsV (setSlot kindV v) labelV arityV argV resultV bytesV refusalV deadV fwdV rest
+        "label" -> go idV refsV kindV (setSlot labelV v) arityV argV resultV bytesV refusalV deadV fwdV rest
+        "arity" -> go idV refsV kindV labelV (setSlot arityV v) argV resultV bytesV refusalV deadV fwdV rest
+        "arg_reps" -> go idV refsV kindV labelV arityV (setSlot argV v) resultV bytesV refusalV deadV fwdV rest
+        "result_reps" -> go idV refsV kindV labelV arityV argV (setSlot resultV v) bytesV refusalV deadV fwdV rest
+        "bytes" -> go idV refsV kindV labelV arityV argV resultV (setSlot bytesV v) refusalV deadV fwdV rest
+        "refusal" -> go idV refsV kindV labelV arityV argV resultV bytesV (setSlot refusalV v) deadV fwdV rest
+        "dead_end" -> go idV refsV kindV labelV arityV argV resultV bytesV refusalV (setSlot deadV v) fwdV rest
+        "forwarded" -> go idV refsV kindV labelV arityV argV resultV bytesV refusalV deadV (setSlot fwdV v) rest
+        _ -> go idV refsV kindV labelV arityV argV resultV bytesV refusalV deadV fwdV rest
+
 decodeBinding :: String -> String -> JVal -> Either String Binding
 decodeBinding modName docUnit val = do
   kvs <- asObj "binding" val
-  identVal <- required "binding" kvs "id"
+  let (identV, refsV, kindV, labelV, arityV, argV, resultV, bytesV
+        , refusalV, deadV, fwdV) = bindingSlots kvs
+  identVal <- requiredSlot "binding" identV "id"
   ident <- bindingIdentity modName docUnit identVal
-  refsVal <- required "binding" kvs "refs"
+  refsVal <- requiredSlot "binding" refsV "refs"
   refsList <- asArr "binding \"refs\"" refsVal
   refs <- mapM (bindingIdentity modName docUnit) refsList
-  kindStr <- reqText "binding" kvs "kind"
+  kindStr <- reqTextSlot "binding" kindV "kind"
   kind <- decodeBindingKind kindStr
   if identModule ident == modName || isRootMain docUnit ident
     then Right ()
@@ -887,12 +988,18 @@ decodeBinding modName docUnit val = do
       ++ " is declared in module " ++ modName
       ++ " but names module " ++ identModule ident)
   forbidUnknown "binding" (bindingKeys kind) kvs
-  labelVal <- optNum "binding" kvs "label"
-  arityVal <- optNum "binding" kvs "arity"
-  argRepsVal <- optStrings "binding" kvs "arg_reps"
-  resultRepsVal <- optStrings "binding" kvs "result_reps"
-  bytesVal <- optText "binding" kvs "bytes"
-  refusalVal <- optText "binding" kvs "refusal"
+  labelVal <- optNumSlot "binding" labelV "label"
+  arityVal <- optNumSlot "binding" arityV "arity"
+  argRepsVal <-
+    case argV of
+      Nothing -> Right Nothing
+      Just raw -> fmap Just (stringsVal "binding" "arg_reps" raw)
+  resultRepsVal <-
+    case resultV of
+      Nothing -> Right Nothing
+      Just raw -> fmap Just (stringsVal "binding" "result_reps" raw)
+  bytesVal <- optTextSlot "binding" bytesV "bytes"
+  refusalVal <- optTextSlot "binding" refusalV "refusal"
   bytesChecked <-
     case (kind, bytesVal) of
       (KindAddr, Just raw) -> fmap Just (checkHexBytes raw)
@@ -904,7 +1011,7 @@ decodeBinding modName docUnit val = do
   -- legacy @caf@ ('KindCaf') unchanged. Duplicate keys never reach
   -- here: the canonical parser refuses them.
   deadKind <-
-    case lookup "dead_end" kvs of
+    case deadV of
       Nothing -> Right kind
       Just rawDead -> do
         flag <- asBool "binding \"dead_end\"" rawDead
@@ -918,14 +1025,16 @@ decodeBinding modName docUnit val = do
   -- Only function definitions admit a forwarding marker. A chain
   -- may have only void formals, leaving no physical arguments.
   fwdKind <-
-    case lookup "forwarded" kvs of
+    case fwdV of
       Nothing -> Right deadKind
       Just rawFwd -> do
         flag <- asBool "binding \"forwarded\"" rawFwd
         if not flag
           then Left "binding: \"forwarded\" must be true when present"
           else case deadKind of
-                 KindFunction -> checkForwarded labelVal arityVal argRepsVal kvs
+                 KindFunction ->
+                   checkForwarded labelVal arityVal argRepsVal
+                     (case resultV of Just _ -> True; Nothing -> False)
                  _ -> Left "binding: \"forwarded\" is only permitted on \"function\""
   Right
     Binding
@@ -971,23 +1080,29 @@ decodeConstructor val = do
   Right (Constructor ident tagVal repsVal)
 
 -- | Identical duplicate constructors merge (first wins); a conflicting
--- tag or rep list is refused, mirroring the @Linker@.
+-- tag or rep list is refused, mirroring the @Linker@. Also reports
+-- whether any row was merged away: that is exactly the encoder's
+-- only lossy step over a successfully decoded manifest, hence the
+-- canonical-flag contribution (see Note [Canonical flag without
+-- rebuild]).
 --
--- B3: each identity key is rendered once and carried alongside its
--- row, instead of re-rendering every accumulated key per incoming
--- row. Decisions, first-wins order and refusal text are unchanged.
-mergeConstructors :: [Constructor] -> Either String [Constructor]
-mergeConstructors ctors = go [] (map (\c -> (identityKey (ctorId c), c)) ctors)
+-- Rows are keyed by the 'Identity' itself, not by its rendered
+-- 'identityKey' string: rendered-key equality and identity equality
+-- coincide (rendering is injective), and comparing identities
+-- field-wise avoids one canonical rendering per constructor row.
+-- The refusal renders the key only on the cold conflict path.
+mergeConstructors :: [Constructor] -> Either String ([Constructor], Bool)
+mergeConstructors ctors = go [] False ctors
   where
-    go acc [] = Right (reverse (map snd acc))
-    go acc ((key, c) : cs) =
-      case lookup key acc of
-        Nothing -> go ((key, c) : acc) cs
+    go acc dropped [] = Right (reverse (map snd acc), dropped)
+    go acc dropped (c : cs) =
+      case lookup (ctorId c) acc of
+        Nothing -> go ((ctorId c, c) : acc) dropped cs
         Just prior
           | ctorTag prior == ctorTag c && ctorFieldReps prior == ctorFieldReps c ->
-              go acc cs
+              go acc True cs
           | otherwise ->
-              Left ("constructor " ++ key
+              Left ("constructor " ++ identityKey (ctorId c)
                 ++ " is described two different ways")
 
 decodeStaticArg :: JVal -> Either String StaticArg
@@ -1039,11 +1154,26 @@ decodeStaticDef val = do
 -- | Check binding identities without building a JSON key per row.
 -- See Note [Duplicate binding diagnostics].
 hasDuplicateBindings :: [Binding] -> Bool
-hasDuplicateBindings = adjacent . sortOn key . map bindingId
+hasDuplicateBindings = adjacent . sortBy compareIdent . map bindingId
   where
     -- Name first keeps long shared module prefixes off the usual path.
-    key (Identity entity unitName modName name ns ordinal parent) =
-      (name, modName, ns, ordinal, parent, unitName, entity)
+    -- Field-wise comparison avoids allocating one tuple key per row;
+    -- '==' on the sorted neighbours still decides duplication over
+    -- every field, exactly as the tuple key did.
+    compareIdent a b =
+      case compare (identName a) (identName b) of
+        EQ -> case compare (identModule a) (identModule b) of
+          EQ -> case compare (identNs a) (identNs b) of
+            EQ -> case compare (identOrd a) (identOrd b) of
+              EQ -> case compare (identParent a) (identParent b) of
+                EQ -> case compare (identUnit a) (identUnit b) of
+                  EQ -> compare (identEntity a) (identEntity b)
+                  o -> o
+                o -> o
+              o -> o
+            o -> o
+          o -> o
+        o -> o
     adjacent (x : xs@(y : _)) = x == y || adjacent xs
     adjacent _ = False
 
@@ -1085,8 +1215,7 @@ decodeManifest text = parseCanonical text >>= decodeManifestValue
 decodeManifestChecked :: String -> Either String (Manifest, Bool)
 decodeManifestChecked text = do
   top <- parseCanonical text
-  m <- decodeManifestValue top
-  pure (m, matchesEncoding top (manifestToJVal m))
+  decodeManifestValueChecked top
 
 -- | 'decodeManifestChecked' over ASCII bytes without materializing
 -- the document as a 'String' first. The result is identical to
@@ -1095,34 +1224,56 @@ decodeManifestChecked text = do
 decodeManifestCheckedBytes :: ByteString -> Either String (Manifest, Bool)
 decodeManifestCheckedBytes bs = do
   top <- parseCanonicalBytes bs
-  m <- decodeManifestValue top
-  pure (m, matchesEncoding top (manifestToJVal m))
+  decodeManifestValueChecked top
 
--- Note [Checking canonical manifest encoding]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Note [Canonical flag without rebuild]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'parseCanonical' accepts a single spelling of each scalar, no
--- whitespace and exactly one strictly increasing key order. Its
--- input is already strict UTF-8 at the boot boundary. Compare the
--- parsed tree to the encoder's output before rendering either to
--- characters. Keep the encoder's stable key sort at every object.
--- The typed decoder can normalize duplicated constructor evidence
--- or elide a field. Comparing the trees still rejects these changes.
-matchesEncoding :: JVal -> JVal -> Bool
-matchesEncoding (JObj xs) (JObj ys) = fields xs (sortOnKey ys)
-  where
-    fields [] [] = True
-    fields ((k, v) : vs) ((l, w) : ws) =
-      k == l && matchesEncoding v w && fields vs ws
-    fields _ _ = False
-matchesEncoding (JArr xs) (JArr ys) = elements xs ys
-  where
-    elements [] [] = True
-    elements (v : vs) (w : ws) = matchesEncoding v w && elements vs ws
-    elements _ _ = False
-matchesEncoding x y = x == y
+-- whitespace and exactly one strictly increasing key order, so a
+-- parsed object's key list is already in encoder-canonical order.
+-- The previous checked decoders rebuilt the whole encoder tree
+-- ('manifestToJVal'), stable-sorted every rebuilt object, and
+-- compared the trees node by node -- re-traversing every string the
+-- decoder had just validated, only to learn whether decoding had
+-- normalised anything. Over a successfully decoded manifest it
+-- cannot have, apart from one step:
+--
+-- * every record decoder copies its fields verbatim into the model
+--   (identities including @ord@\/@parent@; binding extras including
+--   @bytes@ checked-but-unmodified on @addr@; import, constructor,
+--   statics-entry and static-def fields; each static-arg variant);
+-- * pinned envelope fields (@format@, @version@, @rts_abi@) are
+--   re-emitted as the very constants decoding required;
+-- * the two promotions re-emit their marker: @caf@ with
+--   @dead_end@:true (and a @label@) decodes to 'KindBottomCaf',
+--   which encodes @dead_end@:true again, and @function@ with
+--   @forwarded@:true decodes to 'KindForwardFunction', which
+--   encodes @forwarded@:true again (with @result_reps@ refused);
+-- * a field the encoder would elide or invent is refused earlier
+--   as an unknown key for its kind, or as a missing required key.
+--
+-- The single lossy step is constructor merging: identical duplicate
+-- constructor rows are dropped, so the rebuilt @constructors@
+-- array is shorter than the parsed one. Hence, for every input the
+-- decoder accepts, "rebuilt tree equals parsed tree" holds iff no
+-- constructor row was merged away, which 'mergeConstructors'
+-- already reports. 'decodeManifestValueChecked' therefore returns
+-- @not dropped@ as the canonical flag, with rejection (the 'Left'
+-- cases, in their original order) untouched. The triad in
+-- @LinkMetadataCheck@ verifies this equivalence independently
+-- through the public encoder: for every accepted vector the flag
+-- must equal @encodeManifest m == input@.
+--
+-- Rejected distinction is preserved by construction: the flag is
+-- computed only after the full validation above has accepted, in
+-- the same sequence as before, so a document that is both invalid
+-- and non-canonical still refuses with its validation diagnostic.
 
 decodeManifestValue :: JVal -> Either String Manifest
-decodeManifestValue top = do
+decodeManifestValue top = fmap fst (decodeManifestValueChecked top)
+
+decodeManifestValueChecked :: JVal -> Either String (Manifest, Bool)
+decodeManifestValueChecked top = do
   kvs <- asObj "link manifest" top
   forbidUnknown "link manifest" topKeys kvs
   formatVal <- required "link manifest" kvs "format"
@@ -1154,12 +1305,12 @@ decodeManifestValue top = do
   ctorsVal <- required "link manifest" kvs "constructors"
   ctorsList <- asArr "link manifest \"constructors\"" ctorsVal
   ctors <- mapM decodeConstructor ctorsList
-  ctorsMerged <- mergeConstructors ctors
+  (ctorsMerged, ctorDropped) <- mergeConstructors ctors
   defsVal <- required "link manifest" kvs "static_defs"
   defsList <- asArr "link manifest \"static_defs\"" defsVal
   defs <- mapM decodeStaticDef defsList
-  Right
-    Manifest
+  pure
+    ( Manifest
       { manifestUnit = unitName
       , manifestModule = modName
       , manifestClass = className
@@ -1169,6 +1320,8 @@ decodeManifestValue top = do
       , manifestConstructors = ctorsMerged
       , manifestStaticDefs = defs
       }
+    , not ctorDropped
+    )
 
 -- ------------------------------------------------------------ encoder
 
@@ -1302,7 +1455,7 @@ forwardingEvidence mf = case filter ((== KindForwardFunction) . bindingKind) (ma
       | any (maybe False (> 2147483647)) [bindingLabel b, bindingArity b] =
           Left "forwardingEvidence: label or arity out of range"
       | otherwise = do
-          _ <- checkForwarded (bindingLabel b) (bindingArity b) (bindingArgReps b) []
+          _ <- checkForwarded (bindingLabel b) (bindingArity b) (bindingArgReps b) False
           Right ()
 
 -- | One printable line per summary fact, for the CLI.
