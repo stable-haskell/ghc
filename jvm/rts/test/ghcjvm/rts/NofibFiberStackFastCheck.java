@@ -220,6 +220,42 @@ public final class NofibFiberStackFastCheck {
     return true;
   }
 
+  // Exercise both sides of the inline clearing boundary. The bytecode
+  // budget below caught the previous 274-byte switch.
+  private static void checkPopFrameRanges() throws Exception {
+    Code code = new DoneCode("pop-range");
+    for (int refs : new int[] {0, 1, 2, 3, 4, 6}) {
+      Fiber f = fiber();
+      Object root = new Object();
+      f.pushR(root);
+      f.pushW(17L);
+      for (int i = 0; i < refs; i++) {
+        f.pushR(new Object());
+      }
+      f.pushW(23L);
+      Info frame = Info.block(code, 0, Abi.FUNCTION, "pop-range", 0, 0, 1, refs);
+      f.pushInfo(frame);
+      int top = f.rsp;
+      f.popFrame(frame);
+      check("nfsf-popframe-range-" + refs, f.rsp == 1 && f.depthWords() == 1
+          && nulled(rsOf(f), 1, top) && f.popR() == root && f.popW() == 17L);
+    }
+    for (int[] counts : new int[][] {{0, -1}, {-1, 0}, {2, 0}, {0, 1}, {0, Integer.MAX_VALUE}}) {
+      Fiber f = fiber();
+      Info frame = Info.block(code, 0, Abi.FUNCTION, "bad-frame", 0, 0, counts[0], counts[1]);
+      f.pushW(42L);
+      f.pushInfo(frame);
+      boolean refused = false;
+      try {
+        f.popFrame(frame);
+      } catch (IllegalStateException expected) {
+        refused = true;
+      }
+      check("nfsf-popframe-invalid-" + counts[0] + "-" + counts[1], refused
+          && f.rsp == 1 && f.depthWords() == 1 && f.topInfo() == frame && f.popW() == 42L);
+    }
+  }
+
   private static void checkPopNulling() throws Exception {
     Fiber f = fiber();
     Object a = new Object();
@@ -650,6 +686,7 @@ public final class NofibFiberStackFastCheck {
     }
     try {
       checkPopNulling();
+      checkPopFrameRanges();
     } catch (Throwable t) {
       check("nfsf-pop-ran", false, t.toString());
     }

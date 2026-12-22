@@ -5402,35 +5402,21 @@ public final class Fiber implements Stack {
     if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
       throwPopFrameUnderflowSlow(wsp, rsp, words, refs);
     }
-    rsp--;
-    // Alpha.1 lever 1: null the Info slot and the frame ref slots in one
-    // range (identical post-state to the split stores: every popped slot
-    // null, INV-HEAP-002). Bounds are exact: the fail-closed check above
-    // proves 0 <= rsp - refs and rsp + 1 <= old rsp <= rs.length.
-    // W286-E10: the unwind hot path pops 0-3 ref slots; inline those direct
-    // stores here instead of a clearRefs call plus a range-length switch.
-    // Larger frames keep the single clearRefs fill (identical post-state).
-    int from = rsp - refs;
-    switch (refs) {
-      case 0 -> rs[rsp] = null;
-      case 1 -> {
-        rs[from] = null;
-        rs[rsp] = null;
-      }
-      case 2 -> {
-        rs[from] = null;
-        rs[from + 1] = null;
-        rs[rsp] = null;
-      }
-      case 3 -> {
-        rs[from] = null;
-        rs[from + 1] = null;
-        rs[from + 2] = null;
-        rs[rsp] = null;
-      }
-      default -> clearRefs(rs, from, rsp + 1);
+    // The Info slot and its reference payload form one contiguous
+    // range. Clear small frames inline without repeating common stores
+    // in each switch arm. Keep the return registers and older roots intact.
+    int end = rsp;
+    int from = end - 1 - refs;
+    Object[] slots = rs;
+    if (refs <= 3) {
+      slots[from] = null;
+      if (refs >= 1) slots[from + 1] = null;
+      if (refs >= 2) slots[from + 2] = null;
+      if (refs == 3) slots[from + 3] = null;
+    } else {
+      clearRefs(slots, from, end);
     }
-    rsp -= refs;
+    rsp = from;
     wsp -= words;
     // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
     if (activeThunkUpdateDepth != 0) {
