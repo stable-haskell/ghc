@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE DeriveTraversable #-}
@@ -209,30 +210,60 @@ isInvisArgPat InvisPat{} = True
 isInvisArgPat _   = False
 
 isInvisArgLPat :: forall p. (UnXRec p) => LPat p -> Bool
+#if defined(__MHS__)
+-- MicroHs cannot decompose the 'XRec p' application to infer the
+-- composition, so pin 'unXRec @p' explicitly; same meaning.
+isInvisArgLPat = isInvisArgPat . (unXRec @p :: LPat p -> Pat p)
+#else
 isInvisArgLPat = isInvisArgPat . unXRec @p
+#endif
 
 isVisArgPat :: Pat p -> Bool
 isVisArgPat = not . isInvisArgPat
 
 isVisArgLPat :: forall p. (UnXRec p) => LPat p -> Bool
+#if defined(__MHS__)
+-- As in 'isInvisArgLPat' above: pin 'unXRec @p' for MicroHs.
+isVisArgLPat = isVisArgPat . (unXRec @p :: LPat p -> Pat p)
+#else
 isVisArgLPat = isVisArgPat . unXRec @p
+#endif
 
 -- | Haskell Constructor Pattern Details
 type HsConPatDetails p = HsConDetails (LPat p) (HsRecFields p (LPat p))
 
 hsConPatArgs :: forall p . (UnXRec p) => HsConPatDetails p -> [LPat p]
 hsConPatArgs (PrefixCon ps)   = ps
+#if defined(__MHS__)
+-- As in 'isInvisArgLPat' above: pin 'unXRec @p' for MicroHs.
+hsConPatArgs (RecCon fs)      = Data.List.map (hfbRHS . (unXRec @p :: LHsRecField p (LPat p) -> HsRecField p (LPat p))) (rec_flds fs)
+#else
 hsConPatArgs (RecCon fs)      = Data.List.map (hfbRHS . unXRec @p) (rec_flds fs)
+#endif
 hsConPatArgs (InfixCon p1 p2) = [p1,p2]
 
 takeHsConPatTyArgs :: forall p. (UnXRec p) => [LPat p] -> [HsTyPat (NoGhcTc p)]
+#if defined(__MHS__)
+-- MicroHs cannot decompose the 'XRec p' application to unify the
+-- recursive call, so ascribe the view result and pin the recursive
+-- call with '@p' (same meaning).
+takeHsConPatTyArgs (p : ps)
+  | InvisPat _ tp <- (unXRec @p p :: Pat p)
+  = tp : (takeHsConPatTyArgs @p ps)
+#else
 takeHsConPatTyArgs (p : ps)
   | InvisPat _ tp <- unXRec @p p
   = tp : takeHsConPatTyArgs ps
+#endif
 takeHsConPatTyArgs _ = []
 
 dropHsConPatTyArgs :: forall p. (UnXRec p) => [LPat p] -> [LPat p]
+#if defined(__MHS__)
+-- As in 'isInvisArgLPat' above: pin 'unXRec @p' for MicroHs.
+dropHsConPatTyArgs = Data.List.dropWhile (isInvisArgPat . (unXRec @p :: LPat p -> Pat p))
+#else
 dropHsConPatTyArgs = Data.List.dropWhile (isInvisArgPat . unXRec @p)
+#endif
 
 -- | Haskell Record Fields
 --

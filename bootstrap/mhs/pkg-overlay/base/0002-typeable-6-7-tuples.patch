@@ -1,0 +1,12 @@
+diff --git a/Data/Typeable.hs b/Data/Typeable.hs
+--- a/Data/Typeable.hs
++++ b/Data/Typeable.hs
+@@ -226,6 +226,8 @@ instance Typeable (,)         where typeRep = _mkTyCon "Data.Tuple"
+ instance Typeable (,,)        where typeRep = _mkTyCon "Data.Tuple"          ",,"
+ instance Typeable (,,,)       where typeRep = _mkTyCon "Data.Tuple"          ",,,"
+ instance Typeable (,,,,)      where typeRep = _mkTyCon "Data.Tuple"          ",,,,"
++instance Typeable (,,,,,)     where typeRep = _mkTyCon "Data.Tuple"          ",,,,,"
++instance Typeable (,,,,,,)    where typeRep = _mkTyCon "Data.Tuple"          ",,,,,,"
+ 
+ -- Type application
+ instance (Typeable f, Typeable a) => Typeable (f a) where

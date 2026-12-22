@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP                 #-}
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE GADTs               #-}
@@ -1146,8 +1147,13 @@ expr_to_type earg =
       where
         unwrap_sig :: LHsSigType GhcRn -> TcM (LHsType GhcRn)
         unwrap_sig (L _ (HsSig _ HsOuterImplicit{hso_ximplicit=bndrs} body))
-          | null bndrs = return body
-          | otherwise  = illegal_implicit_tvs bndrs
+          -- XHsOuterImplicit GhcRn is [Name]. MicroHs will not search
+          -- Foldable on the unreduced family. Same pin as unwrap_wc.
+          | null implicit_tvs = return body
+          | otherwise  = illegal_implicit_tvs implicit_tvs
+          where
+            implicit_tvs :: [Name]
+            implicit_tvs = bndrs
         unwrap_sig (L l (HsSig _ HsOuterExplicit{hso_bndrs=bndrs} body)) =
           return $ L l (HsForAllTy noExtField (HsForAllInvis noAnn bndrs) body)
     go (L l (HsPar _ e)) =
@@ -1206,8 +1212,13 @@ expr_to_type earg =
 
     unwrap_wc :: HsWildCardBndrs GhcRn t -> TcM t
     unwrap_wc (HsWC wcs t)
-      = do { mapM_ (illegal_wc . nameRdrName) wcs
+      -- XHsWC GhcRn is [Name]. MicroHs does not reduce that family
+      -- before Foldable instance search. Same as isCompleteHsSig.
+      = do { mapM_ (illegal_wc . nameRdrName) names
            ; return t }
+      where
+        names :: [Name]
+        names = wcs
 
     illegal_wc :: RdrName -> TcM t
     illegal_wc rdr = failWith $ TcRnIllegalNamedWildcardInTypeArgument rdr
@@ -1322,7 +1333,12 @@ tc_inst_forall_arg conc_tvs (tvb, inner_ty) hs_ty
            Just conc
              -- See [Wrinkle: Typed Template Haskell]
              -- in Note [hasFixedRuntimeRep] in GHC.Tc.Utils.Concrete.
+#if defined(__MHS__)
+             -- Empty record match on this pattern synonym is rejected.
+             | TypedBrack _ <- th_lvl
+#else
              | TypedBrack {} <- th_lvl
+#endif
              -> return ty_arg0
              | otherwise
              ->

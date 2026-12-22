@@ -1,6 +1,10 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TypeFamilies #-}
+#if defined(__MHS__)
+{-# LANGUAGE TypeApplications #-}
+#endif
 
 {-
 (c) The University of Glasgow 2006
@@ -85,6 +89,9 @@ import GHC.Rename.Env ( irrefutableConLikeTc )
 import GHC.Tc.Types.Evidence
 
 import Control.Monad    ( zipWithM )
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 import Data.List.NonEmpty (NonEmpty(..))
 import Data.Maybe (maybeToList)
 import qualified Data.List.NonEmpty as NEL
@@ -685,11 +692,20 @@ mkSelectorBinds ticks pat ctx val_expr
              tup_binds = zipWith mk_tup_bind ticks' binders
        ; return (tuple_var, (tuple_var, tuple_expr) : tup_binds) }
   where
+    -- Strip the bangs before looking for case (A) or (B).
+    -- The incoming pattern may well have a bang on it.
+#if defined(__MHS__)
+    -- strip_bangs is polymorphic in the pass, so MicroHs leaves
+    -- CollectPass ambiguous. The pattern is GhcTc. collectPatBinders
+    -- still returns [IdP a]; the binders are Ids.
+    pat' :: LPat GhcTc
+    pat' = unsafeCoerce (strip_bangs pat)
+    binders = unsafeCoerce
+                (collectPatBinders @GhcTc CollNoDictBinders pat') :: [Id]
+#else
     pat' = strip_bangs pat
-           -- Strip the bangs before looking for case (A) or (B)
-           -- The incoming pattern may well have a bang on it
-
     binders = collectPatBinders CollNoDictBinders pat'
+#endif
     ticks'  = ticks ++ repeat []
 
     local_binders = map localiseId binders      -- See Note [Localise pattern binders]

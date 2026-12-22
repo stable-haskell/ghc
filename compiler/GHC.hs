@@ -2051,7 +2051,12 @@ mkApiErr :: DynFlags -> SDoc -> GhcApiError
 mkApiErr dflags msg = GhcApiError (showSDoc dflags msg)
 
 
-#if !defined(javascript_HOST_ARCH)
+#if defined(__MHS__)
+-- MicroHs stage1 links no RTS keepCAFs support. The single-image stage1
+-- binary keeps all CAFs by construction, so report success.
+c_keepCAFsForGHCi :: IO Bool
+c_keepCAFsForGHCi = return True
+#elif !defined(javascript_HOST_ARCH)
 foreign import ccall unsafe "keepCAFsForGHCi"
     c_keepCAFsForGHCi   :: IO Bool
 #endif

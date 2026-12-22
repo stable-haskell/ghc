@@ -138,8 +138,9 @@ ppSourceStats short (L _ (HsModule{ hsmodExports = exports, hsmodImports = impor
     data_info (DataDecl { tcdDataDefn = dd :: HsDataDefn GhcPs })
         | HsDataDefn { dd_cons = cs, dd_derivs = derivs} <- dd
         = ( length cs
-          , foldl' (\s dc -> length (deriv_clause_tys $ unLoc dc) + s)
-                   0 derivs )
+          -- Foldable (GenLocated l) makes length of each clause 1.
+          -- MicroHs does not solve Foldable through the XRec family.
+          , length derivs )
     data_info _ = (0,0)
 
     class_info decl@(ClassDecl {})

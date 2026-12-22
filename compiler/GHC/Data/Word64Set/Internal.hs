@@ -198,6 +198,7 @@ import Data.Data (Data(..), Constr, mkConstr, constrIndex, DataType, mkDataType)
 import qualified Data.Data
 import Text.Read
 
+import GHC.Exts (IsList(Item))
 import qualified GHC.Exts
 
 import Data.Functor.Identity (Identity(..))

@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -408,49 +409,99 @@ data FixitySig pass = FixitySig (XFixitySig pass) [LIdP pass] Fixity
                     | XFixitySig !(XXFixitySig pass)
 
 isFixityLSig :: forall p. UnXRec p => LSig p -> Bool
+#if defined(__MHS__)
+-- MicroHs cannot decompose the 'XRec p' application to infer a view
+-- pattern result, so pin it to 'Sig p' explicitly; same meaning.
+isFixityLSig x = case (unXRec @p x :: Sig p) of FixSig {} -> True; _ -> False
+#else
 isFixityLSig (unXRec @p -> FixSig {}) = True
 isFixityLSig _                 = False
+#endif
 
 isTypeLSig :: forall p. UnXRec p => LSig p -> Bool  -- Type signatures
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isTypeLSig x = case (unXRec @p x :: Sig p) of
+  TypeSig {} -> True; ClassOpSig {} -> True; XSig {} -> True; _ -> False
+#else
 isTypeLSig (unXRec @p -> TypeSig {})    = True
 isTypeLSig (unXRec @p -> ClassOpSig {}) = True
 isTypeLSig (unXRec @p -> XSig {})       = True
 isTypeLSig _                    = False
+#endif
 
 isSpecLSig :: forall p. UnXRec p => LSig p -> Bool
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isSpecLSig x = case (unXRec @p x :: Sig p) of
+  SpecSig {} -> True; SpecSigE {} -> True; _ -> False
+#else
 isSpecLSig (unXRec @p -> SpecSig {})  = True
 isSpecLSig (unXRec @p -> SpecSigE {}) = True
 isSpecLSig _                          = False
+#endif
 
 isSpecInstLSig :: forall p. UnXRec p => LSig p -> Bool
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isSpecInstLSig x = case (unXRec @p x :: Sig p) of SpecInstSig {} -> True; _ -> False
+#else
 isSpecInstLSig (unXRec @p -> SpecInstSig {}) = True
 isSpecInstLSig _                      = False
+#endif
 
 isPragLSig :: forall p. UnXRec p => LSig p -> Bool
 -- Identifies pragmas
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isPragLSig x = case (unXRec @p x :: Sig p) of
+  SpecSig {} -> True; SpecSigE {} -> True; InlineSig {} -> True
+  SCCFunSig {} -> True; CompleteMatchSig {} -> True; _ -> False
+#else
 isPragLSig (unXRec @p -> SpecSig {})   = True
 isPragLSig (unXRec @p -> SpecSigE {})  = True
 isPragLSig (unXRec @p -> InlineSig {}) = True
 isPragLSig (unXRec @p -> SCCFunSig {}) = True
 isPragLSig (unXRec @p -> CompleteMatchSig {}) = True
 isPragLSig _                    = False
+#endif
 
 isInlineLSig :: forall p. UnXRec p => LSig p -> Bool
 -- Identifies inline pragmas
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isInlineLSig x = case (unXRec @p x :: Sig p) of InlineSig {} -> True; _ -> False
+#else
 isInlineLSig (unXRec @p -> InlineSig {}) = True
 isInlineLSig _                    = False
+#endif
 
 isMinimalLSig :: forall p. UnXRec p => LSig p -> Bool
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isMinimalLSig x = case (unXRec @p x :: Sig p) of MinimalSig {} -> True; _ -> False
+#else
 isMinimalLSig (unXRec @p -> MinimalSig {}) = True
 isMinimalLSig _                               = False
+#endif
 
 isSCCFunSig :: forall p. UnXRec p => LSig p -> Bool
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isSCCFunSig x = case (unXRec @p x :: Sig p) of SCCFunSig {} -> True; _ -> False
+#else
 isSCCFunSig (unXRec @p -> SCCFunSig {}) = True
 isSCCFunSig _                    = False
+#endif
 
 isCompleteMatchSig :: forall p. UnXRec p => LSig p -> Bool
+#if defined(__MHS__)
+-- As in 'isFixityLSig' above: pin the view result for MicroHs.
+isCompleteMatchSig x = case (unXRec @p x :: Sig p) of CompleteMatchSig {} -> True; _ -> False
+#else
 isCompleteMatchSig (unXRec @p -> CompleteMatchSig {} ) = True
 isCompleteMatchSig _                            = False
+#endif
 
 {- *********************************************************************
 *                                                                      *

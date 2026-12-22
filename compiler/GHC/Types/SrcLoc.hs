@@ -125,7 +125,7 @@ import GHC.Data.FastString
 import qualified GHC.Data.Strict as Strict
 
 import Control.DeepSeq
-import Data.Data
+import Data.Data hiding (abstractConstr, abstractDataType, mkNoRepType)
 import Data.List (sortBy, intercalate)
 import Data.Function (on)
 import qualified Data.Map as Map

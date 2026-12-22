@@ -1,0 +1,105 @@
+From 89c3d1bd2ddce00a3200128f1b7868383ce58172 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Fri, 18 Dec 2026 14:58:08 +0900
+Subject: [PATCH] TypeCheck: drop bogus promoted-tuple prim entries; verify
+ name
+
+Verified the promoted tuple constructor name: pPromoted yielding
+bare commas (',' for '(,)') is correct for MicroHs, not a bug.
+Bare commas are the canonical tuple constructor name everywhere
+(tupleConstr/getTupleConstr, primTypes, value-level tuples), and a
+ticked name (',) does not resolve: primPromotedTypes derived its
+kind from the primValues tuple type entry, giving the tuple kind
+(Type, Type) instead of Type -> Type -> Type, so '(,) failed kind
+checking against Type -> Type -> Type.  Exclude arity>=2 tuples from
+primPromotedTypes (dead, wrong-kind entries claiming a ticked tuple
+constructor exists); promoted tuples keep resolving through the
+primitive tuple type entries under their bare-comma names.  The
+unit '() (arity 0, kind Type) is unaffected.
+
+Add PromTuple pinning '(,) and '(,,) in kind positions.
+---
+ src/MicroHs/Parse.hs     |  4 ++++
+ src/MicroHs/TypeCheck.hs |  8 +++++++-
+ tests/PromTuple.hs       | 11 +++++++++++
+ tests/PromTuple.ref      |  1 +
+ tests/all.tests          |  1 +
+ 5 files changed, 24 insertions(+), 1 deletion(-)
+ create mode 100644 tests/PromTuple.hs
+ create mode 100644 tests/PromTuple.ref
+
+diff --git a/src/MicroHs/Parse.hs b/src/MicroHs/Parse.hs
+index ffe52616..302b49cf 100644
+--- a/src/MicroHs/Parse.hs
++++ b/src/MicroHs/Parse.hs
+@@ -995,6 +995,10 @@ pPromoted = do
+    <|> (do lpar
+            (do rpar
+                pure (EVar (mkIdentSLoc loc "'()")))
++            -- Promoted tuples keep the bare-comma name (',' for '(,)):
++            -- that is MicroHs's canonical tuple constructor name
++            -- everywhere (tupleConstr/getTupleConstr, primTypes), so a
++            -- ticked name would not resolve to the tuple type entry.
+             <|> (do cs <- some comma
+                     rpar
+                     pure (EVar (mkIdentSLoc loc (map (const ',') cs))))
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index c60e8c84..df065995 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1102,12 +1102,18 @@ primValues =
+       ,(mkIdentB "[]", [Entry conNil  tyNil])] ++
+       map tuple (0 : enumFromTo 2 maxTuple)
+ 
+--- Promoted counterparts of the primitive constructors (e.g. '[], ':, tuples).
++-- Promoted counterparts of the primitive constructors (e.g. '[], ':).
++-- Tuples of arity >= 2 are excluded: their primValues entry is the
++-- tuple type itself, so promConKind would give the tuple kind
++-- (Type, Type), not Type -> Type -> Type.  Promoted tuples parse to
++-- the bare-comma tuple constructor name (see pPromoted) and resolve
++-- through the primitive tuple type entries instead.
+ primPromotedTypes :: [(Ident, [Entry])]
+ primPromotedTypes =
+   [ (p, [Entry (EVar p) (promConKind t)])
+   | (i, es) <- primValues, Entry _ t <- es,
+     not (isPromotedIdent i), isConIdent i,
++    not (maybe False (>= 2) (getTupleConstr i)),
+     let p = promIdent i ]
+ 
+ -- Unqualified names covered by primPromotedTypes, so imports do not add
+diff --git a/tests/PromTuple.hs b/tests/PromTuple.hs
+new file mode 100644
+index 00000000..ac25ee4c
+--- /dev/null
++++ b/tests/PromTuple.hs
+@@ -0,0 +1,11 @@
++module PromTuple(main) where
++
++-- Promoted tuple constructors '(,) / '(,,) in kind positions.
++data PP2 (f :: Type -> Type -> Type) = PP2
++data PP3 (g :: Type -> Type -> Type -> Type) = PP3
++
++x2 :: PP2 '(,) = PP2
++x3 :: PP3 '(,,) = PP3
++
++main :: IO ()
++main = print (1 :: Int)
+diff --git a/tests/PromTuple.ref b/tests/PromTuple.ref
+new file mode 100644
+index 00000000..d00491fd
+--- /dev/null
++++ b/tests/PromTuple.ref
+@@ -0,0 +1 @@
++1
+diff --git a/tests/all.tests b/tests/all.tests
+index f4b1e55e..a96e2335 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -169,6 +169,7 @@ HidePun
+ EUVarDefer
+ NoImpPrelude
+ DataKinds
++PromTuple
+ TypeFam
+ ApartFam
+ FamilyExports

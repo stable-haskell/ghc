@@ -1,0 +1,12 @@
+cabal-version: 3.0
+name: deepseq
+version: 1.5.1.0
+synopsis: MicroHs deep evaluation library
+license: Apache-2.0
+license-file: LICENSE
+build-type: Simple
+
+library
+    exposed-modules: Control.DeepSeq
+    build-depends: base == 0.17.3.0
+    default-language: Haskell2010

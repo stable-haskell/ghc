@@ -10,6 +10,7 @@ therefore, is almost nothing but re-exporting.
 -}
 
 {-# OPTIONS_GHC -Wno-orphans    #-} -- Outputable
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -85,7 +86,9 @@ type instance XCModule GhcRn = DataConCantHappen
 type instance XCModule GhcTc = DataConCantHappen
 type instance XXModule p = DataConCantHappen
 
+#if !defined(__MHS__)
 deriving instance Data (HsModule GhcPs)
+#endif
 
 data AnnsModule
   = AnnsModule {

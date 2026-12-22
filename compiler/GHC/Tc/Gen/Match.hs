@@ -605,11 +605,10 @@ tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
         ; (pairs', thing) <- loop env [] bndr_stmts_s
         ; return (ParStmt unitTy pairs' noExpr noSyntaxExpr, thing) }
   where
-    loop
-     :: LocalRdrEnv -> [Name] -> NonEmpty (ParStmtBlock GhcRn GhcRn)
-     -> TcM (NonEmpty (ParStmtBlock GhcTc GhcTc), _)
     -- Invariant: on entry to `loop`, the LocalRdrEnv is set to
-    --            origEnv, the LocalRdrEnv for the entire comprehension
+    --            origEnv, the LocalRdrEnv for the entire comprehension.
+    -- No local signature: the second result is thing_inside's type, and
+    -- MicroHs rejects the partial-signature wildcard.
     loop origEnv priorBinds (ParStmtBlock x stmts names _ :| pairs)
       = do { (stmts', (ids, pairs', thing))
                 <- tcStmtsAndThen ctxt (tcLcStmt m_tc) stmts elt_ty $ \ _elt_ty' ->
@@ -619,12 +618,9 @@ tcLcStmt m_tc ctxt (ParStmt _ bndr_stmts_s _ _) elt_ty thing_inside
                       ; return (ids, pairs', thing) }
            ; return ( ParStmtBlock x stmts' ids noSyntaxExpr :| pairs', thing ) }
 
-    loop1
-     :: LocalRdrEnv -> [Name] -> [ParStmtBlock GhcRn GhcRn]
-     -> TcM ([ParStmtBlock GhcTc GhcTc], _)
-    -- matching in the branches
-    loop1 _ binds [] = [ ([], a) | a <- bindLocalNames binds (thing_inside elt_ty) ]
-    loop1 env binds (x:xs) = [ (toList ys, a) | (ys, a) <- loop env binds (x:|xs) ]
+    -- matching in the branches. Explicit do: MicroHs has no MonadComprehensions.
+    loop1 _ binds [] = do { a <- bindLocalNames binds (thing_inside elt_ty); return ([], a) }
+    loop1 env binds (x:xs) = do { (ys, a) <- loop env binds (x:|xs); return (toList ys, a) }
 
 tcLcStmt m_tc ctxt (TransStmt { trS_form = form, trS_stmts = stmts
                               , trS_bndrs =  bindersMap
@@ -924,8 +920,8 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
 
         -- type dummies since we don't know all binder types yet
        ; tup_tys_and_bndr_stmts_s <- traverse (\ bndr_stmts@(ParStmtBlock _ _ names _) ->
-           [ (tup_tys, bndr_stmts)
-           | tup_tys <- mkBigCoreTupTy <$> traverse (const (newFlexiTyVarTy liftedTypeKind)) names ]) bndr_stmts_s
+           do { tup_tys <- mkBigCoreTupTy <$> traverse (const (newFlexiTyVarTy liftedTypeKind)) names
+              ; return (tup_tys, bndr_stmts) }) bndr_stmts_s
 
        -- Typecheck bind:
        ; let tuple_ty = mk_tuple_ty (NE.map fst tup_tys_and_bndr_stmts_s)
@@ -943,9 +939,7 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
   where
     mk_tuple_ty tys = foldr1 (\tn tm -> mkBoxedTupleTy [tn, tm]) tys
 
-    loop
-     :: Type -> ExpRhoType -> NonEmpty (Type, ParStmtBlock GhcRn GhcRn)
-     -> TcM (NonEmpty (ParStmtBlock GhcTc GhcTc), _)
+    -- No local signature: MicroHs rejects the partial-signature wildcard.
     loop m_ty inner_res_ty ((tup_ty_in, ParStmtBlock x stmts names return_op) :| xs)
       = do { let m_tup_ty = m_ty `mkAppTy` tup_ty_in
            ; (stmts', (ids, return_op', pairs', thing))
@@ -961,12 +955,9 @@ tcMcStmt ctxt (ParStmt _ bndr_stmts_s mzip_op bind_op) res_ty thing_inside
                       ; return (ids, return_op', pairs', thing) }
            ; return (ParStmtBlock x stmts' ids return_op' :| pairs', thing) }
 
-    loop1
-     :: Type -> ExpRhoType -> [(Type, ParStmtBlock GhcRn GhcRn)]
-     -> TcM ([ParStmtBlock GhcTc GhcTc], _)
-    -- matching in the branches
-    loop1 _ r [] = [ ([], a) | a <- thing_inside r ]
-    loop1 m r (x:xs) = [ (toList ys, a) | (ys, a) <- loop m r (x:|xs) ]
+    -- matching in the branches. Explicit do: MicroHs has no MonadComprehensions.
+    loop1 _ r [] = do { a <- thing_inside r; return ([], a) }
+    loop1 m r (x:xs) = do { (ys, a) <- loop m r (x:|xs); return (toList ys, a) }
 
 tcMcStmt _ stmt _ _
   = pprPanic "tcMcStmt: unexpected Stmt" (ppr stmt)

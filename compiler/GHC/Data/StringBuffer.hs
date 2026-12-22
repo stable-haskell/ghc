@@ -6,8 +6,11 @@
 Buffers for scanning string input stored in external arrays.
 -}
 
+{-# LANGUAGE CPP #-}
+#if !defined(__MHS__)
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE UnboxedTuples #-}
+#endif
 {-# LANGUAGE LambdaCase #-}
 
 {-# OPTIONS_GHC -O2 #-}
@@ -54,29 +57,48 @@ module GHC.Data.StringBuffer
         bidirectionalFormatChars
         ) where
 
+#if defined(__MHS__)
+import GHC.Prelude.Basic
+#else
 import GHC.Prelude
+#endif
 
+#if defined(__MHS__)
+import Data.IORef (IORef, newIORef, atomicModifyIORef')
+#endif
 import GHC.Data.FastString
 import GHC.Utils.Encoding
+#if !defined(__MHS__)
 import GHC.Utils.IO.Unsafe
 import GHC.Utils.Panic.Plain
 import GHC.Utils.Exception      ( bracket_ )
+#endif
 import GHC.Fingerprint
 
+#if !defined(__MHS__)
 import Data.Maybe
+#endif
 import System.IO
 import System.IO.Unsafe         ( unsafePerformIO )
+#if !defined(__MHS__)
 import GHC.IO.Encoding.UTF8     ( mkUTF8 )
 import GHC.IO.Encoding.Failure  ( CodingFailureMode(IgnoreCodingFailure) )
 
 import qualified Data.ByteString.Internal as BS
+#endif
 import qualified Data.ByteString as BS
 import Data.ByteString ( ByteString )
 
+#if !defined(__MHS__)
 import GHC.Exts
+#endif
 
 import Foreign
 import GHC.ForeignPtr (unsafeWithForeignPtr)
+#if defined(__MHS__)
+inlinePerformIO :: IO a -> a
+inlinePerformIO = unsafePerformIO
+#endif
 
 -- -----------------------------------------------------------------------------
 -- The StringBuffer type
@@ -110,6 +132,25 @@ instance Show StringBuffer where
 -- | Read a file into a 'StringBuffer'.  The resulting buffer is automatically
 -- managed by the garbage collector.
 hGetStringBuffer :: FilePath -> IO StringBuffer
+#if defined(__MHS__)
+-- No hSeek/hTell and binary handles yield raw bytes, so strip a BOM
+-- in-buffer after the read instead of seeking past it (see skipBOM).
+hGetStringBuffer fname = do
+   h <- openBinaryFile fname ReadMode
+   size_i <- hFileSize h
+   let size = fromIntegral size_i :: Int
+   buf <- mallocForeignPtrArray (size+3)
+   unsafeWithForeignPtr buf $ \ptr -> do
+     r <- if size == 0 then return 0 else hGetBuf h ptr size
+     hClose h
+     if (r /= size)
+        then ioError (userError "short read of file")
+        else do sb <- newUTF8StringBuffer buf ptr size
+                if size >= 3 then do
+                  bom <- hasBOMPrefix ptr
+                  return (if bom then sb { cur = 3 } else sb)
+                else return sb
+#else
 hGetStringBuffer fname = do
    h <- openBinaryFile fname ReadMode
    size_i <- hFileSize h
@@ -122,8 +163,32 @@ hGetStringBuffer fname = do
      if (r /= size)
         then ioError (userError "short read of file")
         else newUTF8StringBuffer buf ptr size
+#endif
 
 hGetStringBufferBlock :: Handle -> Int -> IO StringBuffer
+#if defined(__MHS__)
+-- MicroHs Handle has no hTell.  A short read is end-of-file.
+-- A BOM is stripped in-buffer on the first block read from a handle:
+-- bomCheckedHandles records handles whose first block was already read
+-- (there is no hTell to test for position 0).  If a closed handle's
+-- underlying pointer is later reused, the only consequence is that a
+-- BOM in that file is retained, as before -- never corrupted data.
+{-# NOINLINE bomCheckedHandles #-}
+bomCheckedHandles :: IORef [Handle]
+bomCheckedHandles = unsafePerformIO (newIORef [])
+
+hGetStringBufferBlock handle wanted = do
+  buf <- mallocForeignPtrArray (wanted + 3)
+  unsafeWithForeignPtr buf $ \ptr -> do
+    r <- if wanted == 0 then return 0 else hGetBuf handle ptr wanted
+    sb <- newUTF8StringBuffer buf ptr r
+    first <- atomicModifyIORef' bomCheckedHandles $ \hs ->
+               if handle `elem` hs then (hs, False) else (handle : hs, True)
+    if first && r >= 3 then do
+      bom <- hasBOMPrefix ptr
+      return (if bom then sb { cur = 3 } else sb)
+    else return sb
+#else
 hGetStringBufferBlock handle wanted
     = do size_i <- hFileSize handle
          offset_i <- hTell handle >>= skipBOM handle size_i
@@ -134,6 +199,7 @@ hGetStringBufferBlock handle wanted
                 if r /= size
                    then ioError (userError $ "short read of file: "++show(r,size,size_i,handle))
                    else newUTF8StringBuffer buf ptr size
+#endif
 
 hPutStringBuffer :: Handle -> StringBuffer -> IO ()
 hPutStringBuffer hdl (StringBuffer buf len cur)
@@ -148,6 +214,27 @@ hPutStringBuffer hdl (StringBuffer buf len cur)
 -- of zero-width whitespace in Haskell: all whitespace codepoints
 -- have a width of one column.
 skipBOM :: Handle -> Integer -> Integer -> IO Integer
+#if defined(__MHS__)
+-- MicroHs callers strip the BOM in-buffer after reading raw bytes
+-- (hasBOMPrefix below): binary handles yield individual bytes, so a
+-- Char comparison against '\xfeff' would only ever see 0xEF, and there
+-- is no hSeek to rewind non-BOM bytes.  Nothing to do here.
+skipBOM _ _ offset = return offset
+
+-- | True when the first three bytes at the pointer are the UTF-8 BOM
+-- (EF BB BF).  Callers guarantee at least three readable bytes.
+hasBOMPrefix :: Ptr Word8 -> IO Bool
+hasBOMPrefix ptr = do
+  -- Annotate each peek: MicroHs plusPtr has a polymorphic result
+  -- element type, so unannotated peeks at offset pointers would
+  -- default to Double instead of Word8.
+  b0 <- peek ptr :: IO Word8
+  if b0 /= 0xEF then return False else do
+    b1 <- peek (ptr `plusPtr` 1) :: IO Word8
+    if b1 /= 0xBB then return False else do
+      b2 <- peek (ptr `plusPtr` 2) :: IO Word8
+      return (b2 == 0xBF)
+#else
 skipBOM h size offset =
   -- Only skip BOM at the beginning of a file.
   if size > 0 && offset == 0
@@ -164,6 +251,7 @@ skipBOM h size offset =
     else return offset
   where
     safeEncoding = mkUTF8 IgnoreCodingFailure
+#endif
 
 newUTF8StringBuffer :: ForeignPtr Word8 -> Ptr Word8 -> Int -> IO StringBuffer
 newUTF8StringBuffer buf ptr size = do
@@ -204,9 +292,21 @@ stringToStringBuffer str =
 --
 -- /O(n)/ (but optimized into a @memcpy@ by @bytestring@ under the hood)
 stringBufferFromByteString :: ByteString -> StringBuffer
+#if defined(__MHS__)
+-- MicroHs ByteString has no PS constructor.  Copy into a ForeignPtr.
+stringBufferFromByteString bs = unsafePerformIO $ do
+  let bs' = BS.append bs (BS.pack [0,0,0])
+      n = BS.length bs
+  fp <- mallocForeignPtrBytes (n + 3)
+  withForeignPtr fp $ \dst ->
+    BS.useAsCStringLen bs' $ \(src, len) ->
+      copyBytes dst (castPtr src) len
+  return (StringBuffer fp n 0)
+#else
 stringBufferFromByteString bs =
   let BS.PS fp off len = BS.append bs (BS.pack [0,0,0])
   in StringBuffer { buf = fp, len = len - 3, cur = off }
+#endif
 
 -- -----------------------------------------------------------------------------
 -- Grab a character
@@ -218,6 +318,13 @@ stringBufferFromByteString bs =
 -- character cannot be decoded as UTF-8, @\'\\0\'@ is returned.
 {-# INLINE nextChar #-}
 nextChar :: StringBuffer -> (Char,StringBuffer)
+#if defined(__MHS__)
+nextChar (StringBuffer buf len cur) =
+  inlinePerformIO $
+    unsafeWithForeignPtr buf $ \p -> do
+      let (c, nBytes) = utf8DecodeCharPtr (p `plusPtr` cur)
+      return (c, StringBuffer buf len (cur + nBytes))
+#else
 nextChar (StringBuffer buf len (I# cur#)) =
   -- Getting our fingers dirty a little here, but this is performance-critical
   inlinePerformIO $
@@ -226,6 +333,7 @@ nextChar (StringBuffer buf len (I# cur#)) =
           (# c#, nBytes# #) ->
              let cur' = I# (cur# +# nBytes#) in
              return (C# c#, StringBuffer buf len cur')
+#endif
 
 
 bidirectionalFormatChars :: [(Char,String)]
@@ -262,6 +370,18 @@ This list is encoded in 'bidirectionalFormatChars'
 -}
 {-# INLINE containsBidirectionalFormatChar #-}
 containsBidirectionalFormatChar :: StringBuffer -> Bool
+#if defined(__MHS__)
+containsBidirectionalFormatChar (StringBuffer buf len cur) =
+  inlinePerformIO $ unsafeWithForeignPtr buf $ \p -> do
+    let go i
+          | i >= len = return False
+          | otherwise = do
+              let (c, nBytes) = utf8DecodeCharPtr (p `plusPtr` i)
+              if isBidi c then return True else go (i + nBytes)
+        isBidi c = (c >= '\x202a' && c <= '\x202e')
+                || (c >= '\x2066' && c <= '\x2069')
+    go cur
+#else
 containsBidirectionalFormatChar (StringBuffer buf (I# len#) (I# cur#))
   = inlinePerformIO $ unsafeWithForeignPtr buf $ \(Ptr a#) -> do
   let go :: Int# -> Bool
@@ -278,6 +398,7 @@ containsBidirectionalFormatChar (StringBuffer buf (I# len#) (I# cur#))
                 (# '\x2069'#  , _ #) -> True
                 (# _, bytes #) -> go (i +# bytes)
   pure $! go cur#
+#endif
 
 -- | Return the first UTF-8 character of a nonempty 'StringBuffer' (analogous
 -- to 'Data.List.head').  __Warning:__ The behavior is undefined if the
@@ -377,8 +498,14 @@ lexemeToString :: StringBuffer
                -> Int                   -- ^ @n@, the number of bytes
                -> String
 lexemeToString _ 0 = ""
+#if defined(__MHS__)
+-- The MicroHs codec returns IO.  The exported function stays pure.
+lexemeToString (StringBuffer buf _ cur) bytes =
+  unsafePerformIO (utf8DecodeForeignPtr buf cur bytes)
+#else
 lexemeToString (StringBuffer buf _ cur) bytes =
   utf8DecodeForeignPtr buf cur bytes
+#endif
 
 lexemeToFastString :: StringBuffer
                    -> Int               -- ^ @n@, the number of bytes

@@ -169,6 +169,7 @@ tcPolyExprCheck :: HsExpr GhcRn
 tcPolyExprCheck expr res_ty
   = outer_skolemise res_ty $ \pat_tys rho_ty ->
     let
+      tc_body :: HsExpr GhcRn -> TcM (HsExpr GhcTc)
       -- tc_body is a little loop that looks past parentheses
       tc_body (HsPar x (L loc e))
         = setSrcSpanA loc $

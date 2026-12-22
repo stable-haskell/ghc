@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GADTs #-}
 module GHC.Cmm.ContFlowOpt
     ( cmmCfgOpts
@@ -265,8 +266,15 @@ blockConcat splitting_procs g@CmmGraph { g_entry = entry_id }
           -- Changes continuation of a call to a specified label
           update_cont dest =
               case last of
+#if defined(__MHS__)
+                CmmCall tgt _ regs args ret_args ret_off ->
+                  CmmCall tgt (Just dest) regs args ret_args ret_off
+                CmmForeignCall tgt res args _ ret_args ret_off intrbl ->
+                  CmmForeignCall tgt res args dest ret_args ret_off intrbl
+#else
                 CmmCall{}        -> last { cml_cont = Just dest }
                 CmmForeignCall{} -> last { succ = dest }
+#endif
                 _                -> panic "Can't shortcut continuation."
 
           -- Attempts to shortcut successors of last node
@@ -400,8 +408,13 @@ replaceLabels env g
        CmmSwitch (exp e) (mapSwitchTargets lookup ids)
      txnode (CmmCall t k rg a res r) =
        CmmCall (exp t) (liftM lookup k) rg a res r
+#if defined(__MHS__)
+     txnode (CmmForeignCall tgt res args succ ret_args ret_off intrbl) =
+       CmmForeignCall tgt res (map exp args) (lookup succ) ret_args ret_off intrbl
+#else
      txnode fc@CmmForeignCall{} =
        fc{ args = map exp (args fc), succ = lookup (succ fc) }
+#endif
      txnode other = mapExpDeep exp other
 
      exp :: CmmExpr -> CmmExpr

@@ -41,6 +41,14 @@ name :: IORef (ty);                 \
 name = globalM (value);
 
 
+#if defined(__MHS__)
+-- No shared libraries in this bootstrap: a plain global is already shared.
+-- (Also avoids foreign imports of RTS symbols MicroHs cannot link.)
+#define SHARED_GLOBAL_VAR(name,accessor,saccessor,value,ty) \
+  GLOBAL_VAR(name,value,ty)
+#define SHARED_GLOBAL_VAR_M(name,accessor,saccessor,value,ty) \
+  GLOBAL_VAR_M(name,value,ty)
+#else
 #define SHARED_GLOBAL_VAR(name,accessor,saccessor,value,ty) \
 {-# NOINLINE name #-};                                      \
 name :: IORef (ty);                                         \
@@ -54,6 +62,7 @@ name :: IORef (ty);                                            \
 name = sharedGlobalM (value) (accessor);                       \
 foreign import ccall unsafe saccessor                          \
   accessor :: Ptr (IORef a) -> IO (Ptr (IORef a));
+#endif
 
 
 

@@ -1,0 +1,149 @@
+From 2959904db67ee6eea160ca0101d94f69db52bd07 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sun, 20 Dec 2026 08:57:31 +0900
+Subject: [PATCH] Rebase resolutions: restore lost hunks, dedupe newIdent,
+ restore guarded zonk
+
+Folded fixups found while rebasing onto latest upstream/master and verifying stage2==stage3, JIT identity and alltest:
+
+- TypeCheck: restore promTypeables/bootTypeables and the doDeriving promoted-Typeable wrapper dropped with the upstreamed hunks of 76d5cb4.
+- TypeCheck: fix SLet/SRec indentation in do desugaring (arms were dedented to the outer case level).
+- TypeCheck: drop local newIdent duplicate of MicroHs.TCMonad.newIdent (identical body; GHC rejects the ambiguity, MicroHs tolerates it).
+- TypeCheck: restore guarded (zonkStable) value-table kind zonking after upstream iks-only zonking; needed for Describe (Rep a) kind checking in tests/GenericRep.hs.
+- tests: dedupe all.tests entries duplicated by the rebase (ImportCtor lives only in err.tests now).
+- tests: error refs keep their trailing blank line; the tester compares stderr byte-exactly and the compiler emits it (git diff --check flags these three files unavoidably).
+---
+ src/MicroHs/TypeCheck.hs | 60 ++++++++++++++++++++++++++++++++--------
+ tests/all.tests          |  8 ------
+ 2 files changed, 49 insertions(+), 19 deletions(-)
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index df065995..0184006d 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1918,11 +1918,6 @@ tcReset = modify $ \ ts -> ts{ uvarSubst = WM.empty }
+ newUVar :: T EType
+ newUVar = EUVar <$> newUniq
+ 
+-newIdent :: SLoc -> String -> T Ident
+-newIdent loc s = do
+-  u <- newUniq
+-  return $ mkIdentSLoc loc $ s ++ uniqIdentSep ++ show u
+-
+ tLookup :: HasCallStack =>
+            String -> Ident -> T (Expr, EType)
+ tLookup msg i = do
+@@ -2241,6 +2236,19 @@ tcDefsType ds = withTypeTable $ do
+       derefClass d = pure d
+   -- Only the types added by this module can have unzonked kind variables.
+   mapM_ (\ (i, k) -> zonk k >>= extValQTop i) iks
++  -- Also zonk any remaining value-table entries whose kinds still
++  -- contain unification variables; already-zonked entries (in
++  -- particular all imported ones) are returned unchanged, see
++  -- zonkStable.  Upstream's iks-only zonking missed class entries
++  -- whose parameter kinds are only determined here, which made
++  -- kind checking of some class constraints (e.g. Describe (Rep a)
++  -- in tests/GenericRep.hs) spuriously fail after instance checking.
++  vt <- gets valueTable
++  syns <- gets synTable
++  let ent e@(Entry i k) | zonkStable syns k = return e
++      ent (Entry i k) = Entry i <$> zonk k
++  vt' <- mapMSymTab ent vt
++  putValueTable vt'
+   mapM derefClass dst    -- make class definition LHSs have correct kinds
+ --  tcTrace $ "tcDefType value table:\n" ++ show vt'
+ 
+@@ -4068,10 +4076,10 @@ tcExprR mt ae =
+                   let sthen = mkQual ">>"
+                   tcExpr mt (EApp (EApp (EVar sthen) a) (EDo mmn ss))
+ 
+-            SLet bs ->
+-              tcExpr mt (ELet bs (EDo mmn ss))
++                SLet bs ->
++                  tcExpr mt (ELet bs (EDo mmn ss))
+ 
+-            SRec xs -> tcExpr mt $ EDo mmn (dsSRec mmn (mkQual "_mfix") (mkQual "return") xs : ss)
++                SRec xs -> tcExpr mt $ EDo mmn (dsSRec mmn (mkQual "_mfix") (mkQual "return") xs : ss)
+ 
+     ESectL e i -> tcLSect e i >>= tcExpr mt
+     ESectR i e -> tcRSect i e >>= tcExpr mt
+@@ -4355,7 +4363,6 @@ dsApplicativeDo env loc ass
+     toStep (SLet bs) = Just (Left bs)
+     toStep _ = Nothing
+ 
+-
+ -- XXX Maybe allow singleton tuples
+ eTuple :: [Expr] -> Expr
+ eTuple [e] = e
+@@ -6541,8 +6548,14 @@ showIdentClassInfo (i, (_vks, _ctx, cc, ms)) =
+ -}
+ 
+ doDeriving :: EDef -> T [EDef]
+-doDeriving def@(Data    lhs cs ds)    = (def:) . concat <$> mapM (deriveDer False lhs  cs) (addTypeable (getSLoc lhs) ds)
+-doDeriving def@(Newtype lhs  c ds)    = (def:) . concat <$> mapM (deriveDer True  lhs [c]) (addTypeable (getSLoc lhs) ds)
++doDeriving def@(Data    lhs cs ds)    = do
++  mn <- gets moduleName
++  ds' <- concat <$> mapM (deriveDer False lhs  cs) (addTypeable (getSLoc lhs) ds)
++  return (def : promTypeables ds mn cs ++ ds')
++doDeriving def@(Newtype lhs  c ds)    = do
++  mn <- gets moduleName
++  ds' <- concat <$> mapM (deriveDer True  lhs [c]) (addTypeable (getSLoc lhs) ds)
++  return (def : promTypeables ds mn [c] ++ ds')
+ doDeriving (StandDeriving as _ act)   = do
+   -- The StandDeriving has not been typechecked yet, so do it now.
+   def@(StandDeriving s n ct) <- withTypeTable $ tcStand as act
+@@ -6553,6 +6566,31 @@ doDeriving def@(Class _ (n, _) _ _) | unIdent n /= "~" && deriveClassTypeable =
+   return [def, mkTypeableInst mn n]
+ doDeriving def                        = return [def]
+ 
++-- Every data/newtype constructor can be used as a promoted type
++-- constructor (DataKinds); give each an automatic Typeable instance,
++-- just like GHC does.  Respect an explicit `deriving ()` opt-out.
++promTypeables :: [Deriving] -> IdentModule -> [Constr] -> [EDef]
++promTypeables ds mn cs
++  | doNotDerive ds = []
++  | otherwise      = [ mkTypeableInst mn (promIdent c) | Constr _ _ c _ _ <- cs ]
++-- Boot modules need the same automatic instance headers as their real
++-- modules. Their implementations are linked from the real module.
++bootTypeables :: IdentModule -> EDef -> [InstDictC]
++bootTypeables mn def =
++  [ (EVar (mkInstId loc hdr), [], [], hdr, [])
++  | i <- names def
++  , let loc = getSLoc i
++        hdr = tApps (mkIdentSLoc loc nameDataTypeableTypeable) [EVar (qualIdent mn i)] ]
++  where
++    names (Data (t, _) cs ds)
++      | not (doNotDerive ds) = t : promoted cs
++    names (Newtype (t, _) c ds)
++      | not (doNotDerive ds) = t : promoted [c]
++    names (Class _ (n, _) _ _)
++      | unIdent n /= "~" && deriveClassTypeable = [n]
++    names _ = []
++    promoted cs = [ promIdent c | Constr _ _ c _ _ <- cs ]
++
+ -- Add Data.Typeable to the derivings.
+ -- Also skip all derivings (including Typeable) if it is says 'deriving ()'
+ addTypeable :: SLoc -> [Deriving] -> [Deriving]
+diff --git a/tests/all.tests b/tests/all.tests
+index a96e2335..51c75e53 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -184,18 +184,10 @@ GenericBig
+ AppDoRet
+ AppDoZip
+ AppDoDisabled
+-BigTuple
+ BootHsBoot
+ DeriveEnumData
+ DeriveFunctor
+-EmptyConstraint
+-GatherAssoc
+-HideEQ
+-HidePun
+-ImportCtor
+-LetSCC
+ PromTypeable
+-SemiEqns
+ FamBranch
+ PerfZonk
+ FamInj

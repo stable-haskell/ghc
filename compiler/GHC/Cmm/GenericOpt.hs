@@ -5,6 +5,7 @@
 --
 -- -----------------------------------------------------------------------------
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE UnboxedTuples #-}
@@ -116,9 +117,17 @@ cmmStmtConFold stmt
                  src'  <- cmmExprConFold DataReference src
                  return $ CmmStore addr' src' align
 
+#if defined(__MHS__)
+        -- Record update on this GADT constructor makes MicroHs equate
+        -- the Open and Closed indices. Rebuild positionally.
+        CmmCall tgt cont regs args ret_args ret_off
+           -> do addr' <- cmmExprConFold JumpReference tgt
+                 return $ CmmCall addr' cont regs args ret_args ret_off
+#else
         CmmCall { cml_target = addr }
            -> do addr' <- cmmExprConFold JumpReference addr
                  return $ stmt { cml_target = addr' }
+#endif
 
         CmmUnsafeForeignCall target regs args
            -> do target' <- case target of

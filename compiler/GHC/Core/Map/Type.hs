@@ -3,6 +3,7 @@
 (c) The GRASP/AQUA Project, Glasgow University, 1992-1998
 -}
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE TypeFamilies #-}
@@ -582,12 +583,23 @@ mpBndrMap f (BndrMap tm) = BndrMap (fmap (mapMaybeTM f) tm)
 lkBndr :: CmEnv -> Var -> BndrMap a -> Maybe a
 lkBndr env v (BndrMap tymap) = do
   multmap <- lkG (D env (varType v)) tymap
+#if defined(__MHS__)
+  -- MicroHs cannot reconcile 'Maybe (DeBruijn Mult)' with the reduced
+  -- 'Key (MaybeMap TypeMapG)' ('Mult' is 'Type'); pin the reduced key.
+  lookupTM ((D env <$> varMultMaybe v) :: Maybe (DeBruijn Type)) multmap
+#else
   lookupTM (D env <$> varMultMaybe v) multmap
+#endif
 
 
 xtBndr :: forall a . CmEnv -> Var -> XT a -> BndrMap a -> BndrMap a
 xtBndr env v xt (BndrMap tymap)  =
+#if defined(__MHS__)
+  -- As in lkBndr above: pin the reduced key for MicroHs.
+  BndrMap (tymap |> xtG (D env (varType v)) |>> (alterTM ((D env <$> varMultMaybe v) :: Maybe (DeBruijn Type)) xt))
+#else
   BndrMap (tymap |> xtG (D env (varType v)) |>> (alterTM (D env <$> varMultMaybe v) xt))
+#endif
 
 ftBndrMap :: (a -> Bool) -> BndrMap a -> BndrMap a
 ftBndrMap f (BndrMap tm) = BndrMap (fmap (filterTM f) tm)

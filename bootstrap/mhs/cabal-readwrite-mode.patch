@@ -1,0 +1,40 @@
+From 891da2b8415b4953ca84fc89c4b55738768e0409 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 14 Dec 2026 04:50:54 +0900
+Subject: [PATCH] lib: preserve existing file contents in ReadWriteMode (try r+
+ before w+)
+
+---
+ lib/System/IO/Open.hs | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/lib/System/IO/Open.hs b/lib/System/IO/Open.hs
+index 196ab0a5..6d6f6164 100644
+--- a/lib/System/IO/Open.hs
++++ b/lib/System/IO/Open.hs
+@@ -43,13 +43,15 @@ stderr = unsafeHandle primStderr HWrite "stderr"
+ openFILEM :: FilePath -> IOMode -> Bool -> IO (Maybe (Ptr FILE))
+ openFILEM p m bin = do
+   let
+-    ms = case m of
+-          ReadMode -> "r"
+-          WriteMode -> "w"
+-          AppendMode -> "a"
+-          ReadWriteMode -> "w+"
+-         ++ if bin then "b" else ""
+-  h <- withCAString p $ \cp -> withCAString ms $ \ cm -> c_fopen cp cm
++    binSuffix = if bin then "b" else ""
++    tryOpen ms = withCAString p $ \cp -> withCAString (ms ++ binSuffix) $ \cm -> c_fopen cp cm
++  h <- case m of
++    ReadMode      -> tryOpen "r"
++    WriteMode     -> tryOpen "w"
++    AppendMode    -> tryOpen "a"
++    ReadWriteMode -> do
++      h' <- tryOpen "r+"
++      if h' /= nullPtr then return h' else tryOpen "w+"
+   if h == nullPtr then
+     return Nothing
+    else
+-- 
+2.56.1
+

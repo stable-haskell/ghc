@@ -47,8 +47,9 @@ expandPathVar _ _ [] = []
 
 #if defined(openbsd_HOST_OS)
 -- Polyfill for base-4.17 executablePath and OpenBSD which doesn't
--- have executablePath. The best it can do is use argv[0] which is
--- good enough for most uses of getBaseDir.
+-- have executablePath.
+-- The best it can do is use argv[0] which is good enough for most
+-- uses of getBaseDir.
 executablePath :: Maybe (IO (Maybe FilePath))
 executablePath = Just (Just <$> getExecutablePath)
 #endif

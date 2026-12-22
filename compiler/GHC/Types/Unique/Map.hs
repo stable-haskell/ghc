@@ -61,7 +61,6 @@ import GHC.Types.Unique
 import GHC.Utils.Outputable
 
 import Data.Semigroup as Semi ( Semigroup(..) )
-import Data.Coerce
 import Data.Maybe
 import Data.Data
 import Control.DeepSeq
@@ -70,8 +69,18 @@ import Data.Set (Set, fromList)
 
 -- | Maps indexed by 'Uniquable' keys
 newtype UniqMap k a = UniqMap { getUniqMap :: UniqFM k (k, a) }
-    deriving (Data, Eq, Functor)
+    deriving (Data)
 type role UniqMap nominal representational
+-- MicroHs elaborates a derived Eq (and Functor) on this nested newtype
+-- through Coercible and cannot solve 'Coercible UniqFM UniqMap', so both
+-- instances are hand-written; both compilers accept the direct form. The
+-- Eq instance is exactly what the derived one would generate, and fmap
+-- is the same operation as mapUniqMap below. The list/partition helpers
+-- likewise unwrap and rewrap explicitly instead of going through Coercible.
+instance (Eq k, Eq a) => Eq (UniqMap k a) where
+  UniqMap m1 == UniqMap m2 = m1 == m2
+instance Functor (UniqMap k) where
+  fmap f (UniqMap m) = UniqMap (mapUFM (fmap f) m)
 
 instance Semigroup (UniqMap k a) where
   (<>) = plusUniqMap
@@ -197,10 +206,10 @@ plusMaybeUniqMap_C f (UniqMap m1) (UniqMap m2) = UniqMap $
     plusMaybeUFM_C (\(_, v) (k', v') -> fmap (k',) (f v v')) m1 m2
 
 plusUniqMapList :: [UniqMap k a] -> UniqMap k a
-plusUniqMapList xs = UniqMap $ plusUFMList (coerce xs)
+plusUniqMapList xs = UniqMap $ plusUFMList [ m | UniqMap m <- xs ]
 
 plusUniqMapListWith :: (a -> a -> a) -> [UniqMap k a] -> UniqMap k a
-plusUniqMapListWith f xs = UniqMap $ plusUFMListWith go (coerce xs)
+plusUniqMapListWith f xs = UniqMap $ plusUFMListWith go [ m | UniqMap m <- xs ]
   where
     -- l and r keys will be identical so we choose the former
     go (l_key, l) (_r, r) = (l_key, f l r)
@@ -231,7 +240,8 @@ filterWithKeyUniqMap f (UniqMap m) = UniqMap $ filterUFM (uncurry f) m
 
 partitionUniqMap :: (a -> Bool) -> UniqMap k a -> (UniqMap k a, UniqMap k a)
 partitionUniqMap f (UniqMap m) =
-    coerce $ partitionUFM (f . snd) m
+    case partitionUFM (f . snd) m of
+      (m1, m2) -> (UniqMap m1, UniqMap m2)
 
 sizeUniqMap :: UniqMap k a -> Int
 sizeUniqMap (UniqMap m) = sizeUFM m

@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
@@ -204,8 +205,15 @@ changeBlockLabels f block = blockJoin entry' middle exit'
                  in  CmmEntry (f l) scope
         exit' = case exit of
                   -- unclear why mapSuccessors doesn't touch these
+#if defined(__MHS__)
+                  CmmCall tgt (Just l) regs args ret_args ret_off ->
+                    CmmCall tgt (Just (f l)) regs args ret_args ret_off
+                  CmmForeignCall tgt res args l ret_args ret_off intrbl ->
+                    CmmForeignCall tgt res args (f l) ret_args ret_off intrbl
+#else
                   CmmCall { cml_cont = Just l } -> exit { cml_cont = Just (f l) }
                   CmmForeignCall { succ = l } -> exit { succ = f l }
+#endif
                   _ -> mapSuccessors f exit
 
 

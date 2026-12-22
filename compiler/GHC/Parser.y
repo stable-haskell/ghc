@@ -41,11 +41,19 @@ where
 
 -- base
 import Control.Monad      ( unless, liftM, when, (<=<) )
+#if !defined(__MHS__)
+-- Only the GHC build uses this import (kept for GHC; MicroHs does not need it:
+-- no unboxed primops are used in this grammar's Haskell code).
 import GHC.Exts
+#endif
 import Data.Maybe         ( maybeToList )
 import Data.List.NonEmpty ( NonEmpty(..), head, init, last, tail )
 import qualified Data.List.NonEmpty as NE
 import qualified Prelude -- for happy-generated code
+#if defined(__MHS__)
+-- MicroHs does not re-export toList through GHC.Prelude under NIP.
+import Data.Foldable (toList)
+#endif
 
 import GHC.Hs
 
@@ -3017,11 +3025,17 @@ prag_e :: { Located (HsPragE GhcPs) }
 
 fexp    :: { ECP }
         : fexp aexp                  { ECP $
+#if defined(__MHS__)
+                                          -- See superFunArg in GHC.Parser.PostProcess.
+                                          superFunArg $1 $2
+#else
                                           superFunArg $
                                           unECP $1 >>= \ $1 ->
                                           unECP $2 >>= \ $2 ->
                                           spanWithComments (comb2 $1 $>) >>= \l ->
-                                          mkHsAppPV l $1 $2 }
+                                          mkHsAppPV l $1 $2
+#endif
+                                       }
 
         -- See Note [Whitespace-sensitive operator parsing] in GHC.Parser.Lexer
         | fexp PREFIX_AT atype       { ECP $
@@ -3063,7 +3077,13 @@ aexp    :: { ECP }
                                          $ Match { m_ext = noExtField
                                                  , m_ctxt = LamAlt LamSingle
                                                  , m_pats = L (listLocation $2) $2
-                                                 , m_grhss = unguardedGRHSs (comb2 $3 $4) $4 (EpAnn (glR $3) (GrhsAnn Nothing (Right $ epUniTok $3)) emptyComments) }])
+                                                 , m_grhss =
+#if defined(__MHS__)
+                                                     mkUnguardedGRHSs
+#else
+                                                     unguardedGRHSs
+#endif
+                                                       (comb2 $3 $4) $4 (EpAnn (glR $3) (GrhsAnn Nothing (Right $ epUniTok $3)) emptyComments) }])
                             (EpAnnLam (epTok $1) Nothing) }
         | '\\' 'lcase' altslist(pats1)
             {  ECP $ $3 >>= \ $3 ->
@@ -3192,7 +3212,18 @@ aexp2   :: { ECP }
 
         -- Template Haskell Extension
         | splice_untyped { ECP $ mkHsSplicePV $1 }
-        | splice_typed   { ecpFromExp $ fmap (HsTypedSplice noExtField) (reLoc $1) }
+        | splice_typed   { ecpFromExp $
+#if defined(__MHS__)
+                             -- fmap (reLoc) leaves HasAnnotation ambiguous, and
+                             -- LocatedA does not match the unreduced XRec that
+                             -- ecpFromExp expects. Build the GenLocated directly.
+                             -- The #if stays on its own line: Happy glues the
+                             -- first action token onto '(' , which would hide it.
+                             mhsTypedSpliceE $1
+#else
+                             fmap (HsTypedSplice noExtField) (reLoc $1)
+#endif
+                           }
 
         | SIMPLEQUOTE  qvar     {% fmap ecpFromExp $ amsA' (sLL $1 $> $ HsUntypedBracket noExtField (VarBr (glR $1) True  $2)) }
         | SIMPLEQUOTE  qcon     {% fmap ecpFromExp $ amsA' (sLL $1 $> $ HsUntypedBracket noExtField (VarBr (glR $1) True  $2)) }
@@ -3230,8 +3261,20 @@ projection
         | PREFIX_PROJ field  { sLL $1 $> ((sLLa $1 $> $ DotFieldOcc (AnnFieldLabel (Just $ epTok $1)) $2) :| [])}
 
 splice_exp :: { LHsExpr GhcPs }
-        : splice_untyped { fmap (HsUntypedSplice noExtField) (reLoc $1) }
-        | splice_typed   { fmap (HsTypedSplice noExtField) (reLoc $1) }
+        : splice_untyped { id $
+#if defined(__MHS__)
+                             mhsUntypedSpliceE $1
+#else
+                             fmap (HsUntypedSplice noExtField) (reLoc $1)
+#endif
+                           }
+        | splice_typed   { id $
+#if defined(__MHS__)
+                             mhsTypedSpliceE $1
+#else
+                             fmap (HsTypedSplice noExtField) (reLoc $1)
+#endif
+                           }
 
 splice_untyped :: { Located (HsUntypedSplice GhcPs) }
         -- See Note [Whitespace-sensitive operator parsing] in GHC.Parser.Lexer
@@ -3401,9 +3444,20 @@ flattenedpquals :: { Located [LStmt GhcPs (LHsExpr GhcPs)] }
                     -- We just had one thing in our "parallel" list so
                     -- we simply return that thing directly
 
-                    qss -> sL1 $1 [sL1a $1 $ ParStmt noExtField [ParStmtBlock noExtField qs [] noSyntaxExpr |
+                    qss -> sL1 $1 [sL1a $1 $ ParStmt noExtField
+#if defined(__MHS__)
+                                            -- SyntaxExpr GhcPs is NoExtField.
+                                            -- noSyntaxExpr stays at SyntaxExprGhc a.
+                                            (fmap (\qs -> ParStmtBlock noExtField qs [] noExtField) qss)
+#else
+                                            [ParStmtBlock noExtField qs [] noSyntaxExpr |
                                             qs <- qss]
+#endif
+#if defined(__MHS__)
+                                            noExpr noExtField]
+#else
                                             noExpr noSyntaxExpr]
+#endif
                     -- We actually found some actual parallel lists so
                     -- we wrap them into as a ParStmt
                 }
@@ -3530,7 +3584,13 @@ alt_rhs :: { forall b. DisambECP b => PV (Located (GRHSs GhcPs (LocatedA b))) }
 
 ralt :: { forall b. DisambECP b => PV (Located (NonEmpty (LGRHS GhcPs (LocatedA b)))) }
         : '->' exp            { unECP $2 >>= \ $2 ->
-                                acs (comb2 $1 $>) (\loc cs -> L loc (unguardedRHS (EpAnn (spanAsAnchor $ comb2 $1 $2) (GrhsAnn Nothing (Right $ epUniTok $1)) cs) (comb2 $1 $2) $2)) }
+                                acs (comb2 $1 $>) (\loc cs -> L loc (
+#if defined(__MHS__)
+                                  mkUnguardedRHS
+#else
+                                  unguardedRHS
+#endif
+                                    (EpAnn (spanAsAnchor $ comb2 $1 $2) (GrhsAnn Nothing (Right $ epUniTok $1)) cs) (comb2 $1 $2) $2)) }
         | gdpats              { $1 >>= \gdpats ->
                                 return $ sL1 gdpats (NE.reverse (unLoc gdpats)) }
 
@@ -3645,9 +3705,21 @@ stmt  :: { forall b. DisambECP b => PV (LStmt GhcPs (LocatedA b)) }
 
 qual  :: { forall b. DisambECP b => PV (LStmt GhcPs (LocatedA b)) }
     : bindpat '<-' exp                   { unECP $3 >>= \ $3 ->
-                                           amsA' (sLL $1 $> $ mkPsBindStmt (epUniTok $2) $1 $3) }
+                                           amsA' (sLL $1 $> $
+#if defined(__MHS__)
+                                                   BindStmt
+#else
+                                                   mkPsBindStmt
+#endif
+                                                     (epUniTok $2) $1 $3) }
     | exp                                { unECP $1 >>= \ $1 ->
-                                           return $ sL1a $1 $ mkBodyStmt $1 }
+                                           return $ sL1a $1 $
+#if defined(__MHS__)
+                                             BodyStmt noExtField $1 noExtField noExtField
+#else
+                                             mkBodyStmt $1
+#endif
+                                           }
     | 'let' binds                        { amsA' (sLL $1 $> $ mkLetStmt (epTok $1) (unLoc $2)) }
 
 -----------------------------------------------------------------------------
@@ -4376,6 +4448,35 @@ sL1a !x = sL (noAnnSrcSpan $ getHasLoc x)   -- #define sL1   sL (getLoc $1)
 {-# INLINE sL1n #-}
 sL1n :: HasLoc a => a -> b -> LocatedN b
 sL1n !x = L (noAnnSrcSpan $ getHasLoc x)   -- #define sL1   sL (getLoc $1)
+
+#if defined(__MHS__)
+-- MicroHs cannot instantiate the higher-kinded body variable of
+-- unguardedGRHSs/unguardedRHS against the rigid ECP body variable;
+-- inlining their (constructor-only) definitions keeps every unification
+-- first-order. The EpAnnCO-stated Anno constraint matches AnnoBody, and
+-- the terms are definitionally unguardedGRHSs/unguardedRHS for GHC.
+mkUnguardedGRHSs :: (b ~ Body b GhcPs, Anno (GRHS GhcPs (LocatedA b)) ~ EpAnnCO)
+                 => SrcSpan -> LocatedA b -> EpAnn GrhsAnn -> GRHSs GhcPs (LocatedA b)
+mkUnguardedGRHSs loc rhs an
+  = GRHSs emptyComments (mkUnguardedRHS an loc rhs) emptyLocalBinds
+mkUnguardedRHS :: (b ~ Body b GhcPs, Anno (GRHS GhcPs (LocatedA b)) ~ EpAnnCO)
+               => EpAnn GrhsAnn -> SrcSpan -> LocatedA b -> NonEmpty (LGRHS GhcPs (LocatedA b))
+mkUnguardedRHS an loc rhs
+  = NE.singleton (L (noAnnSrcSpan loc) (GRHS an [] rhs))
+
+-- Build a located splice expression at the expanded EpAnn AnnListItem
+-- annotation. MicroHs will not solve HasAnnotation through fmap, and it
+-- will not match a LocatedA synonym against XRec (GhcPass 'Parsed).
+mhsTypedSpliceE :: Located (HsTypedSplice GhcPs)
+                -> GenLocated (EpAnn AnnListItem) (HsExpr GhcPs)
+mhsTypedSpliceE (L l s) =
+  L (noAnnSrcSpan l) (HsTypedSplice noExtField s)
+
+mhsUntypedSpliceE :: Located (HsUntypedSplice GhcPs)
+                  -> GenLocated (EpAnn AnnListItem) (HsExpr GhcPs)
+mhsUntypedSpliceE (L l s) =
+  L (noAnnSrcSpan l) (HsUntypedSplice noExtField s)
+#endif
 
 {-# INLINE sLL #-}
 sLL :: (HasLoc a, HasLoc b) => a -> b -> c -> Located c

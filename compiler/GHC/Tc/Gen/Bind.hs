@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP                 #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE RankNTypes          #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -93,6 +94,9 @@ import GHC.Data.Maybe
 
 import Control.Monad
 import Data.Foldable (find, traverse_)
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 {-
 ************************************************************************
@@ -210,7 +214,8 @@ tcHsBootSigs :: [(RecFlag, LHsBinds GhcRn)] -> [LSig GhcRn] -> TcM [Id]
 tcHsBootSigs binds sigs
   = do  { unless (null binds) $
             rejectBootDecls HsBoot BootBindsRn (concatMap snd binds)
-        ; concatMapM (addLocM tc_boot_sig) (filter isTypeLSig sigs) }
+        -- isTypeLSig needs a concrete pass before UnXRec search.
+        ; concatMapM (addLocM tc_boot_sig) (filter (isTypeLSig @GhcRn) sigs) }
   where
     tc_boot_sig (TypeSig _ lnames hs_ty) = mapM f lnames
       where
@@ -495,7 +500,8 @@ tcPolyBinds top_lvl sig_fn prag_fn rec_group rec_tc closed bind_list
 
     ; return result }
   where
-    binder_names = collectHsBindListBinders CollNoDictBinders bind_list
+    -- CollectPass stays ambiguous until both bind passes are concrete.
+    binder_names = collectHsBindListBinders @GhcRn @GhcRn CollNoDictBinders bind_list
     loc = foldr1WithDefault noSrcSpan combineSrcSpans (map (locA . getLoc) bind_list)
          -- The mbinds have been dependency analysed and
          -- may no longer be adjacent; so find the narrowest
@@ -1374,7 +1380,7 @@ tcMonoBinds is_rec sig_fn no_gen
 
                 , mbis ) }
   where
-    bndrs = collectPatBinders CollNoDictBinders pat
+    bndrs = rnPatBinders pat
 
 -- GENERAL CASE
 tcMonoBinds _ sig_fn no_gen binds
@@ -1537,7 +1543,7 @@ tcLhs sig_fn no_gen (PatBind { pat_lhs = pat, pat_rhs = grhss, pat_mult = mult_a
 
         ; return (TcPatBind mbis pat' mult mult_ann grhss pat_ty) }
   where
-    bndr_names = collectPatBinders CollNoDictBinders pat
+    bndr_names = rnPatBinders pat
     (nosig_names, sig_names) = partitionWith find_sig bndr_names
 
     find_sig :: Name -> Either Name (Name, TcIdSig)
@@ -1837,7 +1843,7 @@ decideGeneralisationPlan dflags top_lvl closed sig_fn lbinds
       | otherwise
       = Nothing
 
-    binders          = collectHsBindListBinders CollNoDictBinders lbinds
+    binders          = collectHsBindListBinders @GhcRn @GhcRn CollNoDictBinders lbinds
     has_partial_sigs = any has_partial_sig binders
     has_partial_sig nm = case sig_fn nm of
       Just (TcIdSig (TcPartialSig {})) -> True
@@ -1847,6 +1853,16 @@ decideGeneralisationPlan dflags top_lvl closed sig_fn lbinds
     has_mult_ann_and_pat (L _ (PatBind{pat_lhs=(L _ (VarPat{}))})) = False
     has_mult_ann_and_pat (L _ (PatBind{})) = True
     has_mult_ann_and_pat _ = False
+
+-- LPat GhcRn is XRec, and [IdP GhcRn] does not reduce to [Name].
+-- Same bridge as lHsRecFieldsImplicits in GHC.Hs.Utils.
+rnPatBinders :: LPat GhcRn -> [Name]
+rnPatBinders pat =
+#if defined(__MHS__)
+  unsafeCoerce (collectPatBinders @GhcRn CollNoDictBinders pat)
+#else
+  collectPatBinders CollNoDictBinders pat
+#endif
 
 isClosedBndrGroup :: TcTypeEnv -> [(LHsBind GhcRn)] -> IsGroupClosed
 isClosedBndrGroup type_env binds
@@ -1864,7 +1880,7 @@ isClosedBndrGroup type_env binds
          in [(f, open_fvs)]
     bindFvs (PatBind { pat_lhs = pat, pat_ext = fvs })
        = let open_fvs = get_open_fvs fvs
-         in [(b, open_fvs) | b <- collectPatBinders CollNoDictBinders pat]
+         in [(b, open_fvs) | b <- rnPatBinders pat]
     bindFvs _
        = []
 

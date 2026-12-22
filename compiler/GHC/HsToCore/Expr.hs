@@ -1146,6 +1146,7 @@ dsDo ctx stmts res_ty
         rets         = map noLocA rec_rets
         mfix_app     = nlHsSyntaxApps mfix_op [mfix_arg]
         match_group  = MatchGroupTc [unrestricted tup_ty] body_ty (Generated OtherExpansion SkipPmc)
+        mfix_arg     :: LHsExpr GhcTc
         mfix_arg     = noLocA $ HsLam noAnn LamSingle
                            (MG { mg_alts = noLocA [mkSimpleMatch
                                                     (LamAlt LamSingle)
@@ -1153,9 +1154,16 @@ dsDo ctx stmts res_ty
                                , mg_ext = match_group
                                })
         mfix_pat     = noLocA $ LazyPat noExtField $ mkBigLHsPatTupId rec_tup_pats
-        body         = noLocA $ HsDo body_ty
-                                ctx (noLocA (rec_stmts ++ [ret_stmt]))
+        body         = noLocA $ HsDo body_ty ctx do_stmts
+        -- Pin the statement-list type for MicroHs: the bare
+        -- `noLocA (rec_stmts ++ [ret_stmt])` leaves the annotation
+        -- ambiguous and MicroHs will not unify it through the `HsDo`
+        -- field's `XRec` wrapper by inference alone (same shape as the
+        -- `mfix_arg` ascription above).
+        do_stmts     :: XRec GhcTc [ExprLStmt GhcTc]
+        do_stmts     = noLocA (rec_stmts ++ [ret_stmt])
         ret_app      = nlHsSyntaxApps return_op [mkBigLHsTupId rets]
+        ret_stmt     :: ExprLStmt GhcTc
         ret_stmt     = noLocA $ mkLastStmt ret_app
                      -- This LastStmt will be desugared with dsDo,
                      -- which ignores the return_op in the LastStmt,

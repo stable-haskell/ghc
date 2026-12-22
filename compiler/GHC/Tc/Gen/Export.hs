@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP                #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE FlexibleContexts   #-}
 {-# LANGUAGE LambdaCase         #-}
@@ -53,6 +54,9 @@ import GHC.Types.Name.Reader
 
 import Control.Arrow ( first )
 import Control.Monad ( when )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 import qualified Data.List.NonEmpty as NE
 import Data.Traversable   ( for )
 import Data.List ( sortBy )
@@ -706,7 +710,16 @@ exports_from_avail (Just (L _ rdr_items)) rdr_env imports this_mod
 
 
 ieLWrappedUserRdrName :: LIEWrappedName GhcPs -> n -> GenLocated SrcSpanAnnN (WithUserRdr n)
+#if defined(__MHS__)
+-- 'LIdP' 'GhcPs' stays 'XRec' ('GhcPass' ''Parsed'). '<$>' then looks for
+-- 'Functor' of that stuck application and reports it against the
+-- 'GenLocated' result. Rebuild the located 'WithUserRdr' directly.
+ieLWrappedUserRdrName l n =
+  let L loc rdr = unsafeCoerce (ieLWrappedName l) :: GenLocated SrcSpanAnnN RdrName
+  in L loc (WithUserRdr rdr n)
+#else
 ieLWrappedUserRdrName l n = (\rdr -> WithUserRdr rdr n) <$> ieLWrappedName l
+#endif
 
 -- | In what namespaces should we go looking for an import/export item
 -- that is out of scope, for suggestions in error messages?
@@ -1048,12 +1061,24 @@ addDuplicateFieldExportErr gre others
 --
 -- See Note [Exporting duplicate record fields].
 dupFieldExport_ok :: IE GhcPs -> IE GhcPs -> Bool
+#if defined(__MHS__)
+-- Derived Eq (IE (GhcPass 'Parsed)) is stuck: its context mentions XRec
+-- in the other constructors, and MicroHs will not reduce that family.
+-- Whole-module export items are the same item when their located module
+-- names match. That is the IEModuleContents half of the derived Eq.
+dupFieldExport_ok (IEModuleContents _ m1) (IEModuleContents _ m2) =
+  let L l1 n1 = unsafeCoerce m1 :: LocatedA ModuleName
+      L l2 n2 = unsafeCoerce m2 :: LocatedA ModuleName
+  in l1 == l2 && n1 == n2
+dupFieldExport_ok _ _ = False
+#else
 dupFieldExport_ok ie1 ie2
   | IEModuleContents {} <- ie1
   , ie2 == ie1
   = True
   | otherwise
   = False
+#endif
 
 {- Note [Exporting duplicate declarations]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
