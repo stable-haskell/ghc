@@ -846,6 +846,14 @@ final class ListOps {
         || infoCons == null || infoNil == null || nilCon == null) {
       return NO_PROGRESS;
     }
+    // Note [Sharing append tails]
+    // The ordinary append continuation puts an updating thunk around
+    // the recursive call. Splicing ys directly into a shared prefix
+    // can expose it to multiple entries. SingleEntry clears its captures
+    // on entry and has no indirection to serve a second demand.
+    if (ys instanceof Thunk.SingleEntry) {
+      return NO_PROGRESS;
+    }
     if (yieldNow(f) || f.allocLimitEnabled) {
       return NO_PROGRESS;
     }

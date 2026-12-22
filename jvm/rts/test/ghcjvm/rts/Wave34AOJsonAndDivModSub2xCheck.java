@@ -276,6 +276,44 @@ public final class Wave34AOJsonAndDivModSub2xCheck {
         "w0=" + f.w[0]);
   }
 
+  // See Note [Sharing append tails] in ListOps.
+  private static void checkAppendSharing() {
+    Object xs = charList("a");
+    Object ys = charList("b");
+    Thunk once = Thunk.singleEntryOfRef1(NeverCode.ENTRY, xs);
+    Fiber f = chargedFiber();
+    f.r[0] = NIL_CON;
+    long fuel = f.fuel;
+    long charges = f.unchargedAllocBytes;
+    int result = ThreadObserveOps.appendEvaluated(f, xs, once, CONS_INFO, NIL_INFO, NIL_CON);
+    if (result == ListOps.DONE) {
+      // Two demands on the same returned tail must not read cleared captures.
+      Thunk tail = (Thunk) ((Con.R2) f.r[0]).r1;
+      tail.enter(f);
+      tail.enter(f);
+      check("append-shared-tail-captures", f.r[0] == xs,
+          "second demand read a cleared single-entry environment");
+    }
+    check("append-single-entry-declines", result == ListOps.NO_PROGRESS
+        && f.r[0] == NIL_CON && f.fuel == fuel && f.unchargedAllocBytes == charges,
+        "single-entry tail must keep its updating wrapper");
+    Thunk two = Thunk.singleEntryOfRef2(NeverCode.ENTRY, xs, ys);
+    check("append-long-single-entry-declines",
+        ThreadObserveOps.appendEvaluated(f, charList("abc"), two, CONS_INFO, NIL_INFO,
+            NIL_CON) == ListOps.NO_PROGRESS && f.r[0] == NIL_CON && f.fuel == fuel
+            && f.unchargedAllocBytes == charges, "long copy exposed a single-entry tail");
+    check("append-decline-preserves-environment",
+        once.enter(f) == Abi.CONTINUE && f.r[0] == xs,
+        "declining append consumed its right operand");
+
+    Fiber g = chargedFiber();
+    Thunk lazy = Thunk.ofRef2(NeverCode.ENTRY, xs, ys);
+    check("append-lazy-updatable-tail",
+        ThreadObserveOps.appendEvaluated(g, xs, lazy, CONS_INFO, NIL_INFO, NIL_CON)
+            == ListOps.DONE && ((Con.R2) g.r[0]).r1 == lazy
+            && lazy.stateAcquire() == Thunk.UNEVALUATED, "updating tail must stay lazy");
+  }
+
   private static void checkAppend() {
     Object nil = NIL_CON;
     Object xs = charList("ab");
@@ -611,6 +649,7 @@ public final class Wave34AOJsonAndDivModSub2xCheck {
     checkDivModFuzz(f, isInfo, ipInfo, inInfo);
 
     checkWlenAcc();
+    checkAppendSharing();
     checkAppend();
     checkReverse();
     checkWspan();
