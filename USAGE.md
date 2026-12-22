@@ -43,6 +43,11 @@ with the stage 1 driver in a fresh build directory. Both stages link
 against the pinned GHC library. The separate
 `stage2-deterministic-rebuild` target uses pinned GHC for both builds.
 
+For compiler-only iteration, run `make -f mk/goal0037-stage12.mk stage1-compiler`.
+It reuses the stage 1 Cabal cache and publishes the checked executable at
+`.build/goal0037/stage1-compiler/ghc`. The existing stage 1 pair stays intact.
+Run the full `stage1` target when you need matching `ghc` and `ghcd` binaries.
+
 ## Goal 0037 production JVM compiler
 
 Start with the matching patched 9.14 frontend, its library directory and

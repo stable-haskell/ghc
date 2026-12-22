@@ -4,6 +4,7 @@
 # were deleted; nothing real imported them).
 #
 #   make -f mk/goal0037-stage12.mk stage1 stage2
+#   make -f mk/goal0037-stage12.mk stage1-compiler  (see Note [Stage 1 iteration])
 #
 # Stage 1 builds, with the pinned GHC:
 #   lib:ghc-jvm-umbrella  (native-hs/mstg/ghc-jvm-umbrella.cabal)
@@ -97,6 +98,7 @@ STAGE1_BIN := $(BUILD)/stage1/ghcd
 STAGE2_BIN := $(BUILD)/stage2/ghcd
 STAGE1_GHC_BIN := $(BUILD)/stage1/ghc
 STAGE2_GHC_BIN := $(BUILD)/stage2/ghc
+STAGE1_COMPILER_BIN := $(BUILD)/stage1-compiler/ghc
 # Deterministic-rebuild outputs: disjoint from stage1/selfhost dirs.
 DET_DIR := $(BUILD)/dist-stage2-deterministic
 DET_BIN := $(BUILD)/stage2-deterministic/ghcd
@@ -160,9 +162,15 @@ CABAL_FLAGS_DET = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(DET_D
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
+# Note [Stage 1 iteration]
+# Cabal compiles the driver's shared sources separately for each executable.
+# Requesting only exe:ghc avoids the second compilation and lets Cabal select
+# its dependencies. Share the dist directory with stage1 but keep the checked
+# executable separate so the published ghc and ghcd pair stays in sync.
+
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 stage2-deterministic-rebuild stage2-config-check self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check
+.PHONY: all stage1 stage1-compiler stage2 stage2-deterministic-rebuild stage2-config-check self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check
 
 all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check ## Build both stages (default).
 
@@ -235,6 +243,15 @@ stage1: check-tools prepare-src ## Stage 1: build the real packages with the pin
 	@"$(STAGE1_GHC_BIN)" --backend jvm
 	@"$(STAGE1_GHC_BIN)" --target=bogus in.bmstg 2>/dev/null && { echo "goal0037: bogus --target accepted" >&2; exit 1; } || true
 	@printf '' | "$(STAGE1_GHC_BIN)" --from-mstg - --to-target=jvm 2>/dev/null && { echo "goal0037: empty pipe stage accepted" >&2; exit 1; } || true
+
+stage1-compiler: check-tools prepare-src ## Build and check just the compiler for local iteration.
+	@"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_1) exe:ghc
+	@mkdir -p "$(dir $(STAGE1_COMPILER_BIN))"
+	@$(call copy-stage-exe,$(CABAL_FLAGS_1),ghc,$(STAGE1_COMPILER_BIN).tmp)
+	@"$(STAGE1_COMPILER_BIN).tmp" --self-check
+	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(STAGE1_COMPILER_BIN).tmp" --info
+	@if "$(STAGE1_COMPILER_BIN).tmp" --target=bogus in.bmstg 2>/dev/null; then echo "goal0037: bogus --target accepted" >&2; exit 1; fi
+	@mv "$(STAGE1_COMPILER_BIN).tmp" "$(STAGE1_COMPILER_BIN)"
 
 stage2-config-check: ## Print resolved stage1-only selfhost config; fail closed on bad libdir/hc-pkg.
 	@test -n "$(STAGE1_LIBDIR)" -a -f "$(STAGE1_LIBDIR)/settings" -a -d "$(STAGE1_LIBDIR)/package.conf.d" || { echo "goal0037: stage1 libdir '$(STAGE1_LIBDIR)' missing settings/package.conf.d (pinned GHC= must resolve via --print-libdir)" >&2; exit 1; }
