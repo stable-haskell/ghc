@@ -35,6 +35,11 @@ package *
 package rts
   optimization: 1
 
+-- text.cabal hardcodes -O2 in ghc-options, overriding `optimization: False`
+-- above; force -O0 for Stage 2 (Stage 3 builds all packages at -O1).
+package text
+  ghc-options: -O0
+
 -- Use prebuilt MicroHs Stage 1 build tools from PATH / --with-PROG instead
 -- of building them with the (nonexistent) GHC0 build compiler.
 --
