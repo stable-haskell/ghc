@@ -4681,7 +4681,9 @@ public final class BigNatOps {
     // before copying the (potentially broad) dividend. Snapshot
     // refusal is pristine and installs no monitor, so this ordering
     // changes no observable state on the decline path.
-    long[] bw = entrySnapshot(bv);
+    // Apply the same width limits to the protected copy. In particular,
+    // don't copy a multi-limb divisor just to reject it on the next line.
+    long[] bw = bv.bigNatLimbSnapshotOrNull(1, 1);
     if (bw == null || bw.length != 1) {
       return false;
     }
@@ -4689,7 +4691,7 @@ public final class BigNatOps {
     if (Long.compareUnsigned(d, 1L) <= 0) {
       return false;
     }
-    long[] aw = entrySnapshot(av);
+    long[] aw = av.bigNatLimbSnapshotOrNull(2, 2);
     if (aw == null || aw.length == 0 || aw.length > 2) {
       return false;
     }
@@ -4710,7 +4712,10 @@ public final class BigNatOps {
     // Pinned word-divisor branch: exactly one 8-byte allocation for
     // the nonzero remainder (see the note above); fuel stays n + 1.
     long charge = AllocationCharge.newByteArrayBytes(8L);
-    f.r[0] = pack(new long[] {rem}, 1);
+    // The one-word divisor snapshot is private to this entry. Transfer
+    // that storage to the result, leaving the source and all aliases intact.
+    bw[0] = rem;
+    f.r[0] = pack(bw, 1);
     AllocationCharge.chargeAfterSuccess(f, charge);
     f.fuel -= cost;
     return true;

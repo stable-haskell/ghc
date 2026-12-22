@@ -98,6 +98,46 @@ public final class BigNatEntryCheck {
     check(name + " refuses", !BigNatOps.tryRemEntry(f, a, b));
     checkPristine(name, f, fuel, counter);
   }
+  private static void checkRemStorage() {
+    ByteArray a = canon(new long[] {100L});
+    ByteArray wide = frozenWide(limbs(8, 41));
+    Fiber f = fiber(1000);
+    refuseRem("wide divisor", f, a, wide);
+    // Regression: a rejected eight-limb divisor used to incur a full
+    // snapshot before the width check. Detect that copy by payload alone,
+    // independent of object header size, when allocation counters exist.
+    if (java.lang.management.ManagementFactory.getThreadMXBean()
+        instanceof com.sun.management.ThreadMXBean bean
+        && bean.isThreadAllocatedMemorySupported() && bean.isThreadAllocatedMemoryEnabled()) {
+      int trials = 20_000;
+      for (int round = 0; round < 2; round++) {
+        long start = bean.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < trials; i++) {
+          if (BigNatOps.tryRemEntry(f, a, wide)) {
+            throw new AssertionError("accepted a wide divisor");
+          }
+        }
+        long bytes = bean.getCurrentThreadAllocatedBytes() - start;
+        if (round == 1) {
+          check("wide divisor declines before copying payload", bytes < 64L * trials);
+        }
+      }
+    }
+    // (+) A logically one-limb frozen alias can have larger capacity.
+    // Transferring its snapshot must leave the result and source independent.
+    long[] words = {7L, 88L};
+    ByteArray divisor = frozenTrimmed(words, 1);
+    long[] before = words.clone();
+    Fiber hit = fiber(2);
+    check("trimmed divisor commits", BigNatOps.tryRemEntry(hit, a, divisor));
+    check("divisor intact", Arrays.equals(words, before));
+    words[0] = 9L;
+    check("independent remainder", hit.r[0] instanceof ByteArray r
+        && Arrays.equals(snapshot(r), new long[] {2L}) && hit.fuel == 0);
+    // (-) The same logical width on a writable alias is still ineligible.
+    refuseRem("thawed divisor", fiber(2), a, divisor.thaw());
+  }
+
   public static void main(String[] args) {
     // (-) fastRuntime-false mode (no grant on this JVM): every entry declines pristine.
     if (!Boolean.getBoolean("ghcjvm.fastRuntime")
@@ -110,6 +150,7 @@ public final class BigNatEntryCheck {
       System.out.println("BigNatEntryCheck: all probes passed (fastRuntime-false mode)");
       return;
     }
+    checkRemStorage();
     // (+) mulWord 257 limbs: general (n+1)-limb trimmed allocation charge.
     {
       long[] aw = limbs(257, 11); ByteArray a = canon(aw);
