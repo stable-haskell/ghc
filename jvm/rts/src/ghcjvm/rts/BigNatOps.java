@@ -14477,6 +14477,38 @@ public final class BigNatOps {
     return true;
   }
 
+  // Note [Threaded equal-width pair division]
+  //
+  // The equal-width pair lane below used to re-derive everything its
+  // callers had already measured: the B2-routed callers
+  // (`quotRemWide`/`divModWide`) arrive with one single-walk probe per
+  // operand threaded through (`pa`/`pb`, See Note [Divided-operand probe
+  // threading] and Note [B2 fused word-divisor and shape-routed division
+  // dispatch]) and only enter on `probeEff(pa) == probeEff(pb)` with
+  // valid non-zero signs, yet the lane re-checked constructor classes
+  // and tags, re-cast both backings, and re-walked both `effLen` trims
+  // before reading a limb. That re-decode is now deleted: the lane takes
+  // the threaded probes, re-checks only the packed sign/eff registers
+  // (and the non-small guard its two callers already guarantee), and
+  // reads limbs once. Shapes at most four limbs run the register kernel
+  // in `sameLenPairDirectSmall4` (compare, both differences, and the
+  // `d < b` decline test in `long` locals, packed through the exact
+  // `packTrimmed`/`packUnsignedWord` constructors `subMag4` uses);
+  // wider shapes keep the generalized array body bit-for-bit. Every
+  // outcome (equal / less / single-subtract / flooring adjust / decline
+  // at `|d| >= |b|`) and every decline is value-identical to the leg
+  // this replaces: the register kernel computes the same unsigned
+  // differences as `subMag` and applies the same lexicographic
+  // `d < b` test `compareLimbs` applied. Gating keys only on probed
+  // signs and effective limb counts: no width, value, or symbol
+  // special-casing beyond the general <=4 register window `subMag4`
+  // already establishes. The decline outcome is reachable only when
+  // the divisor's top limb is below half range, so `|a| >= 2|b|` can
+  // still fit the same effective width; a normalized (top-bit-set)
+  // divisor at equal width always has `|a| < 2|b|`. No profiling hooks
+  // live in this lane: outcome coverage is exercised through the
+  // public pair entries by {@code BigNatEqualWidthDivisionCheck}.
+
   /**
    * Note [General same-length divMod fast path]
    *
@@ -14502,37 +14534,29 @@ public final class BigNatOps {
    * ({@code q - 1}, {@code |b| - |r|}) over the same decoded views instead of
    * re-dividing or adjusting through {@link #integerSub}/{@link #integerAdd}.
    */
-  private static UnboxedRet.RetRR sameLenPairDirect(Con ca, Con cb,
+  private static UnboxedRet.RetRR sameLenPairDirect(Con ca, Con cb, long pa, long pb,
       Info infoIS, Info infoIP, Info infoIN, boolean floor) {
-    if (ca instanceof Con.W1 || cb instanceof Con.W1) {
+    int sa = probeSign(pa);
+    int sb = probeSign(pb);
+    int n = probeEff(pa);
+    // Register-only re-check of the threaded probe facts (validity,
+    // signs, equal effective widths are established by the entry probe
+    // and the routed callers; see Note [Threaded equal-width pair
+    // division]). Anything else declines exactly as the former
+    // re-decode declined.
+    if (sa == PROBE_INVALID || sb == PROBE_INVALID || sa == 0 || sb == 0
+        || n <= 0 || probeEff(pb) != n
+        || ca instanceof Con.W1 || cb instanceof Con.W1) {
       return null;
     }
-    if (!(ca instanceof Con.R1 ra) || !(cb instanceof Con.R1 rb)) {
-      return null;
-    }
-    if (ca.info == null || cb.info == null) {
-      return null;
-    }
-    int ta = ca.info.tag;
-    int tb = cb.info.tag;
-    if ((ta != 2 && ta != 3) || (tb != 2 && tb != 3)) {
-      return null;
-    }
-    if (!(ra.r0 instanceof ByteArray aa) || !(rb.r0 instanceof ByteArray bb)) {
-      return null;
-    }
-    int rawA = aa.length();
-    int rawB = bb.length();
-    if (rawA == 0 || (rawA & 7) != 0 || rawB == 0 || (rawB & 7) != 0) {
-      return null;
-    }
-    int an = effLen(aa, rawA >>> 3);
-    int bn = effLen(bb, rawB >>> 3);
-    if (an == 0 || bn == 0 || an != bn) {
-      return null;
-    }
-    int sa = ta == 2 ? 1 : -1;
-    int sb = tb == 2 ? 1 : -1;
+    return n <= 4
+        ? sameLenPairDirectSmall4(ca, cb, sa, sb, n, infoIS, infoIP, infoIN, floor)
+        : sameLenPairDirectWide(ca, cb, sa, sb, n, infoIS, infoIP, infoIN, floor);
+  }
+
+  private static UnboxedRet.RetRR sameLenPairDirectWide(Con ca, Con cb, int sa, int sb, int an,
+      Info infoIS, Info infoIP, Info infoIN, boolean floor) {
+    int bn = an;
     long[] ma = readMagLimbsNoCopy(ca, an);
     long[] mb = readMagLimbsNoCopy(cb, bn);
     int top = compareLimbs(ma, an, mb, bn);
@@ -14582,6 +14606,140 @@ public final class BigNatOps {
     Con q = boxIS(null, -2L, infoIS);
     Con r = packSignedLimbs(null, sb, subMag(mb, bn, d, effectiveLength(d, an)),
         infoIS, infoIP, infoIN);
+    if (q == null || r == null) {
+      return null;
+    }
+    return new UnboxedRet.RetRR(q, r);
+  }
+
+  /** Pack <=4 register difference limbs exactly as {@link #packSignedLimbs} (see {@link #subMag4}). */
+  private static Con packSmall4(int sign, long d0, long d1, long d2, long d3,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (d3 != 0L) {
+      return packTrimmed(null, sign, new long[] {d0, d1, d2, d3}, 4, infoIS, infoIP, infoIN);
+    }
+    if (d2 != 0L) {
+      return packTrimmed(null, sign, new long[] {d0, d1, d2}, 3, infoIS, infoIP, infoIN);
+    }
+    if (d1 != 0L) {
+      return packTrimmed(null, sign, new long[] {d0, d1}, 2, infoIS, infoIP, infoIN);
+    }
+    if (d0 != 0L) {
+      return packUnsignedWord(null, sign, d0, infoIS, infoIP, infoIN);
+    }
+    return newIS(null, 0L, infoIS);
+  }
+
+  /**
+   * Register kernel for {@link #sameLenPairDirect} at {@code n <= 4}
+   * (see Note [Threaded equal-width pair division]). One view fetch per
+   * operand, every limb in a {@code long} local (zero past {@code n}),
+   * top-down unsigned compare, the same borrow recurrence as
+   * {@link #subMag4}, and the same lexicographic {@code d < b} decline
+   * test as the wide body -- with no heap difference array, no
+   * {@code compareLimbs} rescan, and no second trim. Packs are uncharged
+   * (null fiber), exactly like the wide body; the caller charges.
+   */
+  private static UnboxedRet.RetRR sameLenPairDirectSmall4(Con ca, Con cb, int sa, int sb, int n,
+      Info infoIS, Info infoIP, Info infoIN, boolean floor) {
+    long[] aw = wordsView(ca);
+    long[] bw = wordsView(cb);
+    long a0 = limbOf(ca, aw, n, 0);
+    long b0 = limbOf(cb, bw, n, 0);
+    long a1 = n > 1 ? limbOf(ca, aw, n, 1) : 0L;
+    long b1 = n > 1 ? limbOf(cb, bw, n, 1) : 0L;
+    long a2 = n > 2 ? limbOf(ca, aw, n, 2) : 0L;
+    long b2 = n > 2 ? limbOf(cb, bw, n, 2) : 0L;
+    long a3 = n > 3 ? limbOf(ca, aw, n, 3) : 0L;
+    long b3 = n > 3 ? limbOf(cb, bw, n, 3) : 0L;
+    int cmp = 0;
+    if (n > 3) {
+      cmp = Long.compareUnsigned(a3, b3);
+    }
+    if (cmp == 0 && n > 2) {
+      cmp = Long.compareUnsigned(a2, b2);
+    }
+    if (cmp == 0 && n > 1) {
+      cmp = Long.compareUnsigned(a1, b1);
+    }
+    if (cmp == 0) {
+      cmp = Long.compareUnsigned(a0, b0);
+    }
+    if (cmp == 0) {
+      Con q = boxIS(null, sa == sb ? 1L : -1L, infoIS);
+      Con r = boxIS(null, 0L, infoIS);
+      if (q == null || r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    if (cmp < 0) {
+      if (!floor || sa == sb) {
+        Con q = boxIS(null, 0L, infoIS);
+        if (q == null) {
+          return null;
+        }
+        Con r = isCanonicalIntCon(ca) ? ca
+            : packSignedLimbs(null, sa, magLimbsCons(ca), infoIS, infoIP, infoIN);
+        if (r == null) {
+          return null;
+        }
+        return new UnboxedRet.RetRR(q, r);
+      }
+      long d0 = b0 - a0;
+      long br = Long.compareUnsigned(b0, a0) < 0 ? 1L : 0L;
+      long d1 = b1 - a1 - br;
+      br = Long.compareUnsigned(b1, a1) < 0 || (br != 0L && b1 - a1 == 0L) ? 1L : 0L;
+      long d2 = b2 - a2 - br;
+      br = Long.compareUnsigned(b2, a2) < 0 || (br != 0L && b2 - a2 == 0L) ? 1L : 0L;
+      long d3 = b3 - a3 - br;
+      Con q = boxIS(null, -1L, infoIS);
+      if (q == null) {
+        return null;
+      }
+      Con r = packSmall4(sb, d0, d1, d2, d3, infoIS, infoIP, infoIN);
+      if (r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    long d0 = a0 - b0;
+    long br = Long.compareUnsigned(a0, b0) < 0 ? 1L : 0L;
+    long d1 = a1 - b1 - br;
+    br = Long.compareUnsigned(a1, b1) < 0 || (br != 0L && a1 - b1 == 0L) ? 1L : 0L;
+    long d2 = a2 - b2 - br;
+    br = Long.compareUnsigned(a2, b2) < 0 || (br != 0L && a2 - b2 == 0L) ? 1L : 0L;
+    long d3 = a3 - b3 - br;
+    int dc = Long.compareUnsigned(d3, b3);
+    if (dc == 0) {
+      dc = Long.compareUnsigned(d2, b2);
+    }
+    if (dc == 0) {
+      dc = Long.compareUnsigned(d1, b1);
+    }
+    if (dc == 0) {
+      dc = Long.compareUnsigned(d0, b0);
+    }
+    if (dc >= 0) {
+      return null;
+    }
+    if (!floor || sa == sb) {
+      Con q = boxIS(null, sa == sb ? 1L : -1L, infoIS);
+      Con r = packSmall4(sa, d0, d1, d2, d3, infoIS, infoIP, infoIN);
+      if (q == null || r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    long e0 = b0 - d0;
+    long br2 = Long.compareUnsigned(b0, d0) < 0 ? 1L : 0L;
+    long e1 = b1 - d1 - br2;
+    br2 = Long.compareUnsigned(b1, d1) < 0 || (br2 != 0L && b1 - d1 == 0L) ? 1L : 0L;
+    long e2 = b2 - d2 - br2;
+    br2 = Long.compareUnsigned(b2, d2) < 0 || (br2 != 0L && b2 - d2 == 0L) ? 1L : 0L;
+    long e3 = b3 - d3 - br2;
+    Con q = boxIS(null, -2L, infoIS);
+    Con r = packSmall4(sb, e0, e1, e2, e3, infoIS, infoIP, infoIN);
     if (q == null || r == null) {
       return null;
     }
@@ -14782,7 +14940,7 @@ public final class BigNatOps {
       return true;
     }
     if (an == bn) {
-      UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, false);
+      UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, pa, pb, infoIS, infoIP, infoIN, false);
       if (sl != null) {
         Con sq = (Con) sl.r0;
         Con sr = (Con) sl.r1;
@@ -14912,7 +15070,7 @@ public final class BigNatOps {
       return true;
     }
     if (an == bn) {
-      UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, infoIS, infoIP, infoIN, true);
+      UnboxedRet.RetRR sl = sameLenPairDirect(ca, cb, pa, pb, infoIS, infoIP, infoIN, true);
       if (sl != null) {
         Con sq = (Con) sl.r0;
         Con sr = (Con) sl.r1;
