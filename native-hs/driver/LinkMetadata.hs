@@ -39,10 +39,9 @@
 -- refused on every other kind and on imports.
 --
 -- Hashes are supplied data, never computed here: no ZIP parsing, no CRC,
--- no SHA, no filesystem, no FFI. Only @base@ imports.
+-- no SHA, no filesystem, no FFI. Only @base@ and @bytestring@ imports
+-- (the one cursor grammar over @String@ and ASCII bytes).
 --
--- Pinned toolchain identity: GHC 9.14 with provisioned boot package
--- base only. No cabal, no extra packages.
 module LinkMetadata
   ( -- * Pinned wire identity
     linkFormat
@@ -53,6 +52,7 @@ module LinkMetadata
     -- * Canonical JSON
   , JVal (..)
   , parseCanonical
+  , parseCanonicalBytes
   , renderCanonical
     -- * Model
   , Identity (..)
@@ -67,6 +67,7 @@ module LinkMetadata
     -- * Codec
   , decodeManifest
   , decodeManifestChecked
+  , decodeManifestCheckedBytes
   , encodeManifest
   , forwardingEvidence
   , identityKey
@@ -75,8 +76,11 @@ module LinkMetadata
   , manifestSummary
   ) where
 
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
 import Data.Char (chr, intToDigit, isDigit, isHexDigit, ord)
 import Data.List (sortOn, stripPrefix)
+import Data.Word (Word8)
 
 -- ------------------------------------------------------------ constants
 
@@ -108,95 +112,276 @@ data JVal
   | JBool Bool
   deriving (Eq, Show)
 
+-- ------------------------------------------------------------ canonical input
+
+-- | The one cursor for the one canonical grammar: a remaining 'String'
+-- spine for 'String' clients, or a remaining byte offset into an
+-- 'Ascii' payload that the caller has already checked is all-ASCII.
+-- 'String' clients are never converted to bytes, so their behaviour
+-- (including code-point diagnostics) is identical to the original
+-- 'String' reference grammar.
+data Input = Chars String | Ascii !ByteString !Int
+
+-- | Read one character at the cursor. Byte reads use 'BS.index' only
+-- behind the bounds guard.
+{-# INLINE inpUncons #-}
+inpUncons :: Input -> Maybe (Char, Input)
+inpUncons (Chars []) = Nothing
+inpUncons (Chars (c : rest)) = Just (c, Chars rest)
+inpUncons (Ascii bs i)
+  | i < BS.length bs =
+      Just (chr (fromIntegral (BS.index bs i)), Ascii bs (i + 1))
+  | otherwise = Nothing
+
+{-# INLINE inpHead #-}
+inpHead :: Input -> Maybe Char
+inpHead inp = fmap fst (inpUncons inp)
+
+-- | Drop the first character; total, and only called where 'inpHead'
+-- has already shown a character is present.
+{-# INLINE inpDrop1 #-}
+inpDrop1 :: Input -> Input
+inpDrop1 inp =
+  case inpUncons inp of
+    Just (_, rest) -> rest
+    Nothing -> inp
+
+inpNull :: Input -> Bool
+inpNull (Chars s) = null s
+inpNull (Ascii bs i) = i >= BS.length bs
+
+-- | Characters remaining: for 'Chars' the spine length, for 'Ascii'
+-- the byte length minus the offset (ASCII bytes are one char each).
+inpRemaining :: Input -> Int
+inpRemaining (Chars s) = length s
+inpRemaining (Ascii bs i) = BS.length bs - i
+
+-- | Strip a literal at the cursor if present: 'stripPrefix' on a
+-- 'String' spine, a guarded 'BS.index' byte scan on ASCII bytes.
+-- This is scanning specialisation only; every caller shares the one
+-- grammar below.
+inpStripPrefix :: String -> Input -> Maybe Input
+inpStripPrefix lit (Chars s) = fmap Chars (stripPrefix lit s)
+inpStripPrefix lit (Ascii bs i) = go i lit
+  where
+    n = BS.length bs
+    go j [] = Just (Ascii bs j)
+    go j (c : cs)
+      | j < n && BS.index bs j == asciiWord8 c = go (j + 1) cs
+      | otherwise = Nothing
+
+asciiWord8 :: Char -> Word8
+asciiWord8 c = fromIntegral (ord c)
+
+isAsciiByte :: Word8 -> Bool
+isAsciiByte w = w < 128
+
 -- | Parse canonical JSON exactly as @ghcjvm.rts.Json@: no whitespace
 -- outside strings, sorted unique keys (code-point order), strict numbers,
 -- canonical escapes only, no trailing bytes, BOM refused.
+--
+-- Note [One canonical grammar]
+-- There is exactly one grammar below, over 'Input'. Both clients use
+-- it: 'parseCanonical' passes its 'String' untouched as 'Chars', and
+-- 'parseCanonicalBytes' passes its already ASCII-checked payload as
+-- 'Ascii'. Only scanning is specialised per representation (the plain
+-- string run, literal and key matching); object, array, escape and
+-- number validation, depth and sorted-key checks, and every @V1.1@
+-- diagnostic are shared, so the two clients cannot drift. Byte
+-- payloads with a byte at or above 128 are refused here; raw-byte
+-- callers (the production boot index) fall back to strict UTF-8
+-- decoding there and re-enter through the 'String' client.
 parseCanonical :: String -> Either String JVal
 parseCanonical input =
   case input of
     ('\xFEFF' : _) -> Left "V1.1: byte-order mark"
     _ ->
-      case parseValue input 0 of
+      case parseValue (Chars input) 0 of
         Left err -> Left err
         Right (val, rest) ->
-          if null rest
+          if inpNull rest
             then Right val
-            else Left ("V1.1: trailing input at offset " ++ show (length input - length rest))
+            else Left ("V1.1: trailing input at offset " ++ show (length input - inpRemaining rest))
+
+-- | Parse canonical JSON from ASCII bytes. See Note [One canonical grammar].
+parseCanonicalBytes :: ByteString -> Either String JVal
+parseCanonicalBytes bs
+  | hasBomPrefix = Left "V1.1: byte-order mark"
+  | not (BS.all isAsciiByte bs) =
+      Left "V1.1: non-ASCII byte in canonical ASCII input"
+  | otherwise =
+      case parseValue (Ascii bs 0) 0 of
+        Left err -> Left err
+        Right (val, rest) ->
+          if inpNull rest
+            then Right val
+            else Left ("V1.1: trailing input at offset " ++ show (trailingOffset rest))
+  where
+    n = BS.length bs
+    hasBomPrefix =
+      n >= 3
+        && BS.index bs 0 == 0xEF
+        && BS.index bs 1 == 0xBB
+        && BS.index bs 2 == 0xBF
+    -- Only the 'Ascii' cursor reaches here; its offset is the
+    -- character offset because every byte is ASCII.
+    trailingOffset (Ascii _ i) = i
+    trailingOffset (Chars _) = 0
 
 -- | Current nesting depth: composites increment before checking the bound,
 -- mirroring @Json.Parser.enter@ (depths @1..128@ admitted).
-parseValue :: String -> Int -> Either String (JVal, String)
-parseValue [] _ = Left "V1.1: unexpected end of input"
-parseValue ('{' : rest) depth = parseObject rest depth
-parseValue ('[' : rest) depth = parseArray rest depth
-parseValue ('"' : rest) _ = fmap (\(t, r) -> (JStr t, r)) (parseString rest)
-parseValue ('t' : 'r' : 'u' : 'e' : rest) _ = Right (JBool True, rest)
-parseValue ('f' : 'a' : 'l' : 's' : 'e' : rest) _ = Right (JBool False, rest)
-parseValue s@(c : _) _
-  | isDigit c = fmap (\(n, r) -> (JNum n, r)) (parseNumber s)
-  | otherwise = Left ("V1.1: unexpected character '" ++ [c] ++ "'")
+parseValue :: Input -> Int -> Either String (JVal, Input)
+parseValue inp depth =
+  case inpUncons inp of
+    Nothing -> Left "V1.1: unexpected end of input"
+    Just ('{', rest) -> parseObject rest depth
+    Just ('[', rest) -> parseArray rest depth
+    Just ('"', rest) ->
+      case parseString rest of
+        Left err -> Left err
+        Right (t, r) -> Right (JStr t, r)
+    Just ('t', _) ->
+      case inpStripPrefix "true" inp of
+        Just rest -> Right (JBool True, rest)
+        Nothing -> unexpected inp
+    Just ('f', _) ->
+      case inpStripPrefix "false" inp of
+        Just rest -> Right (JBool False, rest)
+        Nothing -> unexpected inp
+    Just (c, _)
+      | isDigit c -> parseNumberValue inp
+      | otherwise -> Left ("V1.1: unexpected character '" ++ [c] ++ "'")
+  where
+    unexpected i =
+      Left ("V1.1: unexpected character '" ++ [c] ++ "'")
+      where
+        c = case inpHead i of
+              Just h -> h
+              Nothing -> '?'
+
+parseNumberValue :: Input -> Either String (JVal, Input)
+parseNumberValue inp =
+  case parseNumber inp of
+    Left err -> Left err
+    Right (n, r) -> Right (JNum n, r)
 
 -- | Strict canonical numbers: no sign, no leading zeros, no fraction
 -- or exponent, at most @2^31-1@ (mirrors @Json.Parser.number@).
-parseNumber :: String -> Either String (Int, String)
-parseNumber s =
-  let (digits, rest) = span isDigit s
-  in case digits of
-       [] -> Left "V1.1: invalid number"
-       ('0' : _ : _) -> Left "V1.1: leading zero"
-       _ ->
-         case rest of
-           ('.' : _) -> Left "V1.1: fraction or exponent"
-           ('e' : _) -> Left "V1.1: fraction or exponent"
-           ('E' : _) -> Left "V1.1: fraction or exponent"
-           _ ->
-             if length digits > 10
-               then Left "V1.1: number out of range"
-               else
-                 -- B3: strict accumulation so a long digit run cannot
-                 -- retain a chain of suspended additions (total explicit
-                 -- recursion; no bare 'foldl'').
-                 let n = accumulate 0 digits
-                     accumulate !total [] = total
-                     accumulate !total (digit : remaining) =
-                       accumulate (total * 10 + toInteger (ord digit - ord '0')) remaining
-                 in if n >= 2 ^ (31 :: Integer)
-                      then Left "V1.1: number out of range"
-                      else Right (fromInteger n, rest)
-
--- | Canonical strings: raw control characters refused; only @\\\"@,
--- @\\\\@ and @\\u00xx@ (lowercase hex, control characters only) escapes.
-parseString :: String -> Either String (String, String)
-parseString = go []
+--
+-- Note [Single-pass numbers]
+-- One strict scan carries the digit count, a capped 'Int' value and
+-- the leading-zero fact, so no copied digit spine ('span') and no
+-- boxed 'Integer' per digit is allocated. The accumulator never
+-- exceeds @2^31@, so each step stays below @2^35@ on the 64-bit
+-- machine model. Rejection order is unchanged: leading zero, then
+-- fraction\/exponent, then digit-count\/value range.
+parseNumber :: Input -> Either String (Int, Input)
+parseNumber inp = scan 0 0 False inp
   where
-    go _ [] = Left "V1.1: unterminated string"
-    go acc ('"' : rest) = Right (reverse acc, rest)
-    go acc (c : rest)
-      | c < '\x20' = Left "V1.1: raw control character in string"
-      | c == '\\' =
-          case rest of
-            [] -> Left "V1.1: unterminated escape"
-            (e : rest2) ->
-              case e of
-                '"' -> go ('"' : acc) rest2
-                '\\' -> go ('\\' : acc) rest2
-                'u' ->
-                  case parseUnicode rest2 of
-                    Left err -> Left err
-                    Right (ch, rest3) -> go (ch : acc) rest3
-                _ -> Left ("V1.1: non-canonical escape \\" ++ [e])
-      | otherwise = go (c : acc) rest
+    -- See Note [Single-pass numbers].
+    scan :: Int -> Int -> Bool -> Input -> Either String (Int, Input)
+    scan !count !value !firstZero rest =
+      case inpUncons rest of
+        Just (c, rest')
+          | firstZero && isDigit c -> Left "V1.1: leading zero"
+          | isDigit c ->
+              scan (count + 1) (step value c)
+                (count == 0 && c == '0') rest'
+        _ -> finish count value rest
+    finish !count !value rest
+      | count == 0 = Left "V1.1: invalid number"
+      | isFractionStart rest = Left "V1.1: fraction or exponent"
+      | count > 10 || value >= 2147483648 =
+          Left "V1.1: number out of range"
+      | otherwise = Right (value, rest)
+    isFractionStart rest =
+      case inpHead rest of
+        Just c -> c == '.' || c == 'e' || c == 'E'
+        Nothing -> False
+    -- Cap at @2^31@: every larger prefix stays out of range, and the
+    -- capped value itself is refused by the range check above.
+    step value c =
+      let w = value * 10 + (ord c - ord '0')
+      in if w > 2147483647 then 2147483648 else w
+
+-- | Canonical strings: raw control characters refused; only @\"@,
+-- @\\@ and @\\u00xx@ (lowercase hex, control characters only) escapes.
+--
+-- Note [Plain string spine]
+-- A plain run (no escape, no raw control character before the closing
+-- quote) is scanned without allocating, then copied once: one retained
+-- spine per character instead of the reversed accumulator spine plus
+-- its reversal. The scan is the one specialised part: a counting scan
+-- with 'take' on 'Chars', a guarded 'BS.index' scan with
+-- a backwards copy on 'Ascii'. Hitting a backslash,
+-- a raw control character or end of input falls back to the shared
+-- escape-aware parser below, so escapes decode identically and every
+-- diagnostic keeps its original text and precedence.
+parseString :: Input -> Either String (String, Input)
+parseString inp =
+  case scanPlain inp of
+    Just r -> Right r
+    Nothing -> go [] inp
+  where
+    -- See Note [Plain string spine].
+    scanPlain (Chars text) = goChars 0 text
+      where
+        goChars _ [] = Nothing
+        goChars !n ('"' : rest) = Just (take n text, Chars rest)
+        goChars !n (c : rest)
+          | c < '\x20' || c == '\\' = Nothing
+          | otherwise = goChars (n + 1) rest
+    scanPlain (Ascii bs i) = goAscii i
+      where
+        n = BS.length bs
+        copyAscii !j !acc
+          | j <= i = acc
+          | otherwise =
+              let !c = chr (fromIntegral (BS.index bs (j - 1)))
+              in copyAscii (j - 1) (c : acc)
+        goAscii !j
+          | j >= n = Nothing
+          | BS.index bs j == 34 =
+              Just (copyAscii j [], Ascii bs (j + 1))
+          | BS.index bs j < 32 || BS.index bs j == 92 = Nothing
+          | otherwise = goAscii (j + 1)
+    go acc rest =
+      case inpUncons rest of
+        Nothing -> Left "V1.1: unterminated string"
+        Just ('"', rest') -> Right (reverse acc, rest')
+        Just (c, rest')
+          | c < '\x20' -> Left "V1.1: raw control character in string"
+          | c == '\\' -> escape acc rest'
+          | otherwise -> go (c : acc) rest'
+    escape acc rest =
+      case inpUncons rest of
+        Nothing -> Left "V1.1: unterminated escape"
+        Just ('"', rest') -> go ('"' : acc) rest'
+        Just ('\\', rest') -> go ('\\' : acc) rest'
+        Just ('u', rest') ->
+          case parseUnicode rest' of
+            Left err -> Left err
+            Right (ch, rest'') -> go (ch : acc) rest''
+        Just (e, _) -> Left ("V1.1: non-canonical escape \\" ++ [e])
 
 -- | Exactly @\\u00xx@: @00@ prefix, lowercase hex, value below @0x20@.
-parseUnicode :: String -> Either String (Char, String)
-parseUnicode (h1 : h2 : h3 : h4 : rest)
-  | h1 == '0' && h2 == '0' && isLowerHex h3 && isLowerHex h4 =
-      let code = hexVal h3 * 16 + hexVal h4
-      in if code < 0x20
-           then Right (chr code, rest)
-           else Left "V1.1: escaped a character that is not a control character"
-  | otherwise = Left "V1.1: only \\u00xx escapes of control characters are canonical"
-parseUnicode _ = Left "V1.1: only \\u00xx escapes of control characters are canonical"
+parseUnicode :: Input -> Either String (Char, Input)
+parseUnicode inp =
+  case take4 inp of
+    Just (h1, h2, h3, h4, rest)
+      | h1 == '0' && h2 == '0' && isLowerHex h3 && isLowerHex h4 ->
+          let code = hexVal h3 * 16 + hexVal h4
+          in if code < 0x20
+               then Right (chr code, rest)
+               else Left "V1.1: escaped a character that is not a control character"
+    _ -> Left "V1.1: only \\u00xx escapes of control characters are canonical"
+  where
+    take4 i0 = do
+      (a, i1) <- inpUncons i0
+      (b, i2) <- inpUncons i1
+      (c, i3) <- inpUncons i2
+      (d, i4) <- inpUncons i3
+      pure (a, b, c, d, i4)
 
 isLowerHex :: Char -> Bool
 isLowerHex c = isDigit c || (c >= 'a' && c <= 'f')
@@ -212,55 +397,66 @@ hexVal c
 -- forward character lists the generic parser builds. Match the closing
 -- quote too: a prefix, escape or unknown key takes the original parser
 -- with its original input. The schema and canonical order checks below
--- apply to both paths.
-parseKey :: String -> Either String (String, String)
-parseKey ('"' : text@(initial : _)) = match candidates
+-- apply to the one grammar. Key matching is scanning only
+-- ('inpStripPrefix'); the recognised spellings live in 'keyCandidates'.
+parseKey :: Input -> Either String (String, Input)
+parseKey inp =
+  case inpUncons inp of
+    Just ('"', rest) -> matchKey rest
+    _ -> Left "V1.1: expected a key"
   where
-    -- See Note [Shared manifest keys].
-    candidates = case initial of
-      'a' -> ["arg_reps", "args", "arity"]
-      'b' -> ["bindings", "bytes"]
-      'c' -> ["class", "con", "constructors"]
-      'd' -> ["dead_end"]
-      'e' -> ["entity"]
-      'f' -> ["field_reps", "format", "forwarded"]
-      'i' -> ["id", "imports"]
-      'k' -> ["kind"]
-      'l' -> ["label"]
-      'm' -> ["module"]
-      'n' -> ["name", "ns", "null_addr"]
-      'o' -> ["ord"]
-      'p' -> ["parent"]
-      'r' -> ["refs", "refusal", "result_reps", "rts_abi"]
-      's' -> ["static", "static_defs", "statics"]
-      't' -> ["tag"]
-      'u' -> ["unit"]
-      'v' -> ["version"]
-      'w' -> ["word"]
-      _ -> []
-    match [] = parseString text
-    match (key : keys) = case stripPrefix key text of
-      Just ('"' : rest) -> Right (key, rest)
-      _ -> match keys
-parseKey ('"' : []) = parseString []
-parseKey _ = Left "V1.1: expected a key"
+    matchKey rest =
+      case inpHead rest of
+        Just initial -> match (keyCandidates initial)
+        Nothing -> parseString rest
+      where
+        match [] = parseString rest
+        match (key : keys) =
+          case inpStripPrefix key rest of
+            Just after
+              | inpHead after == Just '"' -> Right (key, inpDrop1 after)
+            _ -> match keys
 
-expectColon :: String -> Either String String
-expectColon (':' : rest) = Right rest
-expectColon [] = Left "V1.1: unexpected end of input (expected ':')"
-expectColon _ = Left "V1.1: expected ':'"
+-- | Shared-key spellings by initial character, in exactly one place.
+keyCandidates :: Char -> [String]
+keyCandidates initial = case initial of
+  'a' -> ["arg_reps", "args", "arity"]
+  'b' -> ["bindings", "bytes"]
+  'c' -> ["class", "con", "constructors"]
+  'd' -> ["dead_end"]
+  'e' -> ["entity"]
+  'f' -> ["field_reps", "format", "forwarded"]
+  'i' -> ["id", "imports"]
+  'k' -> ["kind"]
+  'l' -> ["label"]
+  'm' -> ["module"]
+  'n' -> ["name", "ns", "null_addr"]
+  'o' -> ["ord"]
+  'p' -> ["parent"]
+  'r' -> ["refs", "refusal", "result_reps", "rts_abi"]
+  's' -> ["static", "static_defs", "statics"]
+  't' -> ["tag"]
+  'u' -> ["unit"]
+  'v' -> ["version"]
+  'w' -> ["word"]
+  _ -> []
+
+expectColon :: Input -> Either String Input
+expectColon inp =
+  case inpUncons inp of
+    Just (':', rest) -> Right rest
+    Nothing -> Left "V1.1: unexpected end of input (expected ':')"
+    Just _ -> Left "V1.1: expected ':'"
 
 -- | Objects: keys strictly sorted by code point, duplicates refused
 -- (Haskell @String@ order is code-point order, matching
 -- @Json.compareCodePoints@).
-parseObject :: String -> Int -> Either String (JVal, String)
-parseObject s depth
+parseObject :: Input -> Int -> Either String (JVal, Input)
+parseObject inp depth
   | depth + 1 > maxManifestDepth =
       Left ("V1.1: nesting deeper than " ++ show maxManifestDepth)
-  | otherwise =
-      case s of
-        ('}' : rest) -> Right (JObj [], rest)
-        _ -> parseMembers s Nothing []
+  | inpHead inp == Just '}' = Right (JObj [], inpDrop1 inp)
+  | otherwise = parseMembers inp Nothing []
   where
     d = depth + 1
     parseMembers input prev acc = do
@@ -274,26 +470,24 @@ parseObject s depth
           r2 <- expectColon r1
           (val, r3) <- parseValue r2 d
           let entry = (key, val)
-          case r3 of
-            (',' : r4) -> parseMembers r4 (Just key) (entry : acc)
-            ('}' : r4) -> Right (JObj (reverse (entry : acc)), r4)
+          case inpUncons r3 of
+            Just (',', r4) -> parseMembers r4 (Just key) (entry : acc)
+            Just ('}', r4) -> Right (JObj (reverse (entry : acc)), r4)
             _ -> Left "V1.1: expected ',' or '}'"
 
-parseArray :: String -> Int -> Either String (JVal, String)
-parseArray s depth
+parseArray :: Input -> Int -> Either String (JVal, Input)
+parseArray inp depth
   | depth + 1 > maxManifestDepth =
       Left ("V1.1: nesting deeper than " ++ show maxManifestDepth)
-  | otherwise =
-      case s of
-        (']' : rest) -> Right (JArr [], rest)
-        _ -> parseItems s []
+  | inpHead inp == Just ']' = Right (JArr [], inpDrop1 inp)
+  | otherwise = parseItems inp []
   where
     d = depth + 1
     parseItems input acc = do
       (val, r1) <- parseValue input d
-      case r1 of
-        (',' : r2) -> parseItems r2 (val : acc)
-        (']' : r2) -> Right (JArr (reverse (val : acc)), r2)
+      case inpUncons r1 of
+        Just (',', r2) -> parseItems r2 (val : acc)
+        Just (']', r2) -> Right (JArr (reverse (val : acc)), r2)
         _ -> Left "V1.1: expected ',' or ']'"
 
 -- | Canonical rendering: sorted keys, minimal escapes, no whitespace.
@@ -891,6 +1085,16 @@ decodeManifest text = parseCanonical text >>= decodeManifestValue
 decodeManifestChecked :: String -> Either String (Manifest, Bool)
 decodeManifestChecked text = do
   top <- parseCanonical text
+  m <- decodeManifestValue top
+  pure (m, matchesEncoding top (manifestToJVal m))
+
+-- | 'decodeManifestChecked' over ASCII bytes without materializing
+-- the document as a 'String' first. The result is identical to
+-- 'decodeManifestChecked' on the corresponding ASCII text: same
+-- manifest, same canonical flag, same diagnostics.
+decodeManifestCheckedBytes :: ByteString -> Either String (Manifest, Bool)
+decodeManifestCheckedBytes bs = do
+  top <- parseCanonicalBytes bs
   m <- decodeManifestValue top
   pure (m, matchesEncoding top (manifestToJVal m))
 

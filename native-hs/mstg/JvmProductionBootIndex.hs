@@ -25,8 +25,9 @@
 -- @CAFEBABE@ header, a truncated pool and a real class filed
 -- under the wrong owner all refuse, and a @bridge\/rt\/@ reference
 -- refuses structurally, never by substring scan); every manifest
--- payload must decode as strict UTF-8,
--- validate and re-encode canonically through 'LinkMetadata'
+-- payload must validate and re-encode canonically through
+-- 'LinkMetadata' (all-ASCII payloads via its strict-cursor
+-- 'ByteString' client, others via strict UTF-8 decoding),
 -- (which preserves the full schema, statics and static_defs
 -- included); the manifest @class@ must equal the entry owner and
 -- the owner derived from its unit\/module by the
@@ -218,17 +219,28 @@ checkClassSet classes = case verifyProductionAbiClasses [] classes of
 
 -- ------------------------------------------------------------ manifests
 
--- | Decode one manifest entry: strict UTF-8, canonical
--- 'LinkMetadata' validation with byte-exact re-encoding, entry
+-- | Decode one manifest entry: canonical 'LinkMetadata' validation
+-- with byte-exact re-encoding (ASCII payloads via the ByteString
+-- client, others via strict UTF-8), entry
 -- owner equality, and unit\/module derivation equality.
 decodeManifestEntry :: ZipEntryRaw -> Either String LM.Manifest
 decodeManifestEntry e = do
-  text <- case decodeNameBytes (zerPayload e) of
-    Left why -> refuse ("manifest \"" ++ zerPath e ++ "\" is not strict UTF-8: " ++ why)
-    Right t -> Right t
-  (m, canonical) <- case LM.decodeManifestChecked text of
-    Left why -> refuse ("manifest \"" ++ zerPath e ++ "\": " ++ why)
-    Right m -> Right m
+  -- All-ASCII payloads (every canonical boot manifest) parse through
+  -- the strict-cursor ByteString client, so no document-sized Char
+  -- list is built; a payload with any byte at or above 128 keeps the
+  -- original strict-UTF-8 decode and String client unchanged.
+  (m, canonical) <-
+    if BS.all (< 128) (zerPayload e)
+      then case LM.decodeManifestCheckedBytes (zerPayload e) of
+        Left why -> refuse ("manifest \"" ++ zerPath e ++ "\": " ++ why)
+        Right m -> Right m
+      else do
+        text <- case decodeNameBytes (zerPayload e) of
+          Left why -> refuse ("manifest \"" ++ zerPath e ++ "\" is not strict UTF-8: " ++ why)
+          Right t -> Right t
+        case LM.decodeManifestChecked text of
+          Left why -> refuse ("manifest \"" ++ zerPath e ++ "\": " ++ why)
+          Right m -> Right m
   if canonical
     then Right ()
     else refuse ("manifest \"" ++ zerPath e ++ "\" is not canonical (re-encoding differs)")

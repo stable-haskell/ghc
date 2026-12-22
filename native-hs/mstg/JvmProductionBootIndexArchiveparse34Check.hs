@@ -114,6 +114,16 @@ leftCase name res = case res of
   Right _ -> (name, False, "unexpectedly accepted")
 modulesOf :: Either String [LM.Manifest] -> Either String [String]
 modulesOf = fmap (map LM.manifestModule)
+-- Exercise the byte cursor boundary through a real archive. The strict
+-- UTF-8 check must cover even the suffix after an earlier grammar error.
+withManifestBytes :: BS.ByteString -> Either String [LM.Manifest]
+withManifestBytes payload =
+  readProductionBootIndex (jarOf (setRow "hs/main/Main.link.json" payload rowsMain))
+
+badUtf8 :: Either String [String]
+badUtf8 = Left ("production-boot-index: manifest \"hs/main/Main.link.json\""
+  ++ " is not strict UTF-8: jar writer: zip reader: malformed entry name")
+
 checks :: [Check]
 checks =
   [ leftCase "R-eight-byte-cafebabe" (readProductionBootIndex (jarOf (setRow "hs/main/Main.class" header8 rowsMain)))
@@ -131,6 +141,15 @@ checks =
   , leftCase "-unit-derivation-mismatch" (readProductionBootIndex (jarOf (mapManifest "hs/main/Main.link.json"
       (\m -> m { LM.manifestUnit = "other", LM.manifestBindings = map (setBindingUnit "other") (LM.manifestBindings m) }) rowsMain)))
   , leftCase "-noncanonical-manifest" (readProductionBootIndex (jarOf (setRow "hs/main/Main.link.json" (BS.cons 32 (manifestBytesOf mainManifest)) rowsMain)))
+  , eqCase "+supplementary-utf8-binding" (Right ["\x1f600"])
+      (fmap (map (LM.identName . LM.bindingId) . concatMap LM.manifestBindings)
+        (withManifestBytes (replaceAll (bytesOf "\"name\":\"f\"")
+          (BS.concat [bytesOf "\"name\":\"", BS.pack [240,159,152,128], bytesOf "\""])
+          (manifestBytesOf mainManifest))))
+  , eqCase "-grammar-error-before-malformed-utf8" badUtf8
+      (modulesOf (withManifestBytes (BS.pack [33,255])))
+  , eqCase "R-bom-before-malformed-utf8" badUtf8
+      (modulesOf (withManifestBytes (BS.pack [239,187,191,255])))
   , leftCase "-invalid-utf8-manifest" (readProductionBootIndex (jarOf (setRow "hs/main/Main.link.json" (BS.pack [0xff, 0xfe]) rowsMain)))
   , leftCase "-bridge-rt-class" (readProductionBootIndex (jarOf (setRow "hs/main/Main.class" (bytesOf "xxbridge/rt/Fake........") rowsMain)))
   , leftCase "-empty-class" (readProductionBootIndex (jarOf (setRow "hs/main/Main.class" BS.empty rowsMain)))

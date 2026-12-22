@@ -14,7 +14,7 @@
 -- any unexpected verdict.
 --
 -- Intended intake run (from the repository root):
--- @ghc --make -Wall -inative-hs/driver
+-- @ghc --make -Wall -package bytestring -inative-hs/driver
 -- native-hs/driver/LinkMetadataCheck.hs -o /tmp/lmcheck@
 -- then @\/tmp\/lmcheck
 -- native-hs/driver/fixtures-link-metadata/Main.link.json@.
@@ -27,11 +27,15 @@ import LinkMetadata
   , Manifest (..)
   , decodeManifest
   , decodeManifestChecked
+  , decodeManifestCheckedBytes
   , encodeManifest
   , hasDuplicateBindings
   , parseCanonical
+  , parseCanonicalBytes
   , renderCanonical
   )
+import qualified Data.ByteString as BS
+import Data.Char (ord)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -164,6 +168,41 @@ checkDupBindings :: String -> [Binding] -> Bool -> IO Int
 checkDupBindings label bindings expected
   | hasDuplicateBindings bindings == expected = pass (label ++ " duplicate verdict")
   | otherwise = refuse (label ++ " unexpected duplicate verdict")
+
+-- ------------------------------------------------------------ bytes parity
+
+-- | Pack an ASCII vector as bytes (callers guard on ASCII first).
+bytesOf :: String -> BS.ByteString
+bytesOf s = BS.pack (map (fromIntegral . ord) s)
+
+isAsciiText :: String -> Bool
+isAsciiText s = all (\c -> ord c < 128) s
+
+-- | Differential parity: the ASCII ByteString client of the one
+-- grammar must return exactly the 'String' client's result (value or
+-- diagnostic) and exactly the checked decoder's result on the same
+-- document. Non-ASCII vectors use the String client by design.
+checkBytesParity :: String -> String -> IO Int
+checkBytesParity label input
+  | not (isAsciiText input) =
+      pass (label ++ " bytes parity skipped (non-ASCII)")
+  | parseCanonical input == parseCanonicalBytes (bytesOf input)
+      && decodeManifestCheckedBytes (bytesOf input)
+        == decodeManifestChecked input =
+        pass (label ++ " bytes parity")
+  | otherwise =
+      refuse (label ++ " bytes parity differs: string="
+        ++ show (parseCanonical input)
+        ++ " bytes=" ++ show (parseCanonicalBytes (bytesOf input)))
+
+-- | Byte-level refuse vector with one exact expected diagnostic.
+checkBytesExactRefuse :: String -> BS.ByteString -> String -> IO Int
+checkBytesExactRefuse label input expected =
+  case parseCanonicalBytes input of
+    Left err
+      | err == expected -> pass (label ++ " refused with preserved diagnostic")
+      | otherwise -> refuse (label ++ " diagnostic differs: " ++ err)
+    Right _ -> refuse (label ++ " parsed")
 
 -- ------------------------------------------------------------ doc builders
 
@@ -403,6 +442,13 @@ canonAccepts =
   , ("schema-near-miss-keys", "{\"arg\":0,\"binding\":0,\"constr\":0,\"ids\":0,\"nam\":0,\"stati\":0,\"zzz\":0}")
   , ("schema-prefix-keys", "{\"con\":0,\"constructors\":0,\"id\":0,\"ids\":0,\"static\":0,\"static_defs\":0,\"statics\":0}")
   , ("mixed-unknown-schema-order", "{\"aaa\":0,\"id\":0,\"name\":0,\"zzzz\":0}")
+  , ("plain-string-space-and-del", "\" " ++ ['\x7f'] ++ "\"")
+  , ("plain-string-punct", "\"a,b:c{}[]\"")
+  , ("number-array-boundaries", "[0,10,2147483647]")
+  , ("number-single-zero-exponent-free", "[0]")
+  , ("empty-key", "{\"\":0}")
+  , ("non-ascii-string", "\"caf" ++ ['\xe9'] ++ "\"")
+  , ("non-ascii-key", "{\"" ++ ['\xe9'] ++ "\":0}")
   ]
 
 -- | Every fixed manifest schema key in canonical (sorted) order, plus
@@ -415,6 +461,11 @@ schemaKeyRoundtrips =
   , ("schema-prefix-keys-rt", "{\"con\":0,\"constructors\":0,\"id\":0,\"ids\":0,\"static\":0,\"static_defs\":0,\"statics\":0}")
   , ("mixed-unknown-schema-order-rt", "{\"aaa\":0,\"id\":0,\"name\":0,\"zzzz\":0}")
   , ("schema-escaped-unknown-key", "{\"a\\u001fb\":0,\"id\":0}")
+  , ("number-boundaries-rt", "[0,10,2147483647]")
+  , ("plain-string-punct-rt", "\"a,b:c{}[]\"")
+  , ("plain-string-space-del-rt", "\" " ++ ['\x7f'] ++ "\"")
+  , ("empty-key-rt", "{\"\":0,\"id\":0}")
+  , ("non-ascii-string-rt", "\"caf" ++ ['\xe9'] ++ "\"")
   ]
 
 canonRefuses :: [(String, String)]
@@ -452,6 +503,10 @@ canonRefuses =
   , ("unterminated-after-plain", "\"abcdef")
   , ("unterminated-escape-after-plain", "\"abc\\")
   , ("truncated-unicode-after-plain", "\"abc\\u00")
+  , ("eleven-digit-number", "21474836470")
+  , ("leading-zero-with-fraction", "01.5")
+  , ("range-with-exponent", "2147483648e3")
+  , ("raw-control-at-string-start", "\"" ++ ['\x01'] ++ "abc\"")
   ]
 
 -- | Exact diagnostics after a plain run and on schema-like keys
@@ -472,6 +527,17 @@ canonExactRefuses =
   , ("canon-truncated-unicode-after-plain", "\"abc\\u00\"", "V1.1: only \\u00xx escapes of control characters are canonical")
   , ("canon-unterminated-escape-after-plain", "\"abc\\", "V1.1: unterminated escape")
   , ("canon-unterminated-after-plain", "\"abcdef", "V1.1: unterminated string")
+  , ("canon-leading-zero-before-fraction", "01.5", "V1.1: leading zero")
+  , ("canon-fraction-before-range", "2147483648.5", "V1.1: fraction or exponent")
+  , ("canon-fraction-before-length", "99999999999e3", "V1.1: fraction or exponent")
+  , ("canon-ten-digit-range", "9999999999", "V1.1: number out of range")
+  , ("canon-eleven-digit-range", "10000000000", "V1.1: number out of range")
+  , ("canon-raw-control-at-string-start", "\"" ++ ['\x01'] ++ "abc\"", "V1.1: raw control character in string")
+  , ("canon-plain-then-bracket-unterminated", "\"abc]", "V1.1: unterminated string")
+  , ("canon-trailing-after-object", "{\"a\":1}x", "V1.1: trailing input at offset 7")
+  , ("canon-trailing-after-number", "12x", "V1.1: trailing input at offset 2")
+  , ("canon-missing-close-after-empty-key", "{\"\":0", "V1.1: expected ',' or '}'")
+  , ("canon-escaped-key-unsorted", "{\"b\":1,\"a\\u001f\":2}", "V1.1: keys not sorted at \"a\x1f\"")
   ]
 
 -- ------------------------------------------ decodeManifestChecked vectors
@@ -701,7 +767,7 @@ plainShaped m =
 runEmbedded :: IO Int
 runEmbedded = do
   checked <- runChecked
-  results <- sequence (accepts ++ negChecks ++ canon)
+  results <- sequence (accepts ++ negChecks ++ canon ++ bytesParity)
   return (sum results + checked)
   where
     accepts =
@@ -721,12 +787,42 @@ runEmbedded = do
         ++ map (uncurry checkCanonRefuse) canonRefuses
         ++ map (\(label, doc, err) -> checkCanonExactError label doc err) canonExactRefuses
         ++ map (uncurry checkCanonRoundtrip) schemaKeyRoundtrips
+    -- Differential parity over every embedded vector: accepts,
+    -- model refuses, canonical accepts/refuses and exact diagnostics
+    -- must agree between the String and ASCII ByteString clients of
+    -- the one grammar.
+    bytesParity =
+      map (\(label, doc) -> checkBytesParity ("bytes-parity-" ++ label) doc)
+        (canonAccepts ++ canonRefuses ++ schemaKeyRoundtrips ++ negDocs
+          ++ map (\(label, doc, _) -> (label, doc)) canonExactRefuses
+          ++ [ ("fixture", fixtureBytes)
+             , ("kinds", kindsBytes)
+             , ("root-main", rootMainBytes)
+             , ("root-main-qualified", rootMainQualifiedBytes)
+             , ("ctor-dup", ctorDupBytes)
+             , ("ctor-conflict", ctorConflictBytes)
+             , ("parent", parentBytes)
+             , ("ord", ordBytes)
+             , ("import-missing-arity", importMissingArity)
+             , ("missing-bindings", missingBindings)
+             ])
+        ++ [ checkBytesExactRefuse "bytes-bom"
+               (BS.pack [0xEF, 0xBB, 0xBF, 123, 125])
+               "V1.1: byte-order mark"
+           , checkBytesExactRefuse "bytes-non-ascii"
+               (BS.pack [34, 0xC3, 0xA9, 34])
+               "V1.1: non-ASCII byte in canonical ASCII input"
+           , checkBytesExactRefuse "bytes-trailing"
+               (BS.pack [123, 125, 120])
+               "V1.1: trailing input at offset 2"
+           ]
 
 -- | File leg: decode must succeed and re-encoding must reproduce the
 -- file bytes exactly (any accepted file is canonical by construction).
 runFile :: FilePath -> IO Int
 runFile path = do
   content <- readFile path
+  raw <- BS.readFile path
   case decodeManifest content of
     Left err -> refuse ("file " ++ path ++ " refused: " ++ err)
     Right manifest
@@ -734,6 +830,9 @@ runFile path = do
           refuse ("file " ++ path ++ " re-encode differs")
       | decodeManifestChecked content /= Right (manifest, True) ->
           refuse ("file " ++ path ++ " canonical encoding check disagrees")
+      | BS.all (< 128) raw
+          && decodeManifestCheckedBytes raw /= Right (manifest, True) ->
+          refuse ("file " ++ path ++ " bytes canonical encoding check disagrees")
       | otherwise ->
           pass ("file " ++ path ++ " accepted with byte-exact roundtrip")
 
