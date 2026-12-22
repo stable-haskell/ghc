@@ -315,6 +315,18 @@ public final class Info {
    * checks inside the {@code RtsLock -> MVar} critical section.
    */
   public final boolean mvarTakeResumable;
+  /**
+   * Note [Negative thunk block lookups]
+   * A fresh thunk at an apply site can settle to a Pap on every call without
+   * ever installing a guard. When the block is private or missing, repeating
+   * publicLookup for every such thunk allocates a new exception each time.
+   * The code receiver and label are final. Remember a failed lookup only on
+   * this descriptor, without retaining the receiver in a global cache.
+   * Concurrent first misses may repeat the lookup. A volatile true only
+   * suppresses optional specialization, never ordinary entry or evaluation.
+   */
+  volatile boolean noPublicThunkBlock;
+
   /** Lazily bound or linker-attached scalar {@code b<label>$direct} handle (W12-0/W12-4). */
   private volatile java.lang.invoke.MethodHandle directEntry;
   private volatile boolean directEntryResolved;

@@ -2236,12 +2236,17 @@ public final class ApplyBootstrap {
     if (thunkInfo == null || thunkInfo.kind != Abi.THUNK || thunkInfo.code == null) {
       return null;
     }
+    // See Note [Negative thunk block lookups] in Info.
+    if (thunkInfo.noPublicThunkBlock) {
+      return null;
+    }
     try {
       return MethodHandles.publicLookup()
           .findVirtual(thunkInfo.code.getClass(), "b" + thunkInfo.label,
               MethodType.methodType(int.class, Fiber.class))
           .bindTo(thunkInfo.code);
     } catch (NoSuchMethodException | IllegalAccessException ex) {
+      thunkInfo.noPublicThunkBlock = true;
       return null;
     }
   }

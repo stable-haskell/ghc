@@ -1229,6 +1229,10 @@ check-cas-slice3: rts-build-fast rts-test-build-fast ## CAS Slice 3: Info.lexica
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WaveCasSlice3CausalJfrCheck
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WaveCasSlice3CausalJfrCheck
 
+.PHONY: rts-apply-thunk-lookup-check
+rts-apply-thunk-lookup-check: rts-build-fast rts-test-build-fast ## Check failed thunk lookup allocation and bound receiver isolation
+	@timeout -k 5 60 java -Xverify:all -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ApplyThunkLookupCheck
+
 .PHONY: rts-nofib-fiber-stack-fast-check
 rts-nofib-fiber-stack-fast-check: rts-build-fast rts-test-build-fast ## WO-NOFIB-FIBER-STACK-FAST: Fiber reserve/pop/special-push + Pap.enterFromStack regression (default + fastRuntime)
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.NofibFiberStackFastCheck
