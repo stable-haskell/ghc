@@ -119,6 +119,23 @@ public final class Json {
     if (length < 0 || length > bytes.length) {
       throw new Refused("V1.1: not valid UTF-8");
     }
+    // See Note [Manifest byte lane]: one Parser, two sources. Only a
+    // fully consumed ASCII document is accepted on the byte lane; any
+    // high byte, refusal, or trailing byte replays on the untouched
+    // String lane below with a fresh storage, so whole-input UTF-8
+    // validation there keeps its exact precedence over every parse verdict.
+    if (storage != null) {
+      try {
+        Parser p = new Parser(bytes, length, maxDepth, storage);
+        Object v = p.value();
+        if (p.pos == p.n) {
+          return v;
+        }
+      } catch (ByteFallback | Refused ignored) {
+        // The String lane below decides the exact verdict.
+      }
+      storage = new ManifestStorage(length);
+    }
     String text = decodePrefix(bytes, length);
     if (!text.isEmpty() && text.charAt(0) == '﻿') {
       throw new Refused("V1.1: byte-order mark");
@@ -448,9 +465,58 @@ public final class Json {
 
   // ---------------------------------------------------------------- parser
 
+  /** Stackless control transfer from the byte lane to the String lane (See Note [Manifest byte lane]). */
+  private static final class ByteFallback extends RuntimeException {
+    @java.io.Serial private static final long serialVersionUID = 1L;
+
+    @Override
+    public Throwable fillInStackTrace() {
+      return this;
+    }
+  }
+
+  private static final ByteFallback FALLBACK = new ByteFallback();
+
+  /**
+   * Note [Manifest byte lane]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Real link manifests are pure ASCII, so the String lane first copies the
+   * whole document ({@link #decodePrefix}) only to slice the same bytes back
+   * out per string. This lane is the original {@link Parser} itself over
+   * {@code byte[] + length} — one grammar, no mirror — with a single
+   * conditional dispatch in {@code at}: the String lane reads
+   * {@code s.charAt(i)} exactly as before, the byte lane reads
+   * {@code b[i] & 0xFF} and abandons the lane on any byte at or above 0x80.
+   * It is accepted only when it consumes the entire input, in which case
+   * every byte was read below 0x80, each byte equals the char the String
+   * lane would decode, and offsets coincide. Any high byte, any refusal,
+   * or any trailing byte discards both the parse and its {@link
+   * ManifestStorage} and replays on the untouched String lane with a fresh
+   * storage, so invalid UTF-8 anywhere in the input (validated over the
+   * whole prefix there, including an invalid tail after an early parse
+   * error), the BOM refusal, trailing-input refusal, and every error
+   * message and offset are preserved exactly, and no sharing state from
+   * the abandoned attempt can leak into the replay. A successful lane
+   * parse therefore needs no separate UTF-8 validation: consumption plus
+   * the per-byte read prove ASCII-ness of the whole prefix. (See Note
+   * [Manifest byte lane].)
+   *
+   * <p>Plain strings on the byte lane never materialize before sharing:
+   * the scan computes the {@code String.hashCode} hash as it goes (it is
+   * {@code shareSlice}'s hash, no second pass) and calls {@code
+   * ManifestStorage.shareAsciiSlice(b, start, end, hash)} with the
+   * already-ASCII-checked slice {@code b[start:end]} (end exclusive), so
+   * a hit costs no copy and only a sharing miss materializes — the
+   * sibling storage owns the cap, probe-budget, and length rules exactly
+   * as for {@code shareSlice} (See Note [Manifest plain slices]). There
+   * is intentionally no sharing table in this class.
+   */
   private static final class Parser {
+    /** Decoded text, or {@code null} on the byte lane. */
     private final String s;
-    /** Cached {@code s.length()} (W293): hot lanes compare against this field. */
+    /** Raw bytes, or {@code null} on the String lane. */
+    private final byte[] b;
+    /** Cached length (W293): hot lanes compare against this field. */
     private final int n;
     private final int limit;
     int pos;
@@ -461,8 +527,35 @@ public final class Json {
     Parser(String s, int limit, ManifestStorage storage) {
       this.storage = storage;
       this.s = s;
+      this.b = null;
       this.n = s.length();
       this.limit = limit;
+    }
+
+    /** Byte lane (See Note [Manifest byte lane]): {@code length} bytes at offset 0. */
+    Parser(byte[] b, int length, int limit, ManifestStorage storage) {
+      this.storage = storage;
+      this.s = null;
+      this.b = b;
+      this.n = length;
+      this.limit = limit;
+    }
+
+    /**
+     * The one conditional dispatch (See Note [Manifest byte lane]): the
+     * char at {@code i}, widened to {@code int}. On the byte lane a byte
+     * at or above 0x80 abandons the lane; offsets are identical on both
+     * lanes for every input the byte lane accepts.
+     */
+    private int at(int i) {
+      if (b != null) {
+        int v = b[i] & 0xFF;
+        if (v >= 0x80) {
+          throw FALLBACK;
+        }
+        return v;
+      }
+      return s.charAt(i);
     }
 
     private Refused refuse(String what) {
@@ -473,7 +566,7 @@ public final class Json {
       if (pos >= n) {
         throw refuse("unexpected end of input");
       }
-      char c = s.charAt(pos);
+      char c = (char) at(pos);
       return switch (c) {
         case '{' -> object();
         case '[' -> array();
@@ -495,8 +588,10 @@ public final class Json {
     }
 
     private Object literal(String word, Object v) throws Refused {
-      if (!s.startsWith(word, pos)) {
-        throw refuse("bad literal");
+      for (int i = 0; i < word.length(); i++) {
+        if (pos + i >= n || at(pos + i) != word.charAt(i)) {
+          throw refuse("bad literal");
+        }
       }
       pos += word.length();
       return v;
@@ -515,7 +610,7 @@ public final class Json {
       long acc = 0;
       int digits = 0;
       while (pos < n) {
-        char c = s.charAt(pos);
+        char c = (char) at(pos);
         if (c < '0' || c > '9') {
           break;
         }
@@ -525,11 +620,14 @@ public final class Json {
         digits++;
         pos++;
       }
-      if (digits > 1 && s.charAt(start) == '0') {
+      if (digits > 1 && at(start) == '0') {
         throw refuse("leading zero");
       }
-      if (pos < n && (s.charAt(pos) == '.' || s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
-        throw refuse("fraction or exponent");
+      if (pos < n) {
+        int c = at(pos);
+        if (c == '.' || c == 'e' || c == 'E') {
+          throw refuse("fraction or exponent");
+        }
       }
       if (digits == 0 || digits > 10) {
         throw refuse("number out of range");
@@ -544,22 +642,41 @@ public final class Json {
       pos++; // opening quote
       int start = pos;
       int end = start;
+      int hash = 0;
       // Fast path: plain ASCII run with no escapes or controls ends at the
       // next quote; substring once instead of per-char StringBuilder churn.
+      // On the byte lane every byte read here is already known < 0x80, and
+      // the String.hashCode hash accumulates in the same pass (byte lane
+      // only; the String lane keeps its historical scan unchanged).
       while (end < n) {
-        char c = s.charAt(end);
+        char c = (char) at(end);
         if (c == '"') {
           pos = end + 1;
-          // See Note [Manifest plain slices]. Generic parsing copies as before.
+          // See Note [Manifest plain slices] and Note [Manifest byte lane].
+          // Generic parsing copies as before; the byte lane hands the
+          // storage the raw slice plus the scan hash, so a sharing hit
+          // materializes nothing.
+          if (b != null) {
+            return storage.shareAsciiSlice(b, start, end, hash);
+          }
           return storage == null ? s.substring(start, end) : storage.shareSlice(s, start, end);
         }
         if (c == '\\' || c < 0x20) {
           break;
         }
+        if (b != null) {
+          hash = 31 * hash + c;
+        }
         end++;
       }
       StringBuilder sb = new StringBuilder(Math.max(16, end - start + 16));
-      sb.append(s, start, end);
+      if (b != null) {
+        for (int i = start; i < end; i++) {
+          sb.append((char) b[i]);
+        }
+      } else {
+        sb.append(s, start, end);
+      }
       pos = end;
       String out = finishString(sb);
       return storage == null ? out : storage.share(out);
@@ -575,7 +692,7 @@ public final class Json {
         if (pos >= n) {
           throw refuse("unterminated string");
         }
-        char c = s.charAt(pos++);
+        char c = (char) at(pos++);
         if (c == '"') {
           return sb.toString();
         }
@@ -589,15 +706,15 @@ public final class Json {
         if (pos >= n) {
           throw refuse("unterminated escape");
         }
-        char e = s.charAt(pos++);
+        char e = (char) at(pos++);
         if (e == '"' || e == '\\') {
           sb.append(e);
         } else if (e == 'u') {
-          if (pos + 4 > n || !s.startsWith("00", pos)) {
+          if (pos + 4 > n || at(pos) != '0' || at(pos + 1) != '0') {
             throw refuse("only \\u00xx escapes of control characters are canonical");
           }
-          char h1 = s.charAt(pos + 2);
-          char h2 = s.charAt(pos + 3);
+          char h1 = (char) at(pos + 2);
+          char h2 = (char) at(pos + 3);
           if (!isLowerHex(h1) || !isLowerHex(h2)) {
             throw refuse("escape hex must be lowercase");
           }
@@ -643,7 +760,7 @@ public final class Json {
         if (pos >= n) {
           throw refuse("expected ',' or ']'");
         }
-        char sep = s.charAt(pos);
+        char sep = (char) at(pos);
         if (sep == ',') {
           pos++;
         } else if (sep == ']') {
@@ -705,7 +822,7 @@ public final class Json {
         if (pos >= n) {
           throw refuse("expected ',' or '}'");
         }
-        char sep = s.charAt(pos);
+        char sep = (char) at(pos);
         if (sep == ',') {
           pos++;
         } else if (sep == '}') {
@@ -741,7 +858,7 @@ public final class Json {
     }
 
     private boolean peek(char c) {
-      return pos < n && s.charAt(pos) == c;
+      return pos < n && at(pos) == c;
     }
   }
 }

@@ -6,8 +6,9 @@ import java.util.Map;
 /**
  * Plain-slice sharing in Json.parseManifest: repeated plain strings are the
  * canonical instance (checked by content before any substring copy), escaped
- * strings keep sharing through ManifestStorage.share, and generic Json.parse
- * never shares. Too-long values and misses at the 8192 cap stay unshared.
+ * strings keep sharing through ManifestStorage.share, the ASCII byte lane
+ * (shareAsciiSlice) canonicalizes with both, and generic Json.parse never
+ * shares. Too-long values and misses at the 8192 cap stay unshared.
  * Run: java -cp <rts>:<rts-test> ghcjvm.rts.ManifestSliceCheck
  */
 public final class ManifestSliceCheck {
@@ -18,6 +19,21 @@ public final class ManifestSliceCheck {
     checks++;
   }
   private static byte[] bytes(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+  private static int asciiHash(byte[] b, int s, int e) {
+    int h = 0;
+    for (int i = s; i < e; i++) h = 31 * h + (b[i] & 0xff);
+    return h;
+  }
+  private static String ascii(ManifestStorage st, String v) {
+    byte[] b = v.getBytes(StandardCharsets.US_ASCII);
+    return st.shareAsciiSlice(b, 0, b.length, asciiHash(b, 0, b.length));
+  }
+  private static String asciiSlice(ManifestStorage st, byte[] b, int s, int e) {
+    return st.shareAsciiSlice(b, s, e, asciiHash(b, s, e));
+  }
+  private static boolean throwsType(Runnable r, Class<? extends Throwable> t) {
+    try { r.run(); return false; } catch (Throwable e) { return t.isInstance(e); }
+  }
   private static List<Object> arr(Object v) throws Json.Refused { return Json.arr(v, "test"); }
   private static Map<String, Object> obj(Object v) throws Json.Refused {
     return Json.obj(v, "test");
@@ -125,6 +141,64 @@ public final class ManifestSliceCheck {
     Object s1 = st.shareSlice(md, 1, 1 + miss.length()), s2 = st.shareSlice(md, 1, 1 + miss.length());
     check("cap-slice-miss", s1.equals(miss) && s2.equals(miss) && s1 != s2 && s1 != m1);
     invariant(st);
+    // Byte lane (+): ascii slices canonicalize with the materialized
+    // (share/escaped) and String-slice lanes in both directions.
+    ManifestStorage asciiStore = new ManifestStorage(4096);
+    String plain = ascii(asciiStore, "hello");
+    check("ascii-first-hit", plain.equals("hello") && plain == ascii(asciiStore, "hello"));
+    check("ascii-vs-share", plain == asciiStore.share(new String("hello")));
+    String viaShare = asciiStore.share(new String("world"));
+    check("share-vs-ascii", viaShare == ascii(asciiStore, "world"));
+    byte[] padded = "xxworldyy".getBytes(StandardCharsets.US_ASCII);
+    check("share-vs-ascii-offset", viaShare == asciiSlice(asciiStore, padded, 2, 7));
+    check("ascii-vs-string-slice", plain == asciiStore.shareSlice("say hello!", 4, 9));
+    check("ascii-empty", ascii(asciiStore, "").equals("") && ascii(asciiStore, "") == asciiStore.share(""));
+    String aa = ascii(asciiStore, "Aa"), bb = ascii(asciiStore, "BB");
+    check("ascii-collision", aa != bb && aa.equals("Aa") && bb.equals("BB")
+        && aa == ascii(asciiStore, "Aa") && bb == ascii(asciiStore, "BB")
+        && aa == asciiStore.share(new String("Aa")) && bb == asciiStore.share(new String("BB")));
+    check("ascii-len128-shared", ascii(asciiStore, s128) == ascii(asciiStore, s128));
+    String a129a = ascii(asciiStore, s129), a129b = ascii(asciiStore, s129);
+    check("ascii-len129-unshared", a129a.equals(a129b) && a129a != a129b);
+    invariant(asciiStore);
+    // Byte lane overflow (+): colliding variants spill to the same
+    // overflow and stay canonical across the ascii and share lanes.
+    ManifestStorage os = new ManifestStorage(1024);
+    String[] ovFirst = new String[16];
+    for (int i = 0; i < 16; i++) {
+      StringBuilder v = new StringBuilder();
+      for (int b = 0; b < 4; b++) v.append(((i >> b) & 1) == 0 ? "Aa" : "BB");
+      ovFirst[i] = ascii(os, v.toString());
+    }
+    for (int i = 0; i < 16; i++) {
+      check("ascii-overflow-hit", ascii(os, ovFirst[i]) == ovFirst[i]
+          && os.share(new String(ovFirst[i])) == ovFirst[i]);
+    }
+    check("ascii-overflow-distinct", ovFirst[6] != ovFirst[7]
+        && !ovFirst[6].equals(ovFirst[7]));
+    invariant(os);
+    // Byte lane at the cap: hits canonicalize, misses stay unshared.
+    check("ascii-cap-hit", ascii(st, first[0]) == first[0]);
+    String capMiss1 = ascii(st, miss), capMiss2 = ascii(st, miss);
+    check("ascii-cap-miss", capMiss1.equals(miss) && capMiss2.equals(miss)
+        && capMiss1 != capMiss2 && capMiss1 != m1);
+    invariant(st);
+    // Byte lane negatives (-): exact refusals insert nothing.
+    ManifestStorage ns = new ManifestStorage(1024);
+    ascii(ns, "keep");
+    int beforeCount = (Integer) fld(ns, "sliceCount");
+    byte[] some = "abc".getBytes(StandardCharsets.US_ASCII);
+    check("ascii-null-bytes", throwsType(
+        () -> ns.shareAsciiSlice(null, 0, 0, 0), NullPointerException.class));
+    check("ascii-oob-start", throwsType(
+        () -> ns.shareAsciiSlice(some, -1, 1, 0), IndexOutOfBoundsException.class));
+    check("ascii-oob-reversed", throwsType(
+        () -> ns.shareAsciiSlice(some, 2, 1, 0), IndexOutOfBoundsException.class));
+    check("ascii-oob-end", throwsType(
+        () -> ns.shareAsciiSlice(some, 0, 4, 0), IndexOutOfBoundsException.class));
+    check("ascii-negative-no-insert",
+        (Integer) fld(ns, "sliceCount") == beforeCount && ascii(ns, "keep").equals("keep"));
+    invariant(ns);
     // Parser-local: a second parseManifest shares nothing with the first.
     List<Object> again = arr(Json.parseManifest(bytes("[\"dup\"]")));
     check("parser-local", again.get(0).equals(y.get(1)) && again.get(0) != y.get(1));
