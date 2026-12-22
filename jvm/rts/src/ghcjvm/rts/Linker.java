@@ -524,6 +524,17 @@ public final class Linker {
    */
   private final Map<String, byte[]> forwardedPayloads = new HashMap<>(256);
   /**
+   * Whether each successfully indexed module declares any
+   * {@code "forwarded":true} binding, recorded by {@link #indexManifest}
+   * during the binding walk it already performs (key present = that walk
+   * completed; manifests are immutable after ingest, and a duplicate
+   * ingest refuses, so the recorded value cannot go stale). Lets
+   * {@link #forwardedExpected} answer memoized modules in O(1) instead
+   * of re-scanning every binding row; modules whose index never
+   * completed (or never ran) keep the original scan fallback below.
+   */
+  private final Map<String, Boolean> forwardedKnown = new HashMap<>(256);
+  /**
    * Wave 35D v2: manifest entry path by module (e.g. {@code
    * hs/main/Main.link.json}), recorded at ingest for the wired-image
    * manifest-path table and the fast-path digest verification.
@@ -1297,6 +1308,11 @@ public final class Linker {
       }
     }
     {
+      // Identity components are loop-invariant: deriving them per binding
+      // allocates a fresh substring for every row of a qualified module.
+      String manifestModuleName = moduleName(module);
+      String manifestUnitName = unitName(module);
+      boolean anyForwarded = false;
       for (Object b : Json.arr(manifest.get("bindings"), "bindings")) {
         Map<String, Object> bm = Json.obj(b, "binding");
         Object idRaw = bm.get("id");
@@ -1312,10 +1328,10 @@ public final class Linker {
         // inserted into the main module, so its identity module is :Main
         // while the manifest module is Main (or whatever -main-is
         // names). Same exception as validator V3.2.
-        boolean home = (moduleName(module).equals(idObj.get("module"))
-            && (!(idObj.get("unit") instanceof String homeUnit) || unitName(module).equals(homeUnit)))
+        boolean home = (manifestModuleName.equals(idObj.get("module"))
+            && (!(idObj.get("unit") instanceof String homeUnit) || manifestUnitName.equals(homeUnit)))
             || rootMain(manifest, idObj);
-        validateForwardedBinding(bm, idRaw);
+        anyForwarded |= validateForwardedBinding(bm, idRaw);
         Binding prior = bindings.get(bk);
         if (home) {
           if (prior != null && isHomeBinding(prior, idObj)) {
@@ -1327,11 +1343,11 @@ public final class Linker {
             // copy (see Note [Per-Module Manifest Constant Copies]).
             retractBindingLookups(prior);
           }
-          bindings.put(bk, new Binding(module, unitName(module), bm));
+          bindings.put(bk, new Binding(module, manifestUnitName, bm));
         } else if (prior == null) {
           // No declaration yet: a lone fallback copy links as-is (the
           // closed-world case whose defining module is never linked).
-          bindings.put(bk, new Binding(module, unitName(module), bm));
+          bindings.put(bk, new Binding(module, manifestUnitName, bm));
         } else if (isHomeBinding(prior, idObj)) {
           // The home declaration wins; the fallback copy is dropped.
         } else if (prior.entry().equals(bm)) {
@@ -1382,6 +1398,9 @@ public final class Linker {
           constructorIpeByKey.put(k, ipeTriple(cm));
         }
       }
+      // Only a completed walk publishes the fact: a refusal above leaves
+      // the module unrecorded, so forwardedExpected keeps its scan.
+      forwardedKnown.put(module, anyForwarded);
     }
   }
 
@@ -1400,11 +1419,14 @@ public final class Linker {
    * must likewise be absent. Runs for every row before duplicate/fallback
    * resolution, so a hostile duplicate copy refuses instead of being
    * silently dropped. Rows without the key are legacy rows and keep their
-   * exact previous handling.
+   * exact previous handling. Returns whether the row carries the marker
+   * (a present key that survived validation is necessarily
+   * {@code Boolean.TRUE}), so the caller can record the fact without a
+   * second row lookup.
    */
-  private static void validateForwardedBinding(Map<String, Object> bm, Object idRaw) throws Refused {
+  private static boolean validateForwardedBinding(Map<String, Object> bm, Object idRaw) throws Refused {
     if (!bm.containsKey("forwarded")) {
-      return;
+      return false;
     }
     String who = pretty(idRaw);
     if (!Boolean.TRUE.equals(bm.get("forwarded"))) {
@@ -1441,6 +1463,7 @@ public final class Linker {
     if (bm.containsKey("dead_end") || bm.containsKey("bytes") || bm.containsKey("refusal")) {
       throw refused("binding ", who, ": \"forwarded\" forbids \"dead_end\", \"bytes\" and \"refusal\"");
     }
+    return true;
   }
 
   /*
@@ -1473,6 +1496,22 @@ public final class Linker {
    */
 
   /**
+   * The single positive witness for a marked module: SHA-256 of its
+   * paired manifest bytes, refusing deterministically when those bytes
+   * are missing. Both the recorded-fact path and the scan fallback in
+   * {@link #forwardedExpected} obtain the digest here, so the two paths
+   * cannot diverge in digest value, refusal message, or cache state
+   * (a refusal throws before anything is cached).
+   */
+  private byte[] forwardedDigest(String module) throws Refused {
+    byte[] bytes = linkJsonByModule.get(module);
+    if (bytes == null) {
+      throw refused(module, ": missing manifest bytes for GhcForwarders");
+    }
+    return WiredImage.sha256(bytes);
+  }
+
+  /**
    * Expected {@code GhcForwarders} payload bytes for {@code module}, or
    * null when the module declares no marked definition (or its manifest
    * has not been ingested on this path — a shared-boot trusted row of
@@ -1482,24 +1521,31 @@ public final class Linker {
     if (forwardedPayloads.containsKey(module)) {
       return forwardedPayloads.get(module);
     }
-    byte[] expected = null;
-    Map<String, Object> manifest = manifests.get(module);
-    if (manifest != null) {
+    // Indexed modules recorded their forwarded fact during the binding
+    // walk indexManifest already performs; answer from it instead of
+    // re-scanning every binding row. Unindexed modules fall through to
+    // the original scan, so every existing path keeps its result.
+    boolean marked = false;
+    Boolean knownForwarded = forwardedKnown.get(module);
+    if (knownForwarded != null) {
+      marked = knownForwarded;
+    } else {
+      Map<String, Object> manifest = manifests.get(module);
+      if (manifest == null) {
+        // Cache only from an ingested manifest: an absent manifest (wired
+        // fast-plan replay) must not poison a later validating link on this
+        // same instance once the manifest is parsed.
+        return null;
+      }
       for (Object b : Json.arr(manifest.get("bindings"), "bindings")) {
         if (Boolean.TRUE.equals(Json.obj(b, "binding").get("forwarded"))) {
-          byte[] bytes = linkJsonByModule.get(module);
-          if (bytes == null) {
-            throw refused(module, ": missing manifest bytes for GhcForwarders");
-          }
-          expected = WiredImage.sha256(bytes);
+          marked = true;
           break;
         }
       }
-      // Cache only from an ingested manifest: an absent manifest (wired
-      // fast-plan replay) must not poison a later validating link on this
-      // same instance once the manifest is parsed.
-      forwardedPayloads.put(module, expected);
     }
+    byte[] expected = marked ? forwardedDigest(module) : null;
+    forwardedPayloads.put(module, expected);
     return expected;
   }
 
