@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
-import java.util.concurrent.locks.LockSupport;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -1909,13 +1908,6 @@ public final class Main {
     // poll ingress.
     boolean waiting;
     synchronized (RtsLock.LOCK) {
-      boolean timerPending = false;
-      if (f.state != FiberState.DONE) {
-        TimerService ts = s.timers();
-        if (ts != null) {
-          timerPending = s.hasUnmaskedTimerWaiter(ts);
-        }
-      }
       waiting =
           (f.state == FiberState.BLOCKED
                   && (f.blockedOn instanceof StrerrorOps.StrerrorLane
@@ -1938,12 +1930,14 @@ public final class Main {
               // idle foreign wait too, even when the root itself is not
               // blocked on strerror.
               || (f.state != FiberState.DONE && StrerrorOps.hasPendingFor(s))
-              || timerPending;
+              // Check the whole registry only if no foreign lane holds the root.
+              || (f.state != FiberState.DONE && s.timers() != null
+                  && s.hasUnmaskedTimerWaiter(s.timers()));
     }
     if (!waiting) {
       return false;
     }
-    LockSupport.parkNanos(1_000_000L);
+    s.parkForRootMessage(1_000_000L);
     s.signalIngress.pollIngress();
     s.drainOwnerInbox(s.caps.get(0));
     return true;

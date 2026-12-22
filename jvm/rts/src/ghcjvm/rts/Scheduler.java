@@ -2872,6 +2872,42 @@ public final class Scheduler implements Waker {
     }
   }
 
+  // See Note [Root wait notification].
+  private Thread rootWaiter;
+
+  /**
+   * Note [Root wait notification]
+   * Only the main drive loop drains capability zero here. Under the
+   * same lock as owner publication, either see queued work or register
+   * the thread about to park. A post in the gap supplies its park permit
+   * before it sleeps. No other carrier ever drains the inbox on its behalf.
+   *
+   * A notification is only a hint. Retain the timed poll for sources
+   * without an inbox post and recheck after timeout or a spurious return.
+   * Never hold the RTS lock across a park or leave a carrier registered
+   * when this wait returns.
+   */
+  void parkForRootMessage(long nanos) {
+    Thread current = Thread.currentThread();
+    synchronized (RtsLock.LOCK) {
+      if (!caps.get(0).inbox.isEmpty()) {
+        return;
+      }
+      if (rootWaiter == null) {
+        rootWaiter = current;
+      }
+    }
+    try {
+      java.util.concurrent.locks.LockSupport.parkNanos(this, nanos);
+    } finally {
+      synchronized (RtsLock.LOCK) {
+        if (rootWaiter == current) {
+          rootWaiter = null;
+        }
+      }
+    }
+  }
+
   /**
    * Slot 1 single-section inbox post. Identical to {@link #postToOwner} but
    * the caller already holds {@link RtsLock#LOCK}, so a batch of wakes
@@ -2891,6 +2927,12 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(id);
     c.inbox.addLast(message);
+    // See Note [Root wait notification].
+    if (id == 0 && rootWaiter != null) {
+      Thread waiter = rootWaiter;
+      rootWaiter = null;
+      java.util.concurrent.locks.LockSupport.unpark(waiter);
+    }
     if (recordTrace) {
       trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
     }

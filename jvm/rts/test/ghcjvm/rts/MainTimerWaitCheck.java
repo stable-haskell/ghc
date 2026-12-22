@@ -332,12 +332,62 @@ public final class MainTimerWaitCheck {
       ts.advanceVirtual(60L);
       check("drain.still-blocked-pre-wait",
           root.state == FiberState.BLOCKED, "state=" + root.state);
-      check("drain.holds", Main.waitForeignRoot(s, root), "released early");
+      // A completion is already in the owner inbox. The old wait slept
+      // for one poll interval before looking there. Count parks directly
+      // instead of asserting a wall time on a busy host.
+      java.lang.management.ThreadMXBean threads =
+          java.lang.management.ManagementFactory.getThreadMXBean();
+      long tid = Thread.currentThread().threadId();
+      long before = threads.getThreadInfo(tid).getWaitedCount();
+      boolean held = Main.waitForeignRoot(s, root);
+      long after = threads.getThreadInfo(tid).getWaitedCount();
+      check("drain.holds", held, "released early");
+      check("drain.queued-before-park", after == before, "wait count " + before + " -> " + after);
       check("drain.applied-by-wait",
           root.state == FiberState.READY && root.blockedOn == null,
           "state=" + root.state);
       check("drain.releases", !Main.waitForeignRoot(s, root), "stuck pending");
     } finally {
+      s.shutdown();
+    }
+  }
+
+  // Exercise the same registration as the main loop with a long timeout,
+  // so a missed wake cannot pass by waiting for the usual millisecond poll.
+  private static void postDuringPark() throws InterruptedException {
+    Scheduler s = new Scheduler(2);
+    Thread owner = Thread.ofPlatform().daemon().unstarted(
+        () -> s.parkForRootMessage(30_000_000_000L));
+    try {
+      TimerService ts = virtualTimers(s);
+      Fiber root = parkable(s.newFiber(0));
+      ts.arm(root, 50L);
+      // The timeout must release its registration before the next carrier.
+      s.parkForRootMessage(1L);
+      Fiber other = s.newFiber(1);
+      s.postToOwner(other, new MessageWakeup(other, new Object()));
+      owner.start();
+      long start = System.nanoTime();
+      while (owner.isAlive() && LockSupport.getBlocker(owner) != s
+          && System.nanoTime() - start < 5_000_000_000L) {
+        Thread.sleep(1);
+      }
+      check("notify.only-root-inbox", LockSupport.getBlocker(owner) == s,
+          "unrelated owner message prevented park");
+      ts.advanceVirtual(60L);
+      owner.join(5000);
+      check("notify.post-wakes", !owner.isAlive(), "posted wake did not release carrier");
+      check("notify.owner-only",
+          root.state == FiberState.BLOCKED && root.blockedOn != null,
+          "poster applied the completion");
+      s.caps.get(0).drainInbox();
+      check("notify.apply", root.state == FiberState.READY && root.blockedOn == null,
+          "owner failed to apply timer wake");
+      check("notify.nonzero-undrained", !s.caps.get(1).inbox.isEmpty(),
+          "root stole another capability's message");
+    } finally {
+      LockSupport.unpark(owner);
+      owner.join(5000);
       s.shutdown();
     }
   }
@@ -355,7 +405,7 @@ public final class MainTimerWaitCheck {
     }
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws InterruptedException {
     happyDelayReal();
     settleBeforePostHolds();
     cancelSettlePruneHoldsUntilApply();
@@ -366,6 +416,7 @@ public final class MainTimerWaitCheck {
     staleTokenReleases();
     noTimeoutHolds();
     waitDrainsInbox();
+    postDuringPark();
     noTimerServiceReleases();
     if (failed != 0) {
       System.out.println("maintimerwait-checks FAILED " + failed + "/" + total);
