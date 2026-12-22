@@ -4709,6 +4709,16 @@ data GenSt = GenSt
   -- restored after the attempt; cleared by 'withBody' for every
   -- nested body, so ordinary entry points keep the 48 budget.
   , gsEvJoinCarry :: Bool
+  -- | Terminal nested-case hits still admitted in the current root
+  -- body's lineage (see Note [Terminal nested case in a
+  -- continuation arm]): one per outermost 'withSizedBody', inherited
+  -- downward through every nested body and restored on decline, so
+  -- hit trial and fallback sibling cannot both re-fire along one
+  -- remainder chain.
+  , gsTermBudget :: Int
+  -- | Nesting depth of 'withSizedBody' bodies in flight; zero only
+  -- outside every body, where the next body resets 'gsTermBudget'.
+  , gsBodyDepth :: Int
   }
 
 -- | Fresh branch label with a readable prefix.
@@ -4810,7 +4820,15 @@ withSizedBody bodyOps base (GenM run) = GenM (\st ->
   let stIn = st { gsSlots = base, gsSlotKinds = []
                 , gsCurrentBlock = Nothing, gsCarryFired = False, gsLoopCons = []
                 , gsContElig = False, gsContFired = False, gsWideSelf = Nothing
-                , gsEvJoinCarry = False }
+                , gsEvJoinCarry = False
+                , gsBodyDepth = gsBodyDepth st + 1
+                -- One terminal nested-case hit per root lineage:
+                -- reset only at the outermost body, inherited by
+                -- every nested body (continuations included), and
+                -- propagated back out by 'finish' so a hit consumed
+                -- in a nested body stays consumed for its siblings.
+                , gsTermBudget = if gsBodyDepth st == 0 then 1
+                                 else gsTermBudget st }
       finish stF = stF { gsSlots = gsSlots st, gsSlotKinds = gsSlotKinds st
                        , gsCurrentBlock = gsCurrentBlock st
                        , gsWideSelf = gsWideSelf st
@@ -4820,7 +4838,9 @@ withSizedBody bodyOps base (GenM run) = GenM (\st ->
                        , gsContElig = gsContElig st
                        , gsContFired = gsContFired st
                        , gsContLink = gsContLink st
-                       , gsEvJoinCarry = gsEvJoinCarry st }
+                       , gsEvJoinCarry = gsEvJoinCarry st
+                       , gsTermBudget = gsTermBudget stF
+                       , gsBodyDepth = gsBodyDepth st }
   in case run stIn of
     Left why -> Left why
     Right (a, st1) ->
@@ -5209,7 +5229,7 @@ lowerModuleClass binding allPlans plan evidence = do
       -- conses on top and the full list is reversed once below, so the
       -- read sites observe insertion order (see the 'recordBlock' note).
       st0 = GenSt (length tops) (reverse seedSpecs) [] 0 [] 0 [] Nothing True False
-              False True False [] Nothing False
+              False True False [] Nothing False 1 0
   -- Each top needs at least an instance and a static entry.
   -- Reject an impossible table before constructing its worker bodies.
   -- assembleClosureClass checks the final count with continuations.
@@ -9510,7 +9530,25 @@ evaluatedConHit ctx env v binder dataAlts defBody res sSlot = GenM $ \st0 ->
       carriedHere = loopHere && gsEvJoinCarry st0
   in case evaluatedConShape (if carriedHere then 128 else 48)
                (not carriedHere) ctx env v binder dataAlts defBody of
-    Nothing -> Right ([], st0)
+    Nothing -> case (gsCurrentBlock st0, gsContElig st0) of
+      -- See Note [Terminal nested case in a continuation arm]: the
+      -- continuation path only, exact fallback on any decline.  The
+      -- inherited 'gsTermBudget' is spent before the speculative
+      -- trial and restored verbatim from 'st0' on any decline, so a
+      -- declined trial mutates nothing; a kept hit carries the spent
+      -- budget into the caller's fallback emission (state-threaded)
+      -- and into every nested body of the trial.
+      (Nothing, True) | gsTermBudget st0 > 0 ->
+        case terminalNestedShape ctx env v binder dataAlts defBody of
+          Just (row, lanes, binders, body) ->
+            case contHit st0 { gsTermBudget = gsTermBudget st0 - 1 }
+                   row lanes binders body of
+              Right ([], _) -> Right ([], st0)
+              Right (ops, st2) -> Right
+                (ops, st2 { gsTermBudget = gsTermBudget st0 - 1 })
+              Left _ -> Right ([], st0)
+          Nothing -> Right ([], st0)
+      _ -> Right ([], st0)
     Just (row, lanes, binders, body, inlined) -> case gsCurrentBlock st0 of
       Just (cur, nw, nr, _) ->
         hit st0 (cur, nw, nr, False) inlined row lanes binders body
@@ -9736,6 +9774,212 @@ evaluatedConShape plainBudget allowInline ctx env v binder dataAlts defBody =
                Just body' | okInlined body'
                  -> Just (row, lanes, binders, body', True)
                _ -> Nothing
+-- Note [Terminal nested case in a continuation arm]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A continuation remainder may case on an already-evaluated boxed
+-- scrutinee (single word-Con alternative) whose arm is itself one
+-- reference case on a visible reference variable, with the next
+-- remainder behind that case.  The bounded walker declines the arm:
+-- its one nested ref-case credit walks into the next remainder,
+-- which in the measured lazy sieves is a guarded @remInt#@ chain
+-- behind an exit join and a locally captured thunk.  Inlining the
+-- whole remainder is neither safe to bound nor needed: on a Con
+-- hit the arm lowering is exactly the nested case's ordinary
+-- lowering in this frame -- its own guarded hit attempt (ordinary
+-- walker only), its DemandWHNF continuation prelude and its
+-- @forceEnter@ -- so the next remainder still lives in its own
+-- continuation method and only the outer continuation save, enter
+-- and pop\/take round trip is skipped.  The speculative lowering in
+-- 'contHitW' is the admission: any refusal there, in the nested
+-- case's own gates, or in its continuation body discards the hit
+-- to @([], st0)@ and the untouched fallback runs verbatim.
+--
+-- Admission here is purely structural and bounded: the outer case
+-- is the 'evaluatedConShape' plain shape minus the body walk (one
+-- data alternative, no default, reference-slot scrutinee, known
+-- row, word lanes only -- 'contHit' still declines reference lanes),
+-- and the body, under @MTick@\/@MChargeBytes@ wrappers only, is one
+-- @MAlgAlt@\/@MPolyAlt@ case on a visible reference variable (a
+-- formal\/java slot or the outer case binder, never a word field)
+-- with at most four alternatives and eight binders in total.
+-- No nested arm body may itself head a reference case on a
+-- variable, looking through ticks, charges and let bodies: that
+-- one-step guard stops a let-wrapped cascade (case a, case b,
+-- let in case c, ...) passing as a terminal arm at every level.
+-- The guard alone is not the bound, however: a hit at one level
+-- emits the nested remainder twice (once inline in this frame,
+-- once in the untouched fallback continuation), and hiding the
+-- next remainder behind a wrapper the guard cannot see through
+-- (a case on a non-variable scrutinee, a closure body behind an
+-- application) would let both copies fire again, doubling the
+-- generated code per level.  So admission also spends the one
+-- inherited 'gsTermBudget' credit of the root body lineage (see
+-- the field note): reset only by the outermost 'withSizedBody',
+-- inherited by every nested body the trial or the fallback
+-- emission creates, spent before the trial, restored verbatim
+-- from the pre-trial state on any decline (no mutation), and
+-- carried on a kept hit into both the trial's nested bodies and
+-- the state-threaded fallback emission that follows it.  At most
+-- one terminal hit therefore fires per root lineage: the inline
+-- copy and the fallback copy of a remainder chain are each
+-- lowered with the credit exhausted, so generated code grows by
+-- at most one extra copy of the chain per root, never
+-- exponentially in cascade depth.  The header bound still caps
+-- the inline expansion in this frame (nested prelude plus
+-- @forceEnter@), and 'gsContFired' still size-replays this method.
+-- That credit bounds copies per root, not their size: a large
+-- definition admits one hit whose duplicated nested remainder is
+-- as large as the arm itself.  Admission therefore also requires
+-- 'terminalPayloadOk': the whole nested case tree (scrutinee,
+-- alternatives, arguments and binders, recursively) within the
+-- same 128-node structural budget as the widest bounded walker,
+-- counted fail-fast before the trial and before any credit is
+-- spent, so an oversized arm declines before firing and the
+-- fallback continuation is emitted exactly once.  The duplicated
+-- copy of a kept hit is then at most one bounded arm per root
+-- lineage, independent of the enclosing definition's size.
+--
+-- The nested continuation allocated by the inline lowering is a
+-- second code copy of the fallback continuation.  A continuation
+-- 'Info' is a code pointer only: no guest operation can name,
+-- compare or capture it, so the copy is unobservable; discarded
+-- with the speculative state on any decline or size replay, and
+-- bounded as above on a kept hit.  Lazy demand is unchanged: the
+-- gate and projection precede every arm op and never force,
+-- allocate or mutate, the nested scrutinee is forced by its own
+-- @forceEnter@ exactly as on the fallback path, and scheduler
+-- gates, fuel and charges inside the arm are the ordinary
+-- lowering's, emitted after the gate.
+-- | Preflight size bound for 'terminalNestedShape' (see the Note
+-- above): the nested case tree, scrutinee and alternative bodies
+-- included, counts one per expression node, argument, binder,
+-- alternative, binding and closure free variable, within 128.
+-- Fuel threads left to right and stops at exhaustion, so the
+-- check touches at most the budget, never the whole tree, and no
+-- speculative lowering has run when it declines.
+terminalPayloadOk :: MstgExpr -> Bool
+terminalPayloadOk expr = case go 128 expr of
+  Just _ -> True
+  Nothing -> False
+  where
+    eat :: Int -> Int -> Maybe Int
+    eat n fuel
+      | fuel >= n = Just (fuel - n)
+      | otherwise = Nothing
+    go :: Int -> MstgExpr -> Maybe Int
+    go fuel node = case node of
+      MVar _ -> eat 1 fuel
+      MLit _ -> eat 1 fuel
+      MApp _ as -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MCon _ as -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MOp _ as _ Nothing -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MOp _ as _ (Just _) -> eat 2 fuel >>= \f1 -> goArgs f1 as
+      MCase scrut _cb _ alts -> do
+        f1 <- eat 1 fuel
+        f2 <- go f1 scrut
+        f3 <- eat 1 f2
+        goAlts f3 alts
+      MLet _ binds body -> eat 1 fuel >>= \f1 -> goBinds f1 binds >>= \f2 -> go f2 body
+      MLetNoEscape _ binds body -> eat 1 fuel >>= \f1 -> goBinds f1 binds >>= \f2 -> go f2 body
+      MTick _ e -> eat 1 fuel >>= \f1 -> go f1 e
+      MChargeBytes _ e -> eat 1 fuel >>= \f1 -> go f1 e
+      MDirectCall _ as _ -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MPureRecCall _ as _ _ -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MUnboxedReturn _ as -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MAllocCon _ _ as -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MAllocSelector _ _ _ -> eat 2 fuel
+      MSpeculativeEval _ e1 e2 -> eat 1 fuel >>= \f1 -> go f1 e1 >>= \f2 -> go f2 e2
+      MRegionVirtualCon _ as -> eat 1 fuel >>= \f1 -> goArgs f1 as
+      MTmcLoop _ a e _ _ _ -> eat 3 fuel >>= \f1 -> goArg f1 a >>= \f2 -> go f2 e
+      MManagedSlice _ _ _ -> eat 4 fuel
+      MSimdCountedLoop _ _ a e -> eat 3 fuel >>= \f1 -> goArg f1 a >>= \f2 -> go f2 e
+      MMakeHaskellWeak _ _ Nothing -> eat 3 fuel
+      MMakeHaskellWeak _ _ (Just _) -> eat 4 fuel
+    goArg :: Int -> MstgArg -> Maybe Int
+    goArg fuel (MVarArg _) = eat 1 fuel
+    goArg fuel (MLitArg _) = eat 1 fuel
+    goArgs :: Int -> [MstgArg] -> Maybe Int
+    goArgs fuel [] = Just fuel
+    goArgs fuel (_ : rest) = eat 1 fuel >>= \f1 -> goArgs f1 rest
+    goBinders :: Int -> [MstgBinder] -> Maybe Int
+    goBinders fuel [] = Just fuel
+    goBinders fuel (_ : rest) = eat 1 fuel >>= \f1 -> goBinders f1 rest
+    goBinds :: Int -> [MstgBind] -> Maybe Int
+    goBinds fuel [] = Just fuel
+    goBinds fuel (MstgBind _ rhs : rest) = do
+      f1 <- eat 2 fuel
+      f2 <- goRhs f1 rhs
+      goBinds f2 rest
+    goRhs :: Int -> MstgRhs -> Maybe Int
+    goRhs fuel (MClosure _ _ free formals body _ _) = do
+      f1 <- eat 1 fuel
+      f2 <- goFree f1 free
+      f3 <- goBinders f2 formals
+      go f3 body
+    goRhs fuel (MConRhs _ _ as _) = eat 1 fuel >>= \f1 -> goArgs f1 as
+    goRhs fuel (MThunk e) = eat 1 fuel >>= \f1 -> go f1 e
+    goRhs fuel (MSingleEntry e) = eat 1 fuel >>= \f1 -> go f1 e
+    goRhs fuel (MSelector _ _ a) = eat 1 fuel >>= \f1 -> goArg f1 a
+    goFree :: Int -> [MstgIdent] -> Maybe Int
+    goFree fuel [] = Just fuel
+    goFree fuel (_ : rest) = eat 1 fuel >>= \f1 -> goFree f1 rest
+    goAlts :: Int -> [MstgAlt] -> Maybe Int
+    goAlts fuel [] = Just fuel
+    goAlts fuel (MstgAlt _ bs body : rest) = do
+      f1 <- eat 1 fuel
+      f2 <- goBinders f1 bs
+      f3 <- go f2 body
+      goAlts f3 rest
+terminalNestedShape :: MCtx -> LEnv -> MstgIdent -> MstgBinder
+                  -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
+                  -> Maybe (CtorRow, [CLane], [MstgBinder], MstgExpr)
+terminalNestedShape ctx env v binder dataAlts defBody =
+  case (lookup (locKey v) (leLocs env), dataAlts, defBody) of
+    (Just (LRParam _), [(con, binders, body)], Nothing) -> admit con binders body
+    (Just (LRJava _), [(con, binders, body)], Nothing) -> admit con binders body
+    _ -> Nothing
+  where
+    admit con binders body = do
+      row <- either (const Nothing) Just (findCtor ctx con)
+      lanes <- either (const Nothing) Just (mapM repLane (crReps row))
+      if length binders == length lanes && not (null lanes)
+          && all (== WL) lanes && terminalPayloadOk body
+          && nestedHeadOk body
+        then Just (row, lanes, binders, body)
+        else Nothing
+    -- One reference case on a visible reference variable, bounded
+    -- header, no arm heading a further variable reference case.
+    nestedHeadOk (MTick _ e) = nestedHeadOk e
+    nestedHeadOk (MChargeBytes _ e) = nestedHeadOk e
+    nestedHeadOk (MCase (MVar w) nb ty alts) =
+      refHead ty && locKey w `elem` refKeys
+        && length (binderReps nb) <= 1
+        && not (null alts) && length alts <= 4
+        && sum (map (\(MstgAlt _ bs _) -> length bs) alts) <= 8
+        && all armHeadOk alts
+    nestedHeadOk _ = False
+    refHead MAlgAlt {} = True
+    refHead MPolyAlt = True
+    refHead _ = False
+    armHeadOk (MstgAlt _ _ e) = go e
+      where
+        go (MCase (MVar _) _ ty _) = not (refHead ty)
+        go (MTick _ x) = go x
+        go (MChargeBytes _ x) = go x
+        -- A let head is transparent here: the next remainder sits
+        -- in the let body, so peeling it is what stops a
+        -- let-wrapped cascade (case a, case b, let in case c, ...)
+        -- from passing as a terminal arm.  Shadowing cannot rescue
+        -- a cascade (any variable ref-case head declines), and
+        -- wrappers this guard cannot see through (a case on a
+        -- non-variable scrutinee, a closure body behind an
+        -- application) are bounded by 'gsTermBudget' instead.
+        go (MLet _ _ x) = go x
+        go (MLetNoEscape _ _ x) = go x
+        go _ = True
+    refKeys = locKey (binderIdent binder)
+      : [k | (k, LRParam _) <- leLocs env]
+      ++ [k | (k, LRJava _) <- leLocs env]
 -- Note [Inlining an exit join in an evaluated-Con arm]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The measured fill\/scan loop's seed arm is not a straight-line
