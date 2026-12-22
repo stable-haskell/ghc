@@ -9,6 +9,7 @@ inside the lazy tail, as in the codec corpus. Check both a strict count
 parameter and a count projected from a boxed Int, and isolate refusals
 in separate programs so that an unrelated direct write cannot hide one.
 """
+import re
 import unittest
 
 import tests.foundation.test_goal0037_counted_pack_live_triad as _base
@@ -278,6 +279,32 @@ ORDER_SRC = _lit_src("""        "revorder" -> do
                     ++ " sum=" ++ show (sumBytes p)
                     ++ " bytes=" ++ show (BS.unpack p))
 """)
+LAZYTHROW_SRC = _rt_src("""        "seedboom" -> do
+          putStrLn "start"
+          let p = payload 32 (error "seedboom")
+          putStrLn ("len=" ++ show (BS.length p)
+                    ++ " sum=" ++ show (sumBytes p))
+        "seedboom0" -> do
+          let p = payload 0 (error "seedboom")
+          putStrLn ("len0=" ++ show (BS.length p))
+        "seedboom513" -> do
+          putStrLn "start"
+          let p = payload 513 (error "seedboom")
+          putStrLn ("len=" ++ show (BS.length p)
+                    ++ " sum=" ++ show (sumBytes p))
+""", _DYNAMIC)
+
+SUSPEND_SRC = _rt_src("""        "suspendseed" -> do
+          let bulk = foldl' (+) 0 [1 .. 200000 :: Int]
+              s1 = s0 + fromIntegral bulk
+              p = payload 32 s1
+          putStrLn ("suspend len=" ++ show (BS.length p)
+                    ++ " sum=" ++ show (sumBytes p)
+                    ++ " bytes=" ++ show (BS.unpack p))
+""", _DYNAMIC)
+SUSPEND_BULK = 200000 * 200001 // 2
+
+
 DIVZERO_SRC = _lit_src("""        "divzero" -> do
           putStrLn "start"
           let p = BS.pack [fromIntegral ((seed + j * 101) `mod` 0) | j <- [0 .. 31]]
@@ -476,6 +503,184 @@ class RuntimeCountedPackTriad(_base.CountedPackFixture):
         jar, land = self._jar("neg", DIVZERO_SRC)
         self._check_exact(land, jar, ("lazyseed", "81"),
                           b"discarded len0=0\n")
+
+    # ---- lazy seed demanded through the counted pack ----
+    # The seed in these programs is an unevaluated thunk when the
+    # pack site is reached (``let s0 = read ...`` with no bang, as
+    # in the states88 probe where the strict twin wrote 32/32 and
+    # the lazy twin wrote 0/32 before the demand arm).  The arm may
+    # observe the seed only behind the positive count and fuel
+    # gates, through the ordinary case-force continuation; a zero
+    # count or a discarded pack must never observe it, and a
+    # throwing seed must fail at the same point as native.
+
+    def test_regression_lazy_seed_signed_transition_exact(self):
+        jar, land = self._jar("remlazy", REMOK_SRC)
+        self._assert_linkage(jar, land, "clsremlazy")
+        for seed in (42, MASK64, 1 << 63):
+            for n in (1, 3, 32):
+                bs = signed_bytes(n, seed)
+                want = (f"signed n={n} len={n} sum={sum(bs)} "
+                        f"bytes={_bytes(bs)}\n").encode()
+                self._check_exact(
+                    land, jar, ("signed", str(seed), str(n)), want)
+
+    def test_positive_lazy_seed_frame_boundaries(self):
+        jar, land = self._jar("gen", GEN_SRC)
+        for seed in (42, MASK64):
+            for n in (0, 1, 32):
+                bs = gen_bytes(n, seed)
+                want = (f"framelens n={n} len={n} sum={sum(bs)} "
+                        f"bytes={_bytes(bs)}\n").encode()
+                self._check_exact(
+                    land, jar, ("framelens", str(seed), str(n)), want)
+
+    def test_negative_throwing_seed_unused_at_zero_count(self):
+        jar, land = self._jar("lazythrow", LAZYTHROW_SRC)
+        self._check_exact(land, jar, ("seedboom0", "42"), b"len0=0\n")
+
+    def test_negative_throwing_seed_demanded_matches_native(self):
+        jar, land = self._jar("lazythrow", LAZYTHROW_SRC)
+        native = self._run_native(land, "seedboom", "42")
+        self.assertNotEqual(native.returncode, 0,
+                            f"native seedboom ran: {native.stdout!r}")
+        self.assertEqual(native.stdout, b"start\n")
+        for java in self.vms:
+            r = self._run_vm(java, jar, "seedboom", "42")
+            self.assertNotEqual(r.returncode, 0,
+                                f"{java}: seedboom ran: {r.stdout!r}")
+            self.assertEqual(r.stdout, native.stdout,
+                             f"seedboom stdout vs native: {java}")
+
+    # ---- consumed (possibly non-updating) seed in the resumed body ----
+    # Forcing the seed through the WHNF continuation consumes it: a
+    # SingleEntry seed clears its captures on entry and never updates,
+    # so any declined resumed gate (count/fuel/poll) may replay it
+    # only through the WHNF value the continuation received.  The
+    # resumed body must therefore rebind the seed site variable to
+    # the slot holding that WHNF (the takeR store) for its whole-case
+    # fallback and its continuation tail, and its loop backedge must
+    # be a canonical bent loop head the encoder admits.  Pre-fix the
+    # loop head was a non-bent label (the emission was refused whole)
+    # and the fallback reloaded the original seed slot.
+
+    @staticmethod
+    def _slot_of(line, op):
+        m = re.search(rf"\b{op}(?:_(\d+)|\s+(\d+))\b", line)
+        return (m.group(1) or m.group(2)) if m else None
+
+    @staticmethod
+    def _addr_of(line):
+        m = re.match(r"(\d+):", line)
+        return int(m.group(1)) if m else None
+
+    @staticmethod
+    def _target_of(line):
+        m = re.search(r"\b(\d+)\s*$", line.strip())
+        return int(m.group(1)) if m else None
+
+    def _assert_resumed_rebind(self, jar, land, tag):
+        lines = self._main_lines(jar, land, tag=tag)
+        segs, cur = [], []
+        for ln in lines:
+            if re.match(r"(public|private|protected)\b.*\(.*\);\s*$", ln):
+                if cur:
+                    segs.append(cur)
+                cur = [ln]
+            elif cur:
+                cur.append(ln)
+        if cur:
+            segs.append(cur)
+        for seg in segs:
+            if not any(LINK in ln for ln in seg):
+                continue
+            backward = any(
+                (lambda a, t: a is not None and t is not None and t <= a)(
+                    self._addr_of(ln), self._target_of(ln))
+                for ln in seg if re.search(r"\bgoto\b", ln))
+            if not backward:
+                continue
+            # Every takeR store is a candidate WHNF slot (pop restores
+            # use takeR too; the fallback check below rejects them).
+            for k in range(len(seg) - 1):
+                if "Fiber.takeR" not in seg[k]:
+                    continue
+                vslot = self._slot_of(seg[k + 1], "astore")
+                if vslot is None:
+                    continue
+                # Fallback offset: the forward branch target shared
+                # by the resumed gates after this store (the demand
+                # ready label is targeted once; the fallback many).
+                counts = {}
+                for ln in seg[k + 2:]:
+                    if re.search(r"\b(if|goto)", ln):
+                        t = self._target_of(ln)
+                        a = self._addr_of(ln)
+                        if t is not None and a is not None and t > a:
+                            counts[t] = counts.get(t, 0) + 1
+                if not counts:
+                    continue
+                fb, nfb = max(counts.items(), key=lambda kv: kv[1])
+                if nfb < 3:
+                    continue
+                fbidx = next((j for j, ln in enumerate(seg)
+                              if self._addr_of(ln) == fb), None)
+                if fbidx is None:
+                    continue
+                # The slow edge tail-calls the producer through Fiber.next.
+                # Its seed argument goes to r[0] by aastore. Require the
+                # actual transfer from the returned WHNF, not an unrelated
+                # load near a call or the successful pack's return sequence.
+                tail = seg[fbidx:]
+                end = next((j for j, ln in enumerate(tail)
+                            if "putfield" in ln and "Fiber.next:" in ln), None)
+                if end is None:
+                    continue
+                for j in range(end - 3):
+                    if ("getfield" in tail[j] and "Fiber.r:" in tail[j]
+                            and tail[j + 1].endswith("iconst_0")
+                            and self._slot_of(tail[j + 2], "aload") == vslot
+                            and tail[j + 3].endswith("aastore")):
+                        return
+        self.fail("no resumed cpseed method rebinds the seed site to "
+                  "the WHNF slot on its fallback path with a bent "
+                  "backedge (consumed SingleEntry would replay)")
+
+    def test_regression_consumed_seed_count1_rebind_exact(self):
+        jar, land = self._jar("remlazy", REMOK_SRC)
+        self._assert_resumed_rebind(jar, land, "clsremlazy")
+        for seed in (42, MASK64, 1 << 63):
+            bs = signed_bytes(1, seed)
+            want = (f"signed n=1 len=1 sum={sum(bs)} "
+                    f"bytes={_bytes(bs)}\n").encode()
+            self._check_exact(land, jar, ("signed", str(seed), "1"), want)
+
+    def test_positive_lazy_seed_suspension_exact(self):
+        # The seed thunk's evaluation churns the nursery (a strict
+        # 200k fold behind two single-use lets); forcing it at the
+        # pack site may suspend and resume inside the WHNF
+        # continuation before the fast loop runs.
+        jar, land = self._jar("suspendseed", SUSPEND_SRC)
+        self._assert_linkage(jar, land, "clssuspendseed")
+        for seed in (42, MASK64):
+            eff = (seed + SUSPEND_BULK) & MASK64
+            bs = gen_bytes(32, eff)
+            want = (f"suspend len=32 sum={sum(bs)} "
+                    f"bytes={_bytes(bs)}\n").encode()
+            self._check_exact(land, jar, ("suspendseed", str(seed)), want)
+
+    def test_negative_throwing_seed_over_cap_matches_native(self):
+        jar, land = self._jar("lazythrow", LAZYTHROW_SRC)
+        native = self._run_native(land, "seedboom513", "42")
+        self.assertNotEqual(native.returncode, 0,
+                            f"native seedboom513 ran: {native.stdout!r}")
+        self.assertEqual(native.stdout, b"start\n")
+        for java in self.vms:
+            r = self._run_vm(java, jar, "seedboom513", "42")
+            self.assertNotEqual(r.returncode, 0,
+                                f"{java}: seedboom513 ran: {r.stdout!r}")
+            self.assertEqual(r.stdout, native.stdout,
+                             f"seedboom513 stdout vs native: {java}")
 
 
 if __name__ == "__main__":

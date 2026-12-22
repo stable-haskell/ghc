@@ -16178,14 +16178,15 @@ cpRunPlan :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
          -> [MstgAlt] -> ResShape -> CPPlan -> GenM [COp]
 cpRunPlan ctx env scrut binder ty alts res plan = GenM (\st0 ->
   if not (gsCarryFuse st0) then runGenM fallback st0
-  else case runGenM (cpEmit ctx env plan fallback res) st0 of
+  else case runGenM (cpEmit ctx env scrut binder ty alts plan fallback res) st0 of
     Left _ -> runGenM fallback st0
     Right (ops, st1) -> Right (ops, st1 { gsCarryFired = True }))
   where
     fallback = lowerCaseTail ctx env scrut binder ty alts res
 
-cpEmit :: MCtx -> LEnv -> CPPlan -> GenM [COp] -> ResShape -> GenM [COp]
-cpEmit ctx env plan fallback res = do
+cpEmit :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt]
+       -> CPPlan -> GenM [COp] -> ResShape -> GenM [COp]
+cpEmit ctx env scrut binder ty alts plan fallback res = do
   let isRt = maybe False (const True) (cpNextField plan)
   seedSlots <- mapM (cpEmitRefSlotOf env . snd) (cpBoxed plan)
   capSlots <- mapM (cpEmitWordSlotOf env . snd) (cpIntCaptures plan)
@@ -16203,19 +16204,114 @@ cpEmit ctx env plan fallback res = do
   loopLab <- case cur of
     Just (lab, _, _, _) | entry == selfEntryLabel lab -> freshLabel "bent"
     _ -> pure entry
+  lazyLab <- freshLabel "cplazy"
+  seedConSlot <- freshSlot SRef
+  seedValSlots <- mapM (const (freshSlot SLong)) seedSlots
+  -- The lazy-seed demand arm is admitted only on the runtime plan
+  -- (a single seed reference formal/local, a positive gated count):
+  -- the original length+pack observes that seed for the first head
+  -- element, and only after the same bounds and fuel gates below.
+  -- A peek miss then installs a WHNF continuation and enters the
+  -- seed through the ordinary case force ('forceEnter'), so
+  -- suspension, blackholing, asynchronous delivery and raising
+  -- all keep the scrutinee path's semantics; the resumed body
+  -- ('cpResumed') rebinds the seed site to the received WHNF, so
+  -- a consumed non-updating thunk is never re-entered.  The
+  -- literal plan keeps peek-or-fallback unchanged.
+  let lazyEnabled = isRt && length seedSlots == 1
+      missLab = if lazyEnabled then lazyLab else slowLab
+      peekOps seedSlot seedValSlot =
+        [ CLoadRef seedSlot
+        , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
+            "(Ljava/lang/Object;)Ljava/lang/Object;"
+        , CStoreRef seedConSlot
+        , CLoadRef seedConSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq missLab
+        , CLoadRef seedConSlot, CCheckCast "ghcjvm/rts/Con"
+        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
+        ] ++ loadCons ctx intIx ++ [CIfAcmpNe missLab
+        , CLoadRef seedConSlot, CCheckCast "ghcjvm/rts/Con"
+        , CPushInt 0, CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J"
+        , CStoreLong seedValSlot ]
+      -- Stack-exact: only the count.  No Fiber load precedes it.
+      countInitOps = case (cpCountSite plan, cpCountLitOf plan) of
+        (Just _, _) -> countSrcOps ++ [CStoreLong countSlot]
+        (Nothing, Just lit) -> [CPushLong lit, CStoreLong countSlot]
+        (Nothing, Nothing) -> []
+      countGuardOps
+        | isRt = [ CLoadLong countSlot, CPushLong 1, CLCmp, CPushInt 0
+                 , CIfCmpLt slowLab
+                 , CLoadLong countSlot, CPushLong cpMaxPack, CLCmp
+                 , CPushInt 0, CIfCmpGt slowLab ]
+        | otherwise = []
+      -- fuel >= count, else slow.  CLCmp pushes sign(fuel-count);
+      -- CIfCmpLt on (cmp, 0) is the production idiom for <.
+      fuelGate
+        | isRt =
+        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CLoadLong countSlot, CLCmp, CPushInt 0, CIfCmpLt slowLab ]
+        | otherwise =
+        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CPushLong (cpCount plan), CLCmp, CPushInt 0, CIfCmpLt slowLab ]
+      liveKeys = liveKeysOfBodies
+        ((scrut, []) : [(b, binderIdent binder : map binderIdent bs)
+                         | MstgAlt _ bs b <- alts])
+  lazyOps <- case (lazyEnabled, seedSlots) of
+    (True, [seedSlot]) -> do
+      (prelude, _) <- continuationPrelude ctx DemandWHNF "cpseed" env
+        (Just liveKeys) (\envA -> cpResumed ctx envA plan scrut binder ty
+                                  alts res intIx)
+      forceOps <- forceEnter seedSlot
+      pure ([CLabel lazyLab] ++ evaluatedConGate slowLab
+            ++ pureRecPoll slowLab ++ prelude ++ forceOps)
+    _ -> pure []
+  loopOps <- cpEmitLoop ctx env plan countSlot seedValSlots capSlots
+    slowLab contLab loopLab False lazyOps fallback (cpContOps ctx env plan res)
+  pure (evaluatedConGate slowLab
+    ++ countInitOps ++ countGuardOps
+    ++ fuelGate ++ pureRecPoll slowLab
+    ++ concat (zipWith peekOps seedSlots seedValSlots) ++ loopOps)
+
+-- | The fast loop in one body: allocation, the proved primop chain,
+-- byte stores, the single publish debit/charge, then the caller's
+-- mid segment (the lazy-seed force arm on the entry body, empty on
+-- the resumed body), the whole-case fallback at @slowLab@ and the
+-- continuation tail at @contLab@.  All loop locals are allocated
+-- here so the same emission serves the entry body (seed word from
+-- the peek) and the resumed continuation body (seed word extracted
+-- from @r[0]@); only the filled seed/count slots differ.  On the
+-- resumed body (@zeroLoopLocals@) every loop local is stored once
+-- before the loop head, so the head's stack-map frame sees ready
+-- locals on the fall-through edge as well as on the backedge (the
+-- continuation method has no @$direct@ prologue zeroing); the
+-- entry body keeps its exact previous emission.
+cpEmitLoop :: MCtx -> LEnv -> CPPlan -> Int -> [Int] -> [Int]
+           -> String -> String -> String -> Bool -> [COp] -> GenM [COp]
+           -> (Int -> Int -> Int -> GenM [COp]) -> GenM [COp]
+cpEmitLoop ctx env plan countSlot seedValSlots capSlots slowLab contLab
+           loopLab zeroLoopLocals midOps slowGen contGen = do
+  let isRt = maybe False (const True) (cpNextField plan)
   doneLab <- freshLabel "cpdone"
   advLab <- freshLabel "cpadv"
   arrSlot <- freshSlot SRef
-  seedConSlot <- freshSlot SRef
-  seedValSlots <- mapM (const (freshSlot SLong)) seedSlots
   idxSlot <- freshSlot SLong
   posSlot <- freshSlot SLong
   addrSlot <- freshSlot SRef
   plainSlot <- freshSlot SRef
   lenSlot <- freshSlot SLong
   stepSlots <- mapM (\_ -> freshSlot SLong) (cpSteps plan)
-  altLabs <- mapM (\s -> mapM (\_ -> freshLabel "cpalt") (csLitAlts s)) (cpSteps plan)
-  let stateSlot = case seedValSlots of
+  altLabs <- mapM (\s -> mapM (\_ -> freshLabel "cpalt") (csLitAlts s))
+    (cpSteps plan)
+  let zeroInitOps
+        | not zeroLoopLocals = []
+        | otherwise =
+            [ CNull, CStoreRef arrSlot
+            , CPushLong 0, CStoreLong idxSlot
+            , CPushLong 0, CStoreLong posSlot
+            , CNull, CStoreRef addrSlot
+            , CNull, CStoreRef plainSlot
+            , CPushLong 0, CStoreLong lenSlot ]
+            ++ concatMap (\s -> [CPushLong 0, CStoreLong s]) stepSlots
+      stateSlot = case seedValSlots of
         (s0 : _) -> s0
         [] -> 0
       slotOfVar v
@@ -16242,57 +16338,9 @@ cpEmit ctx env plan fallback res = do
         , CLoadLong posSlot ] ++ valOps ++
         [ CInvokeStatic "ghcjvm/rts/ByteArrayOps" "writeWord8"
             "(Lghcjvm/rts/ByteArray;JJ)V" ]
-  byteSlot <- case slotOfVar (cpByteVar plan) of
-    Just s -> pure s
-    Nothing -> refuseGen "counted-pack: byte variable is not an accounted word slot"
-  stepsOps <- mapM (\(step, slot, alts) -> stepOpsOf step slot alts)
-    (zip3 (cpSteps plan) stepSlots altLabs)
-  -- Runtime variant: carry the proved transition result (already
-  -- computed from the pre-step state slot) back into the state
-  -- slot before the next iteration reads it.  The byte slot was
-  -- computed from the old state and is unaffected.
-  copyNextOps <- if not isRt then pure []
-    else case cpNextFinal plan of
-      Just fv -> case slotOfVar fv of
-        Just fs -> pure [CLoadLong fs, CStoreLong stateSlot]
-        Nothing -> refuseGen "counted-pack: transition result is not an accounted word slot"
-      Nothing -> refuseGen "counted-pack: runtime plan without transition result"
-  let byteVarOps = [CLoadLong byteSlot]
-      countInitOps = case (cpCountSite plan, cpCountLitOf plan) of
-        (Just _, _) -> countSrcOps ++ [CStoreLong countSlot]
-        (Nothing, Just lit) -> [CPushLong lit, CStoreLong countSlot]
-        (Nothing, Nothing) -> []
-      countGuardOps
-        | isRt = [ CLoadLong countSlot, CPushLong 1, CLCmp, CPushInt 0
-                 , CIfCmpLt slowLab
-                 , CLoadLong countSlot, CPushLong cpMaxPack, CLCmp
-                 , CPushInt 0, CIfCmpGt slowLab ]
-        | otherwise = []
       lenPush
         | isRt = [CLoadLong lenSlot]
         | otherwise = [CPushLong (cpCount plan)]
-      -- fuel >= count, else slow.  CLCmp pushes sign(fuel-count);
-      -- CIfCmpLt on (cmp, 0) is the production idiom for <.
-      fuelGate
-        | isRt =
-        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
-        , CLoadLong countSlot, CLCmp, CPushInt 0, CIfCmpLt slowLab ]
-        | otherwise =
-        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
-        , CPushLong (cpCount plan), CLCmp, CPushInt 0, CIfCmpLt slowLab ]
-      peekOps seedSlot seedValSlot =
-        [ CLoadRef seedSlot
-        , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
-            "(Ljava/lang/Object;)Ljava/lang/Object;"
-        , CStoreRef seedConSlot
-        , CLoadRef seedConSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq slowLab
-        , CLoadRef seedConSlot, CCheckCast "ghcjvm/rts/Con"
-        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
-        ] ++ loadCons ctx intIx ++ [CIfAcmpNe slowLab
-        , CLoadRef seedConSlot, CCheckCast "ghcjvm/rts/Con"
-        , CPushInt 0, CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J"
-        , CStoreLong seedValSlot ]
-      -- Stack-exact: only the count.  No Fiber load precedes it.
       allocOps
         | isRt =
         [ CLoadLong countSlot
@@ -16345,31 +16393,123 @@ cpEmit ctx env plan fallback res = do
         ++ lenPush ++
         [ CStoreLong lenSlot
         , CGoTo contLab ]
-  slowOps <- fallback
-  contOps <- case cpReturn plan of
-    CPConstruct a p n body -> lowerTail ctx
-      (extendEnvBinders [(a, LRJava addrSlot), (p, LRJava plainSlot), (n, LWParam lenSlot)] env)
-      body res
-    CPForward
-      | res == ResTuple [RL, RL, WL] || res == ResForward ->
-          pure [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
-               , CPushInt 0, CLoadRef addrSlot, CAStoreR
-               , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
-               , CPushInt 1, CLoadRef plainSlot, CAStoreR
-               , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
-               , CPushInt 0, CLoadLong lenSlot, CAStoreW, CPushInt 2, CIReturn ]
-      | otherwise -> refuseGen "counted-pack: incompatible return registers"
-  pure (evaluatedConGate slowLab
-    ++ countInitOps ++ countGuardOps
-    ++ fuelGate ++ pureRecPoll slowLab
-    ++ concat (zipWith peekOps seedSlots seedValSlots) ++ allocOps
+  byteSlot <- case slotOfVar (cpByteVar plan) of
+    Just s -> pure s
+    Nothing -> refuseGen "counted-pack: byte variable is not an accounted word slot"
+  stepsOps <- mapM (\(step, slot, alts) -> stepOpsOf step slot alts)
+    (zip3 (cpSteps plan) stepSlots altLabs)
+  -- Runtime variant: carry the proved transition result (already
+  -- computed from the pre-step state slot) back into the state
+  -- slot before the next iteration reads it.  The byte slot was
+  -- computed from the old state and is unaffected.
+  copyNextOps <- if not isRt then pure []
+    else case cpNextFinal plan of
+      Just fv -> case slotOfVar fv of
+        Just fs -> pure [CLoadLong fs, CStoreLong stateSlot]
+        Nothing -> refuseGen "counted-pack: transition result is not an accounted word slot"
+      Nothing -> refuseGen "counted-pack: runtime plan without transition result"
+  slowOps <- slowGen
+  contOps <- contGen addrSlot plainSlot lenSlot
+  pure (zeroInitOps ++ allocOps
     ++ [CLabel loopLab] ++ pureRecPoll slowLab ++ concat stepsOps
-    ++ copyNextOps ++ storeByteOps byteVarOps ++ [CGoTo advLab]
+    ++ copyNextOps ++ storeByteOps [CLoadLong byteSlot] ++ [CGoTo advLab]
     ++ altBlocks
     ++ [CLabel advLab] ++ advOps
     ++ [CLabel doneLab] ++ pureRecPoll slowLab ++ publishOps
+    ++ midOps
     ++ [CLabel slowLab] ++ slowOps
     ++ [CLabel contLab] ++ contOps)
+
+-- | Continuation tail at @contLab@: construct the strict ByteString
+-- in the proved body, or forward its three registers unchanged.
+cpContOps :: MCtx -> LEnv -> CPPlan -> ResShape -> Int -> Int -> Int
+          -> GenM [COp]
+cpContOps ctx env plan res addrSlot plainSlot lenSlot = case cpReturn plan of
+  CPConstruct a p n body -> lowerTail ctx
+    (extendEnvBinders [(a, LRJava addrSlot), (p, LRJava plainSlot), (n, LWParam lenSlot)] env)
+    body res
+  CPForward
+    | res == ResTuple [RL, RL, WL] || res == ResForward ->
+        pure [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+             , CPushInt 0, CLoadRef addrSlot, CAStoreR
+             , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+             , CPushInt 1, CLoadRef plainSlot, CAStoreR
+             , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
+             , CPushInt 0, CLoadLong lenSlot, CAStoreW, CPushInt 2, CIReturn ]
+    | otherwise -> refuseGen "counted-pack: incompatible return registers"
+
+-- | Resumed body of the lazy-seed WHNF continuation.  Runs only
+-- after the dispatcher returns the seed's WHNF in @r[0]@ (thunk
+-- indirections re-enter inside 'continuationPrelude' before the
+-- saved environment is popped; blackhole, async and raising
+-- deliveries unwind exactly as on the ordinary case force path).
+--
+-- Consumed-seed invariant: forcing the seed consumed its thunk.
+-- An updating thunk is settled by that force, but a non-updating
+-- @SingleEntry@ thunk cleared its captures on entry and is never
+-- updated, so re-entering the original seed binding would replay
+-- it with a cleared environment.  Every resumed decline therefore
+-- runs in an environment where the seed site variable is rebound
+-- to the WHNF slot (@vSlot@, the @takeR0Store@ target): the
+-- whole-case fallback, the loop's literal arguments and the
+-- continuation tail (including any nested continuation they save,
+-- whose saves read the rebound location) all observe the received
+-- constructor directly, whatever thunk shape or indirection chain
+-- delivered it.  No destination, debit or charge has been
+-- published on any decline path.  On a @Con@ of the seed
+-- constructor the fast loop runs unchanged from the extracted
+-- word, with no list allocation.
+--
+-- The loop head is a canonical @bent<N>@ label (the encoder admits
+-- no other backward branch), allocated exactly as in 'cpEmit'.
+cpResumed :: MCtx -> LEnv -> CPPlan -> MstgExpr -> MstgBinder -> MstgAltType
+          -> [MstgAlt] -> ResShape -> Int -> GenM [COp]
+cpResumed ctx env plan scrut binder ty alts res intIx = do
+  slowLab <- freshLabel "cpslow"
+  contLab <- freshLabel "cpcont"
+  entry <- freshLabel "bent"
+  cur <- GenM (\st -> Right (gsCurrentBlock st, st))
+  loopLab <- case cur of
+    Just (lab, _, _, _) | entry == selfEntryLabel lab -> freshLabel "bent"
+    _ -> pure entry
+  vSlot <- freshSlot SRef
+  seedValSlot <- freshSlot SLong
+  countSlot <- freshSlot SLong
+  seedSite <- case cpBoxed plan of
+    [(_, site)] -> pure site
+    _ -> refuseGen "counted-pack: resumed plan without a single seed site"
+  let envR = extendEnv [(seedSite, LRJava vSlot)] env
+  capSlots <- mapM (cpEmitWordSlotOf envR . snd) (cpIntCaptures plan)
+  countInitOps <- case (cpCountSite plan, cpCountLitOf plan) of
+    (Just csv, _) -> do
+      ops <- lowerWArg ctx envR (MVarArg csv)
+      pure (ops ++ [CStoreLong countSlot])
+    (Nothing, Just lit) -> pure [CPushLong lit, CStoreLong countSlot]
+    (Nothing, Nothing) ->
+      refuseGen "counted-pack: resumed runtime plan without count source"
+  let countGuardOps =
+        [ CLoadLong countSlot, CPushLong 1, CLCmp, CPushInt 0
+        , CIfCmpLt slowLab
+        , CLoadLong countSlot, CPushLong cpMaxPack, CLCmp
+        , CPushInt 0, CIfCmpGt slowLab ]
+      fuelGate =
+        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CLoadLong countSlot, CLCmp, CPushInt 0, CIfCmpLt slowLab ]
+      extractOps =
+        [ CLoadRef vSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq slowLab
+        , CLoadRef vSlot, CCheckCast "ghcjvm/rts/Con"
+        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
+        ] ++ loadCons ctx intIx ++ [CIfAcmpNe slowLab
+        , CLoadRef vSlot, CCheckCast "ghcjvm/rts/Con"
+        , CPushInt 0, CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J"
+        , CStoreLong seedValSlot ]
+  fallbackOps <- lowerCaseTail ctx envR scrut binder ty alts res
+  loopOps <- cpEmitLoop ctx envR plan countSlot [seedValSlot] capSlots
+    slowLab contLab loopLab True [] (pure fallbackOps)
+    (cpContOps ctx envR plan res)
+  pure (takeR0Store vSlot ++ evaluatedConGate slowLab
+    ++ countInitOps ++ countGuardOps ++ fuelGate ++ pureRecPoll slowLab
+    ++ extractOps ++ loopOps)
 
 -- | Reference slot of the seed capture: a formal or java-local
 -- reference only.  Anything else declines (never forces).  The
