@@ -15447,6 +15447,12 @@ tryRecursiveJoin ctx noEsc env envR binder rhs cb body res =
 -- buffer is private and no Haskell state has been committed.
 -- Only the fixed PlainPtr/BS construction is repeated on the fast path.
 -- Retry oversized methods with this optimization disabled.
+-- The runtime-count variant (below) additionally admits a
+-- two-formal countdown producer whose boxed Word64 state evolves
+-- by a proved pure word64 transition: the count is loaded into a
+-- private slot and guarded to [1,512] and to fuel before any
+-- allocation, the transition result is carried in the state slot,
+-- and every other length takes the whole original case.
 cpPackerIdent, cpLenAccIdent, cpConsIdent, cpNilIdent, cpW8Ident
   , cpBSIdent, cpTupleIdent, cpIntTyIdent, cpListTyIdent
   , cpPlainPtrIdent :: MstgIdent
@@ -15470,6 +15476,11 @@ cpListTyIdent = MstgIdent (Just "ghc-internal")
   (Just "GHC.Internal.Types") "t" "List" Nothing Nothing
 cpPlainPtrIdent = MstgIdent (Just "ghc-internal")
   (Just "GHC.Internal.ForeignPtr") "d" "PlainPtr" Nothing Nothing
+cpW64Ident, cpWord64TyIdent :: MstgIdent
+cpW64Ident = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Word") "d" "W64#" Nothing Nothing
+cpWord64TyIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Word") "t" "Word64" Nothing Nothing
 
 -- | The RTS short-pack cap ('ByteStringPackOps.MAX_PACK').
 cpMaxPack :: Integer
@@ -15529,6 +15540,16 @@ data CPPlan = CPPlan
   , cpByteVar :: MstgIdent     -- ^ final @word8@ var wrapped in @W8#@
   , cpStart, cpStepDelta, cpCount :: Integer
   , cpReturn :: CPReturn
+  , cpSeedCtor :: MstgIdent      -- ^ boxed seed constructor (I# or W64#)
+  -- Runtime-count variant only: the count is a guarded run-time
+  -- length (variable or literal at the site), the boxed seed is a
+  -- pure state threaded through a proved word64 transition, and
+  -- the final transition result is carried into the state slot
+  -- each iteration.  All 'Nothing' on the literal-count plan.
+  , cpCountSite :: Maybe MstgIdent
+  , cpCountLitOf :: Maybe Integer
+  , cpNextField :: Maybe MstgIdent
+  , cpNextFinal :: Maybe MstgIdent
   } deriving (Eq, Show)
 
 -- A worker can return the packer's three registers directly.
@@ -15827,6 +15848,303 @@ cpMatchSite ctx env scrut binder ty alts = do
     , cpStepDelta = delta
     , cpCount = count
     , cpReturn = end
+    , cpSeedCtor = intBoxIdent
+    , cpCountSite = Nothing
+    , cpCountLitOf = Nothing
+    , cpNextField = Nothing
+    , cpNextFinal = Nothing
+    }
+  where
+    distinctKeys ids = Set.size (Set.fromList (map locKey ids)) == length ids
+    pinned ident args result = do
+      (_, row) <- matchImportIdx ctx ident
+      cpGuard (irIdent row == ident && irArity row == 2
+        && irArgReps row == args && irResReps row == Just result
+        && Map.notMember (locKey ident) (mcTops ctx)
+        && Map.notMember (locKey ident) (mcOthers ctx)
+        && Map.notMember (LM.identityKey (manifestIdent ident)) (mcStatics ctx))
+      case lookup (locKey ident) (leLocs env) of
+        Nothing -> pure ()
+        Just _ -> Nothing
+      case [e | e@(MstgExternal ei _ _ _ _ _) <- mcExts ctx, ei == ident] of
+        [MstgExternal _ 2 "function" "other" (Just [MstgRep "lifted"]) Nothing] ->
+          pure ()
+        _ -> Nothing
+
+-- * Runtime-count variant (see Note [Deforest a counted byte producer]).
+--
+-- The producer is a two-formal countdown worker
+-- @go count state@ (int, boxed Word64) whose tail recurses on
+-- @count - 1@ with a pure word64 transition of the state and whose
+-- head is a pure word64 chain from the same state ending in W8#.
+-- The count at the pack site is a run-time variable (or a literal,
+-- statically bounded): the emitted loop guards it to
+-- @[1, cpMaxPack]@ and to available fuel before allocating, and
+-- declines (whole original case) otherwise, so zero, negative and
+-- oversized lengths keep their exact original behaviour.  The
+-- literal-count matcher above is unchanged.
+
+-- | Admitted pure steps for the runtime chains: the literal
+-- matcher vocabulary plus total word64 arithmetic and the two
+-- shape conversions.  Division/remainder keep the nonzero
+-- literal divisor guard (checked by the caller).
+cpOpShapeRt :: String -> Maybe ([String], String)
+cpOpShapeRt op
+  | op `elem` ["plusWord64#", "subWord64#", "timesWord64#"
+              , "and64#", "or64#", "xor64#"
+              , "quotWord64#", "remWord64#"] =
+      Just (["word64", "word64"], "word64")
+  | op == "not64#" = Just (["word64"], "word64")
+  | op == "word64ToWord#" = Just (["word64"], "word")
+  | op == "word2Int#" = Just (["word"], "int")
+  | op == "wordToWord64#" = Just (["word"], "word64")
+  | op == "wordToWord8#" = Just (["word"], "word8")
+  | otherwise = cpOpShape op
+
+-- | Runtime site shape:
+--
+-- > case prodId [countVar-or-lit, var state] of listB
+-- >   alg List [default ->
+-- >   case $wlenAcc listB 0 of countB prim int [default ->
+-- >     case $wunsafePackLenBytes countB listB of contB ty alts]]
+cpSiteShapeRt :: MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt]
+            -> Maybe (MstgIdent, Maybe MstgIdent, Maybe Integer, MstgIdent
+                     , MstgIdent, MstgBinder, MstgExpr)
+cpSiteShapeRt (MApp f [countArg, MVarArg stateSite]) listB
+  (MAlgAlt listTy) [MstgAlt MDefaultAlt [] inner1]
+  | listTy == cpListTyIdent && cpRepsOf listB == ["lifted"]
+  , f /= cpPackerIdent && f /= cpLenAccIdent = do
+      (countVar, countLit) <- case countArg of
+        MVarArg cv -> Just (Just cv, Nothing)
+        MLitArg ll -> cpIntLit ll >>= \n -> pure (Nothing, Just n)
+      goCount countVar countLit (binderIdent listB) inner1
+  where
+    goCount countVar countLit listSrc (MCase (MApp lf [MVarArg lsrc, MLitArg zeroLit]) countB
+      (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] inner2])
+      | lf == cpLenAccIdent && lsrc == listSrc
+      , cpIntLit zeroLit == Just 0 && cpRepsOf countB == ["int"] =
+          Just (f, countVar, countLit, stateSite, listSrc, countB, inner2)
+    goCount _ _ _ _ = Nothing
+cpSiteShapeRt _ _ _ _ = Nothing
+
+-- | Exact runtime producer shape from its 'mcTops' RHS: a
+-- reentrant two-formal closure whose body cases the int formal,
+-- with the nil arm on literal 0 and the step arm building the
+-- cons of the two nullary updatable head/tail thunks.
+cpProducerShapeRt :: MstgRhs
+  -> Maybe ( [MstgIdent], MstgBinder, MstgBinder, MstgBinder
+           , MstgBinder, [MstgIdent], MstgExpr
+           , MstgBinder, [MstgIdent], MstgExpr )
+cpProducerShapeRt (MClosure "reentrant" _
+  prodFree [countB, stateB]
+  (MCase (MVar cid) wildB (MPrimAlt (MstgRep "int")) alts) _ deadP)
+  | cpRepsOf countB == ["int"] && cpRepsOf stateB == ["lifted"]
+  , cid == binderIdent countB
+  , cpRepsOf wildB == ["int"]
+  , deadP /= Just True = case alts of
+      [MstgAlt MDefaultAlt [] defBody, MstgAlt (MLitAlt exitLit) [] exitBody]
+        | cpIntLit exitLit == Just 0 -> stepArms defBody exitBody
+      [MstgAlt (MLitAlt exitLit) [] exitBody, MstgAlt MDefaultAlt [] defBody]
+        | cpIntLit exitLit == Just 0 -> stepArms defBody exitBody
+      _ -> Nothing
+  where
+    stepArms defBody exitBody = case exitBody of
+      MCon c [] | c == cpNilIdent -> case defBody of
+        MLet False [MstgBind tailB (MClosure "updatable" _ tailFree [] tailBody _ deadT)]
+          (MLet False [MstgBind headB (MClosure "updatable" _ headFree [] headBody _ deadH)]
+            (MCon cc [MVarArg hv, MVarArg tv]))
+          | cc == cpConsIdent && hv == binderIdent headB && tv == binderIdent tailB
+          , cpRepsOf tailB == ["lifted"] && cpRepsOf headB == ["lifted"]
+          , deadT /= Just True && deadH /= Just True ->
+              Just (prodFree, countB, stateB, wildB, tailB, tailFree, tailBody
+                   , headB, headFree, headBody)
+        _ -> Nothing
+      _ -> Nothing
+cpProducerShapeRt _ = Nothing
+
+-- | Literal argument rep for the runtime chains, bounded by the
+-- same canonical decimal table as the emitter.
+cpRtLitRep :: MstgLit -> Maybe String
+cpRtLitRep (NumberLit "int" raw) =
+  either (const Nothing) (const (Just "int")) (wordLitValue "int" raw)
+cpRtLitRep (NumberLit "word64" raw) =
+  either (const Nothing) (const (Just "word64")) (wordLitValue "word64" raw)
+cpRtLitRep (NumberLit "word" raw) =
+  either (const Nothing) (const (Just "word")) (wordLitValue "word" raw)
+cpRtLitRep _ = Nothing
+
+cpRtLitVal :: MstgLit -> Maybe Integer
+cpRtLitVal (NumberLit typ raw) = either (const Nothing) Just (wordLitValue typ raw)
+cpRtLitVal _ = Nothing
+
+-- | Unpack the boxed Word64 state once, then flatten a pure
+-- primop chain (default arm only, no literal arms) ending in the
+-- given constructor over a variable of the given rep.  Returns
+-- the field binder, the steps in order, and the final variable.
+cpUnpackW64 :: MstgIdent -> MstgExpr -> MstgIdent -> String -> [LocKey]
+            -> Maybe (MstgIdent, [CPStep], MstgIdent)
+cpUnpackW64 stateId body endCon endRep forbidden = case body of
+  MCase (MVar v) wildB (MAlgAlt ty)
+    [MstgAlt (MDataAlt con) [fb] inner]
+    | v == stateId && ty == cpWord64TyIdent && con == cpW64Ident
+    , cpRepsOf fb == ["word64"] && cpRepsOf wildB == ["lifted"]
+    , isLocalIdent (binderIdent fb) && isLocalIdent (binderIdent wildB)
+    , locKey (binderIdent fb) /= locKey (binderIdent wildB)
+    , locKey (binderIdent fb) `notElem` forbidden
+    , locKey (binderIdent wildB) `notElem` forbidden
+    , locKey (binderIdent fb) /= locKey stateId
+    , locKey (binderIdent wildB) /= locKey stateId -> do
+        (steps, finalVar) <- cpChainRt [(binderIdent fb, "word64")]
+          (locKey (binderIdent wildB) : forbidden) endCon endRep inner
+        pure (binderIdent fb, steps, finalVar)
+  _ -> Nothing
+
+cpChainRt :: [(MstgIdent, String)] -> [LocKey] -> MstgIdent -> String
+          -> MstgExpr -> Maybe ([CPStep], MstgIdent)
+cpChainRt scope0 forbiddenKeys endCon endRep expr = go expr scope0 []
+  where
+    go (MCon con [MVarArg bv]) scope _acc
+      | con == endCon
+      , lookup bv scope == Just endRep = pure (reverse _acc, bv)
+    go (MCase (MOp (MPrimOp prim) args opReps _) binder
+          (MPrimAlt (MstgRep caseRep)) alts) scope acc
+      | length acc < 48
+      , Just (inputs, output) <- cpOpShapeRt prim
+      , primopArity prim == Just (length args)
+      , Just binderRep <- binderRepString binder
+      , binderRep == output
+      , caseRep == binderRep
+      , opReps == [MstgRep binderRep]
+        || (null opReps && primopOmittedRep prim == Just binderRep)
+      , isLocalIdent (binderIdent binder)
+      , locKey (binderIdent binder) `notElem` map (locKey . fst) scope
+      , locKey (binderIdent binder) `notElem` forbiddenKeys
+      , mapM (argRepRt scope) args == Just inputs
+      , cpRtPrimArgsOk prim args = case alts of
+          [MstgAlt MDefaultAlt [] defBody] ->
+            go defBody ((binderIdent binder, binderRep) : scope)
+              (CPStep (binderIdent binder) prim args [] : acc)
+          _ -> Nothing
+    go _ _ _ = Nothing
+    argRepRt scope (MVarArg v) = lookup v scope
+    argRepRt _ (MLitArg lit) = cpRtLitRep lit
+    -- Every admitted division/remainder must be total: the
+    -- divisor is a nonzero literal.  The signed ops reach this
+    -- chain through 'cpOpShape', so they need the same guard as
+    -- the unsigned word64 ops; without it a lazy, unforced
+    -- @quotInt# 1 0@ in the next-state thunk (never demanded at
+    -- count 1 in the source) would execute eagerly on the final
+    -- iteration and fault instead of declining to the original
+    -- case.  A nonzero literal divisor makes every step total
+    -- (signed MIN/-1 wraps on the JVM lane), so the eagerly
+    -- computed final transition is unobservable.
+    cpRtPrimArgsOk prim args
+      | prim `elem` ["quotInt#", "remInt#", "quotWord#", "remWord#"
+                    , "quotWord64#", "remWord64#"
+                    , "quotInt64#", "remInt64#"] = case args of
+          [_, MLitArg lit] -> maybe False (/= 0) (cpRtLitVal lit)
+          _ -> False
+      | otherwise = True
+
+-- | Runtime-count matcher.  Mirrors 'cpMatchSite' guards (pinned
+-- packer/length identities, continuation, producer provenance)
+-- for the two-formal countdown shape; every deviation declines.
+cpMatchRuntimeSite :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
+            -> [MstgAlt] -> Maybe CPPlan
+cpMatchRuntimeSite ctx env scrut binder ty alts = do
+  (prodId, countVar, countLit, stateSite, listSrc, countB, inner)
+    <- cpSiteShapeRt scrut binder ty alts
+  pinned cpPackerIdent ["int", "lifted"] ["addr", "unlifted", "int"]
+  pinned cpLenAccIdent ["lifted", "int"] ["int"]
+  let atSite = (stateSite : listSrc : binderIdent countB :
+               maybe [] pure countVar)
+      pack (MApp f [MVarArg n, MVarArg xs]) =
+        f == cpPackerIdent && n == binderIdent countB && xs == listSrc
+      pack _ = False
+  cpGuard (all isLocalIdent [listSrc, binderIdent countB] && distinctKeys atSite)
+  maybe (pure ()) (\cv -> cpGuard (isLocalIdent cv)) countVar
+  maybe (pure ()) (\n -> cpGuard (1 <= n && n <= cpMaxPack)) countLit
+  end <- case inner of
+    MCase app contB contTy contAlts
+      | pack app && isLocalIdent (binderIdent contB)
+      , distinctKeys (binderIdent contB : atSite) -> do
+          (a, p, n, body) <- cpContinuationOf ctx contB contTy contAlts
+          pure (CPConstruct a p n body)
+    app | pack app -> Just CPForward
+    _ -> Nothing
+  prodCb <- Map.lookup (locKey prodId) (mcTops ctx)
+  cpGuard (cbIdent prodCb == prodId)
+  cpGuard (cbArity prodCb == 2 && cbArgReps prodCb == ["int", "lifted"])
+  cpGuard (Map.notMember (locKey prodId) (mcOthers ctx)
+    && null [r | r <- mcImports ctx, irIdent r == prodId])
+  cpGuard (case lookup (locKey prodId) (leLocs env) of
+    Nothing -> True
+    Just (LFun (CalLabel lab _ _ _ _)) -> lab == cbLabel prodCb
+    _ -> False)
+  (prodFree, countFormalB, stateFormalB, wildB, tailB, tailFree, tailBody
+    , headB, headFree, headBody) <- cpProducerShapeRt (cbRhs prodCb)
+  let countFormalId = binderIdent countFormalB
+      stateFormalId = binderIdent stateFormalB
+  cpGuard (concatMap cpRepsOf [countFormalB, stateFormalB] == cbArgReps prodCb)
+  cpGuard (null prodFree)
+  cpGuard (all isLocalIdent [countFormalId, stateFormalId, binderIdent wildB
+           , binderIdent tailB, binderIdent headB]
+    && distinctKeys [countFormalId, stateFormalId, binderIdent wildB
+                    , prodId, binderIdent tailB, binderIdent headB])
+  (nextB, nextFree, nextBody) <- case tailBody of
+    MLet False [MstgBind nb (MClosure "updatable" _ nextFree [] nbody _ deadN)]
+      (MCase (MOp (MPrimOp "-#") [MVarArg w, MLitArg oneLit] opReps _)
+        nextCountB (MPrimAlt (MstgRep "int"))
+        [MstgAlt MDefaultAlt [] (MApp f [MVarArg nc, MVarArg nv])])
+      | w == binderIdent wildB && f == prodId
+      , nc == binderIdent nextCountB && nv == binderIdent nb
+      , cpIntLit oneLit == Just 1
+      , cpRepsOf nextCountB == ["int"] && cpRepsOf nb == ["lifted"]
+      , deadN /= Just True
+      , opReps == [MstgRep "int"]
+        || (null opReps && primopOmittedRep "-#" == Just "int") ->
+        Just (nb, nextFree, nbody)
+    _ -> Nothing
+  cpGuard (nextFree == [stateFormalId] && headFree == [stateFormalId])
+  cpGuard (length tailFree == 2 && distinctKeys tailFree
+    && all (`elem` [stateFormalId, binderIdent wildB]) tailFree)
+  cpGuard (isLocalIdent (binderIdent nextB)
+    && distinctKeys [binderIdent nextB, countFormalId, stateFormalId
+                    , binderIdent wildB, prodId
+                    , binderIdent tailB, binderIdent headB])
+  let baseForbidden = map locKey [countFormalId, stateFormalId
+                , binderIdent wildB, prodId, binderIdent tailB
+                , binderIdent headB, binderIdent nextB]
+  (headField, headSteps, byteVar) <- cpUnpackW64 stateFormalId headBody
+    cpW8Ident "word8" baseForbidden
+  (nextField, nextSteps, nextFinal) <- cpUnpackW64 stateFormalId nextBody
+    cpW64Ident "word64"
+    (locKey headField : map (locKey . csBinder) headSteps ++ baseForbidden)
+  cpGuard (case lookup (locKey stateSite) (leLocs env) of
+    Just (LRParam _) -> True
+    Just (LRJava _) -> True
+    _ -> False)
+  case countVar of
+    Nothing -> pure ()
+    Just cv -> cpGuard (case lookup (locKey cv) (leLocs env) of
+      Just (LWParam _) -> True
+      Just (LWField _ _) -> True
+      _ -> False)
+  pure CPPlan
+    { cpBoxed = [(headField, stateSite)]
+    , cpIndex = countFormalId
+    , cpIntCaptures = []
+    , cpSteps = headSteps ++ nextSteps
+    , cpByteVar = byteVar
+    , cpStart = 0
+    , cpStepDelta = -1
+    , cpCount = 0
+    , cpReturn = end
+    , cpSeedCtor = cpW64Ident
+    , cpCountSite = countVar
+    , cpCountLitOf = countLit
+    , cpNextField = Just nextField
+    , cpNextFinal = Just nextFinal
     }
   where
     distinctKeys ids = Set.size (Set.fromList (map locKey ids)) == length ids
@@ -15849,20 +16167,35 @@ countedPackPlan :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
                 -> [MstgAlt] -> ResShape -> Maybe (GenM [COp])
 countedPackPlan ctx env scrut binder ty alts res =
   case cpMatchSite ctx env scrut binder ty alts of
-    Nothing -> Nothing
-    Just plan -> Just (GenM (\st0 ->
-      if not (gsCarryFuse st0) then runGenM fallback st0
-      else case runGenM (cpEmit ctx env plan fallback res) st0 of
-        Left _ -> runGenM fallback st0
-        Right (ops, st1) -> Right (ops, st1 { gsCarryFired = True })))
+    Nothing -> case cpMatchRuntimeSite ctx env scrut binder ty alts of
+      Nothing -> Nothing
+      Just planRt -> Just (cpRunPlan ctx env scrut binder ty alts res planRt)
+    Just plan -> Just (cpRunPlan ctx env scrut binder ty alts res plan)
+
+-- | Run a matched plan with the fuse gate and the whole-case
+-- fallback on any emission refusal (fail closed, state untouched).
+cpRunPlan :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
+         -> [MstgAlt] -> ResShape -> CPPlan -> GenM [COp]
+cpRunPlan ctx env scrut binder ty alts res plan = GenM (\st0 ->
+  if not (gsCarryFuse st0) then runGenM fallback st0
+  else case runGenM (cpEmit ctx env plan fallback res) st0 of
+    Left _ -> runGenM fallback st0
+    Right (ops, st1) -> Right (ops, st1 { gsCarryFired = True }))
   where
     fallback = lowerCaseTail ctx env scrut binder ty alts res
 
 cpEmit :: MCtx -> LEnv -> CPPlan -> GenM [COp] -> ResShape -> GenM [COp]
 cpEmit ctx env plan fallback res = do
+  let isRt = maybe False (const True) (cpNextField plan)
   seedSlots <- mapM (cpEmitRefSlotOf env . snd) (cpBoxed plan)
   capSlots <- mapM (cpEmitWordSlotOf env . snd) (cpIntCaptures plan)
-  intIx <- ctorIndex ctx intBoxIdent
+  intIx <- ctorIndex ctx (cpSeedCtor plan)
+  countSlot <- if isRt then freshSlot SLong else pure 0
+  -- A strict count can be a field of an already scrutinised Int.
+  -- Load it once with the same word projection as the unfused call.
+  countSrcOps <- case cpCountSite plan of
+    Just csv -> lowerWArg ctx env (MVarArg csv)
+    Nothing -> pure []
   slowLab <- freshLabel "cpslow"
   contLab <- freshLabel "cpcont"
   entry <- freshLabel "bent"
@@ -15882,8 +16215,12 @@ cpEmit ctx env plan fallback res = do
   lenSlot <- freshSlot SLong
   stepSlots <- mapM (\_ -> freshSlot SLong) (cpSteps plan)
   altLabs <- mapM (\s -> mapM (\_ -> freshLabel "cpalt") (csLitAlts s)) (cpSteps plan)
-  let slotOfVar v
+  let stateSlot = case seedValSlots of
+        (s0 : _) -> s0
+        [] -> 0
+      slotOfVar v
         | v == cpIndex plan = Just idxSlot
+        | Just nf <- cpNextField plan, v == nf = Just stateSlot
         | Just i <- lookup v (zip (map fst (cpBoxed plan)) seedValSlots) = Just i
         | Just i <- lookup v (zip (map csBinder (cpSteps plan)) stepSlots) = Just i
         | Just i <- lookup v (zip (map fst (cpIntCaptures plan)) capSlots) = Just i
@@ -15910,10 +16247,37 @@ cpEmit ctx env plan fallback res = do
     Nothing -> refuseGen "counted-pack: byte variable is not an accounted word slot"
   stepsOps <- mapM (\(step, slot, alts) -> stepOpsOf step slot alts)
     (zip3 (cpSteps plan) stepSlots altLabs)
+  -- Runtime variant: carry the proved transition result (already
+  -- computed from the pre-step state slot) back into the state
+  -- slot before the next iteration reads it.  The byte slot was
+  -- computed from the old state and is unaffected.
+  copyNextOps <- if not isRt then pure []
+    else case cpNextFinal plan of
+      Just fv -> case slotOfVar fv of
+        Just fs -> pure [CLoadLong fs, CStoreLong stateSlot]
+        Nothing -> refuseGen "counted-pack: transition result is not an accounted word slot"
+      Nothing -> refuseGen "counted-pack: runtime plan without transition result"
   let byteVarOps = [CLoadLong byteSlot]
+      countInitOps = case (cpCountSite plan, cpCountLitOf plan) of
+        (Just _, _) -> countSrcOps ++ [CStoreLong countSlot]
+        (Nothing, Just lit) -> [CPushLong lit, CStoreLong countSlot]
+        (Nothing, Nothing) -> []
+      countGuardOps
+        | isRt = [ CLoadLong countSlot, CPushLong 1, CLCmp, CPushInt 0
+                 , CIfCmpLt slowLab
+                 , CLoadLong countSlot, CPushLong cpMaxPack, CLCmp
+                 , CPushInt 0, CIfCmpGt slowLab ]
+        | otherwise = []
+      lenPush
+        | isRt = [CLoadLong lenSlot]
+        | otherwise = [CPushLong (cpCount plan)]
       -- fuel >= count, else slow.  CLCmp pushes sign(fuel-count);
       -- CIfCmpLt on (cmp, 0) is the production idiom for <.
-      fuelGate =
+      fuelGate
+        | isRt =
+        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CLoadLong countSlot, CLCmp, CPushInt 0, CIfCmpLt slowLab ]
+        | otherwise =
         [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
         , CPushLong (cpCount plan), CLCmp, CPushInt 0, CIfCmpLt slowLab ]
       peekOps seedSlot seedValSlot =
@@ -15929,14 +16293,28 @@ cpEmit ctx env plan fallback res = do
         , CPushInt 0, CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J"
         , CStoreLong seedValSlot ]
       -- Stack-exact: only the count.  No Fiber load precedes it.
-      allocOps =
+      allocOps
+        | isRt =
+        [ CLoadLong countSlot
+        , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "newPinnedByteArray"
+            "(J)Lghcjvm/rts/ByteArray;"
+        , CStoreRef arrSlot
+        , CLoadLong countSlot, CStoreLong lenSlot
+        , CPushLong 0, CStoreLong posSlot ]
+        | otherwise =
         [ CPushLong (cpCount plan)
         , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "newPinnedByteArray"
             "(J)Lghcjvm/rts/ByteArray;"
         , CStoreRef arrSlot
         , CPushLong (cpStart plan), CStoreLong idxSlot
         , CPushLong 0, CStoreLong posSlot ]
-      advOps =
+      advOps
+        | isRt =
+        [ CLoadLong posSlot, CPushLong 1, CLAdd, CStoreLong posSlot
+        , CLoadLong countSlot, CPushLong 1, CLSub, CStoreLong countSlot
+        , CLoadLong countSlot, CPushLong 0, CLCmp, CIfEq doneLab
+        , CGoTo loopLab ]
+        | otherwise =
         [ CLoadLong idxSlot, CPushLong (cpStepDelta plan), CLAdd, CStoreLong idxSlot
         , CLoadLong posSlot, CPushLong 1, CLAdd, CStoreLong posSlot
         , CLoadLong posSlot, CPushLong (cpCount plan), CLCmp, CIfEq doneLab
@@ -15951,18 +16329,21 @@ cpEmit ctx env plan fallback res = do
       -- len stores.  plainSlot aliases arrSlot itself (carrier
       -- identity); lenSlot is stored on the word lane.
       publishOps =
-        [ CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
-        , CPushLong (cpCount plan), CLSub
+        [ CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J" ]
+        ++ lenPush ++
+        [ CLSub
         , CPutField "ghcjvm/rts/Fiber" "fuel" "J"
-        , CLoadRef 1, CPushLong (cpCount plan)
-        , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess"
+        , CLoadRef 1 ]
+        ++ lenPush ++
+        [ CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess"
             "(Lghcjvm/rts/Fiber;J)V"
         , CLoadRef arrSlot, CCheckCast "ghcjvm/rts/ByteArray"
         , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "mutableByteArrayContents"
             "(Lghcjvm/rts/ByteArray;)Lghcjvm/rts/Addr;"
         , CStoreRef addrSlot
-        , CLoadRef arrSlot, CStoreRef plainSlot
-        , CPushLong (cpCount plan), CStoreLong lenSlot
+        , CLoadRef arrSlot, CStoreRef plainSlot ]
+        ++ lenPush ++
+        [ CStoreLong lenSlot
         , CGoTo contLab ]
   slowOps <- fallback
   contOps <- case cpReturn plan of
@@ -15979,10 +16360,11 @@ cpEmit ctx env plan fallback res = do
                , CPushInt 0, CLoadLong lenSlot, CAStoreW, CPushInt 2, CIReturn ]
       | otherwise -> refuseGen "counted-pack: incompatible return registers"
   pure (evaluatedConGate slowLab
+    ++ countInitOps ++ countGuardOps
     ++ fuelGate ++ pureRecPoll slowLab
     ++ concat (zipWith peekOps seedSlots seedValSlots) ++ allocOps
     ++ [CLabel loopLab] ++ pureRecPoll slowLab ++ concat stepsOps
-    ++ storeByteOps byteVarOps ++ [CGoTo advLab]
+    ++ copyNextOps ++ storeByteOps byteVarOps ++ [CGoTo advLab]
     ++ altBlocks
     ++ [CLabel advLab] ++ advOps
     ++ [CLabel doneLab] ++ pureRecPoll slowLab ++ publishOps

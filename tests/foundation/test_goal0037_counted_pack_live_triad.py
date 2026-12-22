@@ -241,7 +241,7 @@ PACK_ROWS = [
 BUILDER_ROWS = [(42, 2), (81, 3), (-5287, 1), (MAX_INT, 1)]
 
 
-class CountedPackLiveTriad(InstalledCompilerFixture):
+class CountedPackFixture(InstalledCompilerFixture):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -328,6 +328,8 @@ class CountedPackLiveTriad(InstalledCompilerFixture):
         self.assertEqual((r.returncode, r.stdout, r.stderr), want,
                          f"{argv}: native")
 
+
+class CountedPackLiveTriad(CountedPackFixture):
     def test_regression_counted_payload_linkage_and_oracle(self):
         # Failing-first without the counted-pack emitter: no
         # ByteArrayOps.writeWord8 linkage in the caller's Main.
