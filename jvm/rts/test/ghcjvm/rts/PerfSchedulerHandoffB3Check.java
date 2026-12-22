@@ -548,15 +548,26 @@ public final class PerfSchedulerHandoffB3Check {
       while (remaining > 0) {
         if (takePhase) {
           if (!(inFlight && f.blockedOn == null)) {
+            // A parked take now resumes through MVarPutResume to consume
+            // the handoff recovery record. Its RETURN needs the caller on
+            // the explicit stack, just as for a generated takeMVar# call.
+            if (!f.reserve(0, 1)) {
+              return f.reserveFailed();
+            }
+            f.pushContinuation(frame);
             int st = in.take(f);
             if (st == Abi.BLOCK) {
               inFlight = true;
               return Abi.BLOCK;
             }
             if (st != Abi.CONTINUE) {
+              f.popFrame(frame);
               return st;
             }
           }
+          // RETURN selects the continuation. The callee pops its own frame
+          // on both the immediate path and the resumed path.
+          f.popFrame(frame);
           inFlight = false;
           takePhase = false;
         }
@@ -613,6 +624,10 @@ public final class PerfSchedulerHandoffB3Check {
       Fiber probe = new Fiber(Abi.DEFAULT_FUEL, 64, false);
       check("e2e-token-home",
           mA.tryTake(probe) == Abi.CONTINUE && probe.r[0] == token, "token lost");
+      check("e2e-no-duplicate-token",
+          mA.isEmpty() && mB.isEmpty(), "token remained after final take");
+      check("e2e-no-stale-continuation",
+          fa.rsp == 0 && fb.rsp == 0, "unconsumed continuation");
     } finally {
       s.shutdown();
       RtsSwitchPoints.resetForTests();
@@ -1325,6 +1340,33 @@ public final class PerfSchedulerHandoffB3Check {
     }
   }
 
+  private static void mountRegisterPrefix() {
+    Scheduler s = new Scheduler(1);
+    try {
+      Capability cap = s.caps.get(0);
+      Fiber f = Fiber.newScheduledFiber(Abi.DEFAULT_FUEL, 64, false);
+      Object a = new Object();
+      Object b = new Object();
+      f.parkW0 = Long.MIN_VALUE;
+      f.parkW1 = Long.MAX_VALUE;
+      f.parkR0 = a;
+      f.parkR1 = b;
+      f.mount(cap);
+      check("mount-parked-prefix", f.w[0] == Long.MIN_VALUE && f.w[1] == Long.MAX_VALUE
+          && f.r[0] == a && f.r[1] == b, "parked prefix lost");
+      f.w[0] = 0L;
+      f.w[1] = -1L;
+      f.r[0] = null;
+      f.r[1] = a;
+      f.mount(cap);
+      check("mount-no-stale-restore", f.w[0] == 0 && f.w[1] == -1
+          && f.r[0] == null && f.r[1] == a, "re-mount clobbered live registers");
+      f.saveAndUnmount();
+    } finally {
+      s.shutdown();
+    }
+  }
+
   // ---------------------------------------------------------- driver
 
   public static void main(String[] args) throws Exception {
@@ -1340,6 +1382,7 @@ public final class PerfSchedulerHandoffB3Check {
     stmCommitThroughput();
     fairnessNoStarvation();
     inlineBudgets();
+    mountRegisterPrefix();
     chainBatchBudget();
     // Positive.
     yieldBlockUnblockCycle();

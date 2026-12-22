@@ -3342,20 +3342,20 @@ public final class Fiber implements Stack {
     if (savedW != null) {
       System.arraycopy(savedW, 0, w, 0, Math.min(savedW.length, w.length));
       savedW = null;
-    } else if (w.length > 1) {
-      w[0] = parkW0;
-      w[1] = parkW1;
     } else if (w.length > 0) {
       w[0] = parkW0;
+      if (w.length > 1) {
+        w[1] = parkW1;
+      }
     }
     if (savedR != null) {
       System.arraycopy(savedR, 0, r, 0, Math.min(savedR.length, r.length));
       savedR = null;
-    } else if (r.length > 1) {
-      r[0] = parkR0;
-      r[1] = parkR1;
     } else if (r.length > 0) {
       r[0] = parkR0;
+      if (r.length > 1) {
+        r[1] = parkR1;
+      }
     }
     // Wave 19 Track 4: cache the mount for the hot inbox/async probes and
     // link the capability back-pointer used by foreign inbox posts.
