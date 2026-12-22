@@ -5092,6 +5092,7 @@ data MCtx = MCtx
   , mcTyCons :: [MstgTyCon]
   , mcImports :: [ImportRow]
   , mcStatics :: Map.Map String StaticSlot
+  , mcStaticBytes :: Map.Map MstgIdent Integer
   , mcTops :: Map.Map LocKey CodeBind
   , mcOthers :: Map.Map LocKey (String, CodeBind)
   , mcExts :: [MstgExternal]
@@ -5135,6 +5136,12 @@ mkCtx allPlans plan = ctx
       , mcImports = mpImports plan
       , mcStatics = Map.fromList
           [(LM.identityKey (ssId s), s) | s <- mpStatics plan]
+      , mcStaticBytes = Map.fromList
+          [ (binderIdent b, byte)
+          | MBindGroup False binds <- mstgItems (mpModule plan)
+          , MstgBind b (MConRhs _ ident [MLitArg (NumberLit "word8" val)] _) <- binds
+          , ident == cpW8Ident
+          , Right byte <- [wordLitValue "word8" val] ]
       , mcTops = Map.fromList
           [(locKey (cbIdent cb), cb) | cb <- mpBinds plan]
       , mcOthers = Map.fromList
@@ -12689,7 +12696,10 @@ lowerTail ctx env expr res = case expr of
         ++ "] (bounded pureRec bailout)"))
     _ <- liftEither (mapM (repValid . repSpelling) reps)
     lowerAppTail ctx env callee args res
-  MCase scrut binder ty alts -> lowerCaseTail ctx env scrut binder ty alts res
+  MCase scrut binder ty alts
+    -- See Note [Deforest a counted byte producer]
+    | Just action <- countedPackPlan ctx env scrut binder ty alts res -> action
+    | otherwise -> lowerCaseTail ctx env scrut binder ty alts res
   MLet isRec binds body -> lowerLetTail ctx env isRec False binds body res
   MLetNoEscape rec binds body -> lowerLetTail ctx env rec True binds body res
   MTick _ inner -> lowerTail ctx env inner res
@@ -15424,6 +15434,582 @@ tryRecursiveJoin ctx noEsc env envR binder rhs cb body res =
                   ops <- lowerTail ctx
                     (extendEnv [(binderIdent binder, selfLoc)] env) body res
                   pure (Just ops)
+
+-- Note [Deforest a counted byte producer]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An unpacked ByteString constructor may consume a list twice, once
+-- for its length and once for its contents. Bypassing both traversals
+-- is safe only when the list cannot escape, its finite spine is known
+-- exactly, and each lazy byte is total given already evaluated Ints.
+-- Prove these separately on the original MSTG. Never demand those Ints
+-- to make the plan work. An unevaluated seed, a poll, or insufficient
+-- fuel takes the entire original case. Until publication the pinned
+-- buffer is private and no Haskell state has been committed.
+-- Only the fixed PlainPtr/BS construction is repeated on the fast path.
+-- Retry oversized methods with this optimization disabled.
+cpPackerIdent, cpLenAccIdent, cpConsIdent, cpNilIdent, cpW8Ident
+  , cpBSIdent, cpTupleIdent, cpIntTyIdent, cpListTyIdent
+  , cpPlainPtrIdent :: MstgIdent
+cpPackerIdent = MstgIdent (Just "bytestring-0.12.2.0")
+  (Just "Data.ByteString.Internal.Type") "v" "$wunsafePackLenBytes" Nothing Nothing
+cpLenAccIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.List") "v" "$wlenAcc" Nothing Nothing
+cpConsIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "d" ":" Nothing Nothing
+cpNilIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "d" "[]" Nothing Nothing
+cpW8Ident = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Word") "d" "W8#" Nothing Nothing
+cpBSIdent = MstgIdent (Just "bytestring-0.12.2.0")
+  (Just "Data.ByteString.Internal.Type") "d" "BS" Nothing Nothing
+cpTupleIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "d" "(#,,#)" Nothing Nothing
+cpIntTyIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "t" "Int" Nothing Nothing
+cpListTyIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "t" "List" Nothing Nothing
+cpPlainPtrIdent = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.ForeignPtr") "d" "PlainPtr" Nothing Nothing
+
+-- | The RTS short-pack cap ('ByteStringPackOps.MAX_PACK').
+cpMaxPack :: Integer
+cpMaxPack = 512
+
+-- Only total, single-lane operations. Division also needs a
+-- nonzero literal divisor. Validate operands as well as results.
+cpOpShape :: String -> Maybe ([String], String)
+cpOpShape op
+  | op `elem` ["+#", "-#", "*#", "andI#", "orI#", "xorI#", "<#", ">#"
+              , "<=#", ">=#", "==#", "/=#", "quotInt#", "remInt#"] =
+      Just (["int", "int"], "int")
+  | op `elem` ["negateInt#", "notI#"] = Just (["int"], "int")
+  | op == "int2Word#" = Just (["int"], "word")
+  | op == "wordToWord8#" = Just (["word"], "word8")
+  | otherwise = Nothing
+
+cpGuard :: Bool -> Maybe ()
+cpGuard True = Just ()
+cpGuard False = Nothing
+
+cpRepsOf :: MstgBinder -> [String]
+cpRepsOf = map repSpelling . binderReps
+
+-- | Canonical @int@ literal in the signed 64-bit range (the
+-- 'wordLitValue' bounds for @int@), so every value taken from
+-- this helper is emitter-representable as a @long@.
+cpIntLit :: MstgLit -> Maybe Integer
+cpIntLit (NumberLit "int" raw) = case wordLitValue "int" raw of
+  Right n -> Just n
+  Left _ -> Nothing
+cpIntLit _ = Nothing
+
+-- | Byte value of a static-data @W8#@ literal, from the
+-- 'mcStaticBytes' ONLY, by exact 'MstgIdent'
+-- equality.  Static data is not a 'mcTops' 'CodeBind' row in this
+-- contract, and no binder is synthesized anywhere below.
+cpStaticByteOf :: MCtx -> MstgIdent -> Maybe Integer
+cpStaticByteOf ctx ident = case Map.lookup ident (mcStaticBytes ctx) of
+  Just n | 0 <= n && n <= 255 -> Just n
+  _ -> Nothing
+
+-- * The plan.  Everything codegen needs, nothing it does not.
+
+data CPStep = CPStep
+  { csBinder :: MstgIdent      -- ^ prim-case binder holding the result
+  , csPrim :: String           -- ^ primop spelling (admitted above)
+  , csArgs :: [MstgArg]        -- ^ operands over admitted vars/literals
+  , csLitAlts :: [(Integer, Integer)] -- ^ (scrutinee literal, byte value)
+  } deriving (Eq, Show)
+
+data CPPlan = CPPlan
+  { cpBoxed :: [(MstgIdent, MstgIdent)] -- ^ (unboxed field, lifted site variable)
+  , cpIndex :: MstgIdent       -- ^ producer index formal binder (formal 3)
+  , cpIntCaptures :: [(MstgIdent, MstgIdent)] -- ^ (producer formal, unboxed site variable)
+  , cpSteps :: [CPStep]        -- ^ flattened head chain, in order
+  , cpByteVar :: MstgIdent     -- ^ final @word8@ var wrapped in @W8#@
+  , cpStart, cpStepDelta, cpCount :: Integer
+  , cpReturn :: CPReturn
+  } deriving (Eq, Show)
+
+-- A worker can return the packer's three registers directly.
+data CPReturn = CPForward | CPConstruct MstgBinder MstgBinder MstgBinder MstgExpr
+  deriving (Eq, Show)
+
+-- * Exact outer site shape at the hooked 'MCase' itself.
+--
+-- > case prodId [var inv1, var inv2, lit start] of listB
+-- >   alg List [default ->
+-- >   case $wlenAcc listB 0 of countB prim int [default ->
+-- >     case $wunsafePackLenBytes countB listB of contB ty alts]]
+--
+-- @prodId@ is read from the call scrutinee and resolved in
+-- 'mcTops' by the caller; it is never matched by name.  The call
+-- has exactly three arguments in exactly this var/var/lit form.
+
+cpSiteShape :: MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt]
+            -> Maybe (MstgIdent, MstgIdent, MstgIdent, Integer, MstgIdent
+                     , MstgBinder, MstgExpr)
+cpSiteShape (MApp f [MVarArg inv1, MVarArg inv2, MLitArg startLit]) listB
+  (MAlgAlt listTy) [MstgAlt MDefaultAlt [] inner1]
+  | listTy == cpListTyIdent && cpRepsOf listB == ["lifted"]
+  , f /= cpPackerIdent && f /= cpLenAccIdent = case cpIntLit startLit of
+      Just start -> goCount start (binderIdent listB) inner1
+      Nothing -> Nothing
+  where
+    goCount start listSrc (MCase (MApp lf [MVarArg lsrc, MLitArg zeroLit]) countB
+      (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] inner2])
+      | lf == cpLenAccIdent && lsrc == listSrc
+      , cpIntLit zeroLit == Just 0 && cpRepsOf countB == ["int"] =
+          Just (f, inv1, inv2, start, listSrc, countB, inner2)
+    goCount _ _ _ = Nothing
+cpSiteShape _ _ _ _ = Nothing
+
+-- | Continuation proof, exact form: @multi 3@ over @(#,,#)@ with
+-- reps @[addr,unlifted,int]@, whose body is exactly one
+-- singleton non-recursive @PlainPtr@ let around the @BS@ con
+-- consuming the addr/len lanes.  @BS@ layout is read from the
+-- ctx constructor row.
+
+cpContinuationOf :: MCtx -> MstgBinder -> MstgAltType -> [MstgAlt]
+                 -> Maybe (MstgBinder, MstgBinder, MstgBinder, MstgExpr)
+cpContinuationOf ctx contB contTy contAlts
+  | cpRepsOf contB /= ["addr", "unlifted", "int"] = Nothing
+  | contTy /= MMultiAlt 3 = Nothing
+  | otherwise = case contAlts of
+      [MstgAlt (MDataAlt tc) [b0, b1, b2] body@(MLet False
+        [MstgBind satB (MConRhs _ pc [MVarArg pv] _)]
+        (MCon bc [MVarArg a0, MVarArg a1, MVarArg a2]))]
+        | tc == cpTupleIdent && pc == cpPlainPtrIdent && bc == cpBSIdent
+        , cpRepsOf b0 == ["addr"] && cpRepsOf b1 == ["unlifted"]
+        , cpRepsOf b2 == ["int"] && cpRepsOf satB == ["lifted"]
+        , pv == binderIdent b1 && a0 == binderIdent b0
+        , a1 == binderIdent satB && a2 == binderIdent b2
+        , distinctKeys [binderIdent contB, binderIdent satB
+                      , binderIdent b0, binderIdent b1, binderIdent b2]
+        , bsLayoutOk -> Just (b0, b1, b2, body)
+      _ -> Nothing
+  where
+    bsLayoutOk = case findCtor ctx cpBSIdent of
+      Right row -> crReps row == ["addr", "lifted", "int"]
+      Left _ -> False
+    distinctKeys ids = Set.size (Set.fromList (map locKey ids)) == length ids
+
+-- * Exact producer shape from its general 'mcTops' 'cbRhs'.
+-- Body: @MLet False [tail] (MLet False [head] (con (:) [headV, tailV]))@
+-- with nullary updatable, non-dead-end tail/head thunks.  The
+-- binds lists are matched as singletons -- no collection walk,
+-- no search.  The closure free list holds only non-formal
+-- references (constructor and static-data identities); the three
+-- formals are proved disjoint from it by the caller.
+
+cpProducerShape :: MstgRhs
+  -> Maybe ( [MstgIdent], [MstgBinder]           -- producer free, args
+           , MstgBinder, [MstgIdent], MstgExpr   -- tail binder, free, body
+           , MstgBinder, [MstgIdent], MstgExpr ) -- head binder, free, body
+cpProducerShape (MClosure "reentrant" _
+  prodFree prodArgs
+  (MLet False [MstgBind tailB (MClosure "updatable" _ tailFree [] tailBody _ deadT)]
+    (MLet False [MstgBind headB (MClosure "updatable" _ headFree [] headBody _ deadH)]
+      (MCon cc [MVarArg hv, MVarArg tv]))) _ deadP)
+  | cc == cpConsIdent && hv == binderIdent headB && tv == binderIdent tailB
+  , cpRepsOf tailB == ["lifted"] && cpRepsOf headB == ["lifted"]
+  , deadP /= Just True && deadT /= Just True && deadH /= Just True =
+      Just (prodFree, prodArgs, tailB, tailFree, tailBody, headB, headFree, headBody)
+cpProducerShape _ = Nothing
+
+-- | Exact counted-tail proof: one prim case on the index formal
+-- with exactly a default arm (step-case then saturated self-call
+-- @[inv1,inv2,next]@ over the producer's own formals) and one
+-- literal arm (nil).  Either arm order is admitted; nothing else
+-- is.  Start is the third call argument, already extracted as a
+-- canonical in-range literal by 'cpSiteShape'; exit and delta
+-- are likewise in the signed 64-bit range.
+
+cpTailProof :: MstgIdent -> MstgIdent -> MstgIdent -> MstgBinder
+            -> Integer -> MstgExpr
+            -> Maybe (Integer, Integer, Integer)
+cpTailProof prodId inv1Id inv2Id indexB start tailBody = case tailBody of
+  MCase (MVar idx) wildB (MPrimAlt (MstgRep "int")) alts
+    | idx == binderIdent indexB && cpRepsOf wildB == ["int"]
+    , locKey (binderIdent wildB) `notElem`
+        map locKey [binderIdent indexB, prodId, inv1Id, inv2Id] ->
+        case alts of
+          [MstgAlt MDefaultAlt [] defBody, MstgAlt (MLitAlt exitLit) [] exitBody] ->
+            finish wildB defBody exitLit exitBody
+          [MstgAlt (MLitAlt exitLit) [] exitBody, MstgAlt MDefaultAlt [] defBody] ->
+            finish wildB defBody exitLit exitBody
+          _ -> Nothing
+  _ -> Nothing
+  where
+    finish wildB defBody exitLit exitBody = do
+      _ <- case exitBody of
+        MCon c [] | c == cpNilIdent -> pure ()
+        _ -> Nothing
+      delta <- case defBody of
+        MCase (MOp (MPrimOp op) [MVarArg w, MLitArg slit] opReps _)
+          nextB (MPrimAlt (MstgRep "int"))
+          [MstgAlt MDefaultAlt [] (MApp f [MVarArg a1, MVarArg a2, MVarArg nxt])]
+          | w == binderIdent wildB && f == prodId
+          , a1 == inv1Id && a2 == inv2Id
+          , nxt == binderIdent nextB && cpRepsOf nextB == ["int"]
+          , locKey (binderIdent nextB) `notElem` map locKey
+              [binderIdent wildB, binderIdent indexB, prodId, inv1Id, inv2Id]
+          , opReps == [MstgRep "int"]
+            || (null opReps && primopOmittedRep op == Just "int") ->
+            case op of
+              "+#" -> cpIntLit slit
+              "-#" -> fmap negate (cpIntLit slit)
+              _ -> Nothing
+        _ -> Nothing
+      cpGuard (delta /= 0
+        && -9223372036854775808 <= delta && delta <= 9223372036854775807)
+      exitVal <- cpIntLit exitLit
+      count <- cpLoopCount start exitVal delta
+      pure (exitVal, delta, count)
+
+cpLoopCount :: Integer -> Integer -> Integer -> Maybe Integer
+cpLoopCount start exitVal delta
+  | delta > 0 && exitVal >= start && (exitVal - start) `mod` delta == 0 =
+      Just ((exitVal - start) `div` delta + 1)
+  | delta < 0 && start >= exitVal && (start - exitVal) `mod` (negate delta) == 0 =
+      Just ((start - exitVal) `div` (negate delta) + 1)
+  | otherwise = Nothing
+
+-- | Discharge exactly the producer's lifted captures through cases
+-- on I#. Each case binder must be fresh. Only the fields, unboxed
+-- arguments and earlier primop results are available to later steps.
+cpFlattenHead :: MCtx -> [(MstgIdent, MstgIdent)] -> [MstgIdent]
+              -> [MstgIdent] -> MstgExpr
+              -> Maybe ([(MstgIdent, MstgIdent)], [CPStep], MstgIdent)
+cpFlattenHead ctx lifted wordsIn forbidden =
+  unpack lifted [(v, "int") | v <- wordsIn] (map locKey forbidden) []
+  where
+    unpack [] scope blocked fields expr = do
+      (steps, byteVar) <- go expr scope blocked []
+      pure (reverse fields, steps, byteVar)
+    unpack captures scope blocked fields
+      (MCase (MVar v) box (MAlgAlt ty) [MstgAlt (MDataAlt con) [fb] inner])
+      | ty == cpIntTyIdent && con == intBoxIdent
+      , cpRepsOf fb == ["int"] && cpRepsOf box == ["lifted"]
+      , Just site <- lookup v captures
+      , let fresh = [binderIdent box, binderIdent fb]
+      , all isLocalIdent fresh, locKey (binderIdent box) /= locKey (binderIdent fb)
+      , all (\i -> locKey i `notElem` (blocked ++ scopeKeys scope)) fresh =
+          unpack (filter ((/= v) . fst) captures) ((binderIdent fb, "int") : scope)
+            (locKey (binderIdent box) : blocked) ((binderIdent fb, site) : fields) inner
+    unpack _ _ _ _ _ = Nothing
+    scopeKeys scope = map (locKey . fst) scope
+    go (MCase (MOp (MPrimOp prim) args opReps _) binder
+          (MPrimAlt (MstgRep caseRep)) alts) scope forbiddenKeys acc
+      | length acc < 48, length (take 10 alts) <= 9
+      , Just (inputs, output) <- cpOpShape prim
+      , primopArity prim == Just (length args)
+      , Just binderRep <- binderRepString binder
+      , binderRep == output
+      , caseRep == binderRep
+      , opReps == [MstgRep binderRep]
+        || (null opReps && primopOmittedRep prim == Just binderRep)
+      , isLocalIdent (binderIdent binder)
+      , locKey (binderIdent binder) `notElem` scopeKeys scope
+      , locKey (binderIdent binder) `notElem` forbiddenKeys
+      , mapM (argRep scope) args == Just inputs
+      , cpPrimArgsOk prim args = do
+          classified <- mapM (classifyAltFor scope
+            (locKey (binderIdent binder)) forbiddenKeys) alts
+          defBody <- case [b | (False, _, _, b) <- classified] of
+            [b] -> pure b
+            _ -> Nothing
+          let litAlts = [(n, byte) | (True, n, byte, _) <- classified]
+          cpGuard (null litAlts || binderRep == "int")
+          cpGuard (Set.size (Set.fromList (map fst litAlts)) == length litAlts)
+          let step = CPStep (binderIdent binder) prim args litAlts
+              scope' = (binderIdent binder, binderRep) : scope
+          case defBody of
+            MCon con [MVarArg bv] | con == cpW8Ident -> do
+              cpGuard (lookup (locKey bv)
+                [(locKey i, r) | (i, r) <- scope'] == Just "word8")
+              pure (reverse (step : acc), bv)
+            _ -> go defBody scope' forbiddenKeys (step : acc)
+    go _ _ _ _ = Nothing
+    argRep scope (MVarArg v) = lookup v scope
+    argRep _ (MLitArg lit) = "int" <$ cpIntLit lit
+    classifyAltFor scope binderKey forbiddenKeys alt = case alt of
+      MstgAlt MDefaultAlt [] b -> Just (False, 0, 0, b)
+      MstgAlt (MLitAlt lit) [] (MVar sv) -> do
+        n <- cpIntLit lit
+        byteVal <- cpStaticByteOf ctx sv
+        cpGuard (not (isLocalIdent sv))
+        cpGuard (locKey sv `notElem`
+          scopeKeys scope ++ binderKey : forbiddenKeys)
+        cpGuard (Map.notMember (locKey sv) (mcTops ctx)
+          && Map.notMember (locKey sv) (mcOthers ctx))
+        pure (True, n, byteVal, MVar sv)
+      _ -> Nothing
+    cpPrimArgsOk prim args
+      | prim `elem` ["quotInt#", "remInt#"] = case args of
+          [_, MLitArg lit] -> maybe False (/= 0) (cpIntLit lit)
+          _ -> False
+      | otherwise = True
+
+-- Prove the caller and producer independently. The identities of
+-- lambda-lifted captures, and their order, come from this call.
+cpMatchSite :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
+            -> [MstgAlt] -> Maybe CPPlan
+cpMatchSite ctx env scrut binder ty alts = do
+  (prodId, inv1Site, inv2Site, start, listSrc, countB, inner)
+    <- cpSiteShape scrut binder ty alts
+  pinned cpPackerIdent ["int", "lifted"] ["addr", "unlifted", "int"]
+  pinned cpLenAccIdent ["lifted", "int"] ["int"]
+  let atSite = [inv1Site, inv2Site, listSrc, binderIdent countB]
+      pack (MApp f [MVarArg n, MVarArg xs]) =
+        f == cpPackerIdent && n == binderIdent countB && xs == listSrc
+      pack _ = False
+  cpGuard (all isLocalIdent [listSrc, binderIdent countB] && distinctKeys atSite)
+  end <- case inner of
+    MCase app contB contTy contAlts
+      | pack app && isLocalIdent (binderIdent contB)
+      , distinctKeys (binderIdent contB : atSite) -> do
+          (a, p, n, body) <- cpContinuationOf ctx contB contTy contAlts
+          pure (CPConstruct a p n body)
+    app | pack app -> Just CPForward
+    _ -> Nothing
+  prodCb <- Map.lookup (locKey prodId) (mcTops ctx)
+  cpGuard (cbIdent prodCb == prodId)
+  cpGuard (cbArity prodCb == 3
+    && cbArgReps prodCb `elem` [["lifted", "int", "int"], ["lifted", "lifted", "int"]])
+  cpGuard (Map.notMember (locKey prodId) (mcOthers ctx)
+    && null [r | r <- mcImports ctx, irIdent r == prodId])
+  cpGuard (case lookup (locKey prodId) (leLocs env) of
+    Nothing -> True
+    Just (LFun (CalLabel lab _ _ _ _)) -> lab == cbLabel prodCb
+    _ -> False)
+  (prodFree, prodArgs, tailB, tailFree, tailBody, headB, headFree, headBody)
+    <- cpProducerShape (cbRhs prodCb)
+  [seedArgB, inv2ArgB, indexB] <- case prodArgs of
+    bs@[b0, b1, b2]
+      | cpRepsOf b0 == ["lifted"] && cpRepsOf b1 `elem` [["int"], ["lifted"]]
+      , cpRepsOf b2 == ["int"], concatMap cpRepsOf bs == cbArgReps prodCb -> Just bs
+    _ -> Nothing
+  let seedArgId = binderIdent seedArgB
+      inv2ArgId = binderIdent inv2ArgB
+      indexId = binderIdent indexB
+      argIds = [seedArgId, inv2ArgId, indexId]
+  cpGuard (all isLocalIdent argIds && distinctKeys (argIds ++ [prodId, binderIdent tailB, binderIdent headB]))
+  cpGuard (all (\a -> locKey a `notElem` map locKey prodFree) argIds)
+  (_, delta, count)
+    <- cpTailProof prodId seedArgId inv2ArgId indexB start tailBody
+  cpGuard (1 <= count && count <= cpMaxPack)
+  let caps = [(seedArgId, inv1Site), (inv2ArgId, inv2Site)]
+      (boxed, intCaps) = splitAt (if cpRepsOf inv2ArgB == ["int"] then 1 else 2) caps
+      isBox (_, ident) = case lookup (locKey ident) (leLocs env) of
+        Just (LRParam _) -> True
+        Just (LRJava _) -> True
+        _ -> False
+      isWord (_, ident) = case lookup (locKey ident) (leLocs env) of
+        Just (LWParam _) -> True
+        _ -> False
+  cpGuard (all isBox boxed && all isWord intCaps)
+  (fields, steps, byteVar) <- cpFlattenHead ctx boxed (indexId : map fst intCaps)
+    ([prodId, binderIdent tailB, binderIdent headB] ++ map fst boxed) headBody
+  cpGuard (length tailFree == 3 && distinctKeys tailFree
+    && all (\x -> x `elem` argIds) tailFree)
+  cpGuard (distinctKeys headFree && all (\x -> x `elem` argIds) headFree
+    && all (\(v, _) -> v `elem` headFree) boxed)
+  cpGuard (all (\v -> v `elem` headFree)
+    [v | step <- steps, MVarArg v <- csArgs step, v `elem` argIds])
+  pure CPPlan
+    { cpBoxed = fields
+    , cpIndex = indexId
+    , cpIntCaptures = intCaps
+    , cpSteps = steps
+    , cpByteVar = byteVar
+    , cpStart = start
+    , cpStepDelta = delta
+    , cpCount = count
+    , cpReturn = end
+    }
+  where
+    distinctKeys ids = Set.size (Set.fromList (map locKey ids)) == length ids
+    pinned ident args result = do
+      (_, row) <- matchImportIdx ctx ident
+      cpGuard (irIdent row == ident && irArity row == 2
+        && irArgReps row == args && irResReps row == Just result
+        && Map.notMember (locKey ident) (mcTops ctx)
+        && Map.notMember (locKey ident) (mcOthers ctx)
+        && Map.notMember (LM.identityKey (manifestIdent ident)) (mcStatics ctx))
+      case lookup (locKey ident) (leLocs env) of
+        Nothing -> pure ()
+        Just _ -> Nothing
+      case [e | e@(MstgExternal ei _ _ _ _ _) <- mcExts ctx, ei == ident] of
+        [MstgExternal _ 2 "function" "other" (Just [MstgRep "lifted"]) Nothing] ->
+          pure ()
+        _ -> Nothing
+
+countedPackPlan :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType
+                -> [MstgAlt] -> ResShape -> Maybe (GenM [COp])
+countedPackPlan ctx env scrut binder ty alts res =
+  case cpMatchSite ctx env scrut binder ty alts of
+    Nothing -> Nothing
+    Just plan -> Just (GenM (\st0 ->
+      if not (gsCarryFuse st0) then runGenM fallback st0
+      else case runGenM (cpEmit ctx env plan fallback res) st0 of
+        Left _ -> runGenM fallback st0
+        Right (ops, st1) -> Right (ops, st1 { gsCarryFired = True })))
+  where
+    fallback = lowerCaseTail ctx env scrut binder ty alts res
+
+cpEmit :: MCtx -> LEnv -> CPPlan -> GenM [COp] -> ResShape -> GenM [COp]
+cpEmit ctx env plan fallback res = do
+  seedSlots <- mapM (cpEmitRefSlotOf env . snd) (cpBoxed plan)
+  capSlots <- mapM (cpEmitWordSlotOf env . snd) (cpIntCaptures plan)
+  intIx <- ctorIndex ctx intBoxIdent
+  slowLab <- freshLabel "cpslow"
+  contLab <- freshLabel "cpcont"
+  entry <- freshLabel "bent"
+  cur <- GenM (\st -> Right (gsCurrentBlock st, st))
+  loopLab <- case cur of
+    Just (lab, _, _, _) | entry == selfEntryLabel lab -> freshLabel "bent"
+    _ -> pure entry
+  doneLab <- freshLabel "cpdone"
+  advLab <- freshLabel "cpadv"
+  arrSlot <- freshSlot SRef
+  seedConSlot <- freshSlot SRef
+  seedValSlots <- mapM (const (freshSlot SLong)) seedSlots
+  idxSlot <- freshSlot SLong
+  posSlot <- freshSlot SLong
+  addrSlot <- freshSlot SRef
+  plainSlot <- freshSlot SRef
+  lenSlot <- freshSlot SLong
+  stepSlots <- mapM (\_ -> freshSlot SLong) (cpSteps plan)
+  altLabs <- mapM (\s -> mapM (\_ -> freshLabel "cpalt") (csLitAlts s)) (cpSteps plan)
+  let slotOfVar v
+        | v == cpIndex plan = Just idxSlot
+        | Just i <- lookup v (zip (map fst (cpBoxed plan)) seedValSlots) = Just i
+        | Just i <- lookup v (zip (map csBinder (cpSteps plan)) stepSlots) = Just i
+        | Just i <- lookup v (zip (map fst (cpIntCaptures plan)) capSlots) = Just i
+        | otherwise = Nothing
+      argOpsOf (MVarArg v) = case slotOfVar v of
+        Just s -> pure [CLoadLong s]
+        Nothing -> refuseGen ("counted-pack: unaccounted head variable " ++ miName v)
+      argOpsOf litArg = lowerWArg ctx env litArg
+      stepOpsOf step slot alts = do
+        argLists <- mapM argOpsOf (csArgs step)
+        vals <- primopOps (csPrim step)
+          (concat (zipWith (operandPostfix (csPrim step)) [0 ..] argLists))
+        litOps <- mapM (\(lab, (litVal, _)) -> pure
+          [ CLoadLong slot, CPushLong litVal, CLCmp, CPushInt 0, CIfCmpEq lab ])
+          (zip alts (csLitAlts step))
+        pure (vals ++ [CStoreLong slot] ++ concat litOps)
+      storeByteOps valOps =
+        [ CLoadRef arrSlot, CCheckCast "ghcjvm/rts/ByteArray"
+        , CLoadLong posSlot ] ++ valOps ++
+        [ CInvokeStatic "ghcjvm/rts/ByteArrayOps" "writeWord8"
+            "(Lghcjvm/rts/ByteArray;JJ)V" ]
+  byteSlot <- case slotOfVar (cpByteVar plan) of
+    Just s -> pure s
+    Nothing -> refuseGen "counted-pack: byte variable is not an accounted word slot"
+  stepsOps <- mapM (\(step, slot, alts) -> stepOpsOf step slot alts)
+    (zip3 (cpSteps plan) stepSlots altLabs)
+  let byteVarOps = [CLoadLong byteSlot]
+      -- fuel >= count, else slow.  CLCmp pushes sign(fuel-count);
+      -- CIfCmpLt on (cmp, 0) is the production idiom for <.
+      fuelGate =
+        [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CPushLong (cpCount plan), CLCmp, CPushInt 0, CIfCmpLt slowLab ]
+      peekOps seedSlot seedValSlot =
+        [ CLoadRef seedSlot
+        , CInvokeStatic "ghcjvm/rts/Thunk" "unwrapIfCon"
+            "(Ljava/lang/Object;)Ljava/lang/Object;"
+        , CStoreRef seedConSlot
+        , CLoadRef seedConSlot, CInstanceOf "ghcjvm/rts/Con", CIfEq slowLab
+        , CLoadRef seedConSlot, CCheckCast "ghcjvm/rts/Con"
+        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
+        ] ++ loadCons ctx intIx ++ [CIfAcmpNe slowLab
+        , CLoadRef seedConSlot, CCheckCast "ghcjvm/rts/Con"
+        , CPushInt 0, CInvokeVirtual "ghcjvm/rts/Con" "word" "(I)J"
+        , CStoreLong seedValSlot ]
+      -- Stack-exact: only the count.  No Fiber load precedes it.
+      allocOps =
+        [ CPushLong (cpCount plan)
+        , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "newPinnedByteArray"
+            "(J)Lghcjvm/rts/ByteArray;"
+        , CStoreRef arrSlot
+        , CPushLong (cpStart plan), CStoreLong idxSlot
+        , CPushLong 0, CStoreLong posSlot ]
+      advOps =
+        [ CLoadLong idxSlot, CPushLong (cpStepDelta plan), CLAdd, CStoreLong idxSlot
+        , CLoadLong posSlot, CPushLong 1, CLAdd, CStoreLong posSlot
+        , CLoadLong posSlot, CPushLong (cpCount plan), CLCmp, CIfEq doneLab
+        , CGoTo loopLab ]
+      altBlocks = concat
+        [ [CLabel lab] ++ storeByteOps [CPushLong byteVal] ++ [CGoTo advLab]
+        | (step, alts) <- zip (cpSteps plan) altLabs
+        , (lab, (_, byteVal)) <- zip alts (csLitAlts step) ]
+      -- Publish, in order: the single successful fuel debit of
+      -- count (integerTrialHit idiom, generalised), the single
+      -- successful +count allocation charge, then addr/plain/
+      -- len stores.  plainSlot aliases arrSlot itself (carrier
+      -- identity); lenSlot is stored on the word lane.
+      publishOps =
+        [ CLoadRef 1, CDup, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CPushLong (cpCount plan), CLSub
+        , CPutField "ghcjvm/rts/Fiber" "fuel" "J"
+        , CLoadRef 1, CPushLong (cpCount plan)
+        , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess"
+            "(Lghcjvm/rts/Fiber;J)V"
+        , CLoadRef arrSlot, CCheckCast "ghcjvm/rts/ByteArray"
+        , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "mutableByteArrayContents"
+            "(Lghcjvm/rts/ByteArray;)Lghcjvm/rts/Addr;"
+        , CStoreRef addrSlot
+        , CLoadRef arrSlot, CStoreRef plainSlot
+        , CPushLong (cpCount plan), CStoreLong lenSlot
+        , CGoTo contLab ]
+  slowOps <- fallback
+  contOps <- case cpReturn plan of
+    CPConstruct a p n body -> lowerTail ctx
+      (extendEnvBinders [(a, LRJava addrSlot), (p, LRJava plainSlot), (n, LWParam lenSlot)] env)
+      body res
+    CPForward
+      | res == ResTuple [RL, RL, WL] || res == ResForward ->
+          pure [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+               , CPushInt 0, CLoadRef addrSlot, CAStoreR
+               , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+               , CPushInt 1, CLoadRef plainSlot, CAStoreR
+               , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
+               , CPushInt 0, CLoadLong lenSlot, CAStoreW, CPushInt 2, CIReturn ]
+      | otherwise -> refuseGen "counted-pack: incompatible return registers"
+  pure (evaluatedConGate slowLab
+    ++ fuelGate ++ pureRecPoll slowLab
+    ++ concat (zipWith peekOps seedSlots seedValSlots) ++ allocOps
+    ++ [CLabel loopLab] ++ pureRecPoll slowLab ++ concat stepsOps
+    ++ storeByteOps byteVarOps ++ [CGoTo advLab]
+    ++ altBlocks
+    ++ [CLabel advLab] ++ advOps
+    ++ [CLabel doneLab] ++ pureRecPoll slowLab ++ publishOps
+    ++ [CLabel slowLab] ++ slowOps
+    ++ [CLabel contLab] ++ contOps)
+
+-- | Reference slot of the seed capture: a formal or java-local
+-- reference only.  Anything else declines (never forces).  The
+-- matcher has already proved this against the same env; the
+-- refusal here is the fail-closed backstop.
+cpEmitRefSlotOf :: LEnv -> MstgIdent -> GenM Int
+cpEmitRefSlotOf env ident = do
+  loc <- lookupLoc env ident
+  case loc of
+    LRParam slot -> pure slot
+    LRJava slot -> pure slot
+    _ -> refuseGen ("counted-pack: seed capture " ++ miName ident
+      ++ " is not a reference formal/local")
+
+-- | Word slot of an int capture: already unboxed, or decline.
+cpEmitWordSlotOf :: LEnv -> MstgIdent -> GenM Int
+cpEmitWordSlotOf env ident = do
+  loc <- lookupLoc env ident
+  case loc of
+    LWParam slot -> pure slot
+    _ -> refuseGen ("counted-pack: capture " ++ miName ident
+      ++ " is not an unboxed int formal")
 
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False _ [binding] body res
