@@ -354,6 +354,9 @@ public final class BigNatEntryCheck {
     // (+) monitor-touched-but-never-pinned operands commit repeatedly.
     {
       ByteArray mon = canon(limbs(6, 73));
+      // Take the owner's monitor explicitly. A length query can now
+      // return the immutable capacity without installing the monitor.
+      check("monitor copy", Arrays.equals(snapshot(mon.freezeCopy()), limbs(6, 73)));
       check("monitor length", mon.length() == 48);
       check("monitor-touched flagged", mon.isPinnedPlain());
       Fiber f = fiber(1000);

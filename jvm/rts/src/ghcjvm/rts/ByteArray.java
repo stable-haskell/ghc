@@ -1198,6 +1198,20 @@ public final class ByteArray {
     if (zeroFence()) {
       return lengthOwner.inlineLength;
     }
+    // Note [Virgin length lane]
+    // Every owner starts at its exact byte capacity, even when wrapWords
+    // has spare backing limbs. Aliases share the same owner. In-place
+    // shrink and resize install its permanent Pin via ensurePin() before
+    // changing inlineLength under the monitor. Growth into a new owner
+    // initializes that owner before publication.
+    //
+    // A null volatile read therefore linearizes before the first length
+    // change. Return the final capacity without installing a monitor or
+    // reading mutable payload bytes. A non-null read keeps the usual
+    // synchronization, including for arrays born pinned.
+    if (lengthOwner.pin == null) {
+      return lengthOwner.capacity;
+    }
     // D2a: the logical length is immutable for in-epoch readers (only
     // shrink/resize mutate it, and both invalidate and drain the epoch
     // first); the post-enter re-check rejects late entrants.
