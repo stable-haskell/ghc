@@ -51,6 +51,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -191,6 +192,106 @@ def leyden_cli_prefix(jvm_flags: list[str] | None = None) -> list[str]:
     return prefix
 
 
+# Note [Leyden CLI cache proof parsing]: JDK 25 HotSpot reports a
+# successful load of the requested archive as, in order, ``trying to
+# map <path>``, ``Opened AOT cache <path>.``, one or more
+# ``Mapped static region #N ...`` lines, an optional late
+# ``Unmapping region #N ... (Bitmap)`` cleanup (the bitmap region is
+# released after heap loading on both Temurin and GraalVM 25 while the
+# cache stays in use), and finally ``Using AOT-linked classes: true
+# ...``. The parser below is a strict chronology over exactly those
+# case-sensitive messages for exactly the requested path: a mapped or
+# opened line for another archive, any mapped/using/unmapping event
+# before its predecessor, a duplicate ``trying``/``Opened``, a
+# warning/error or fallback phrase after ``trying``, ``Using ...:
+# false``, unmapping of any non-Bitmap region, a second Bitmap
+# unmapping of the same region, or any decisive event after the
+# terminal ``Using ...: true`` line all fail closed. Benign
+# informational ``[aot]`` lines (module/heap diagnostics) are ignored.
+_AOT_MAPPED_RE = re.compile(
+    r"^Mapped static\s+region #(\d+) at base 0x[0-9a-fA-F]+ top 0x[0-9a-fA-F]+ \(([^)]+)\)$"
+)
+_AOT_UNMAPPING_RE = re.compile(
+    r"^Unmapping region #(\d+) at base 0x[0-9a-fA-F]+ \(([^)]+)\)$"
+)
+_AOT_REJECTION_PHRASES = (
+    "continuing without",
+    "not usable",
+    "Failed to map",
+    "failed to map",
+    "cannot be loaded",
+    "loading failed",
+    "too old to load",
+    "Using AOT-linked classes: false",
+)
+
+
+def _aot_proof_mapped(log_text: str, cache_path: object) -> bool:
+    """Whether ``log_text`` proves the requested archive mapped, in order.
+
+    Only the JVM diagnostics log parsed here counts; program stdout
+    and stderr are never consulted. Path and keyword matching are
+    exact and case-sensitive (no substring/suffix acceptance). See
+    Note [Leyden CLI cache proof parsing].
+    """
+    path = str(cache_path)
+    state = 0  # 0=start, 1=trying seen, 2=opened, 3=using-true (terminal)
+    mapped_count = 0
+    mapped_regions: dict[int, str] = {}
+    for line in log_text.splitlines():
+        if "[aot] " not in line:
+            continue
+        msg = line.split("[aot] ", 1)[1]
+        if state >= 1 and (
+            "[warning][aot]" in line
+            or "[error][aot]" in line
+            or any(phrase in msg for phrase in _AOT_REJECTION_PHRASES)
+        ):
+            return False
+        if msg == f"trying to map {path}":
+            if state != 0:
+                return False
+            state = 1
+            continue
+        if msg.startswith("trying to map "):
+            return False
+        if msg == f"Opened AOT cache {path}.":
+            if state != 1:
+                return False
+            state = 2
+            continue
+        if msg.startswith("Opened AOT cache "):
+            return False
+        mapped_match = _AOT_MAPPED_RE.match(msg)
+        if mapped_match:
+            if state != 2:
+                return False
+            mapped_regions[int(mapped_match.group(1))] = mapped_match.group(2)
+            mapped_count += 1
+            continue
+        if msg.startswith("Mapped static"):
+            return False
+        unmapping_match = _AOT_UNMAPPING_RE.match(msg)
+        if unmapping_match:
+            if state != 2 or unmapping_match.group(2) != "Bitmap":
+                return False
+            region = int(unmapping_match.group(1))
+            if mapped_regions.get(region) != "Bitmap":
+                return False
+            del mapped_regions[region]
+            continue
+        if msg.startswith("Unmapping region"):
+            return False
+        if msg.startswith("Using AOT-linked classes: true"):
+            if state != 2 or mapped_count < 1:
+                return False
+            state = 3
+            continue
+        if msg.startswith("Using AOT-linked classes:"):
+            return False
+    return state == 3
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="JDK 25 Leyden record → create → cached-run on a JVM-GHC JAR."
@@ -205,6 +306,9 @@ def main() -> int:
                         help="repeatable JVM flag placed before -jar (e.g. -Dkey=value)")
     args = parser.parse_args()
 
+    if args.forks < 1:
+        print("REFUSED: --forks must be >= 1", file=sys.stderr)
+        return 2
     jar = args.jar
     if not jar.is_file():
         print(f"REFUSED: --jar is not a file: {jar}", file=sys.stderr)
@@ -257,6 +361,44 @@ def main() -> int:
         return 1
     print(f"[leyden] cache bytes={aotcache.stat().st_size}")
 
+    # Note [Leyden CLI cache proof]: HotSpot silently runs uncached when a
+    # cache is stale/incompatible and may map a different/default archive,
+    # so no timing below may be attributed to the requested cache until a
+    # discarded proof fork shows the JVM itself mapping it. The proof
+    # fork routes JVM ``aot`` diagnostics to a fresh private log file
+    # (``-Xlog:aot:<file>``), separate from the program's stdout and
+    # stderr, and only that file is parsed (see Note [Leyden CLI cache
+    # proof parsing] and :func:`_aot_proof_mapped`): program output on
+    # either stream therefore cannot supply or corrupt the proof, and
+    # program stdout stays byte-exact for the comparison below. This
+    # separation is diagnostic hygiene, not a security boundary: a
+    # program running as the same user could in principle write to the
+    # log path, so the proof must never be treated as one.
+    proof_dir = Path(tempfile.mkdtemp(prefix="proof-", dir=out))
+    proof_log = proof_dir / "aot.log"
+    probe_flag = f"-Xlog:aot:{proof_log}"
+    probe = run_jvm(args.java, [*use_flags, probe_flag], jar,
+                    args.jar_arg, args.jvm_flag, args.timeout)
+    try:
+        proof_log.chmod(0o600)
+        log_text = proof_log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        log_text = ""
+    if probe["exit_code"] != 0:
+        print(f"[leyden] FAIL proof fork exit={probe['exit_code']}: {probe['argv']}",
+              file=sys.stderr)
+        print(log_text[-2000:], file=sys.stderr)
+        print(probe["stderr"].decode("utf-8", "replace")[-2000:], file=sys.stderr)
+        return 1
+    mapped = _aot_proof_mapped(log_text, aotcache)
+    if not mapped:
+        print("[leyden] FAIL requested AOT cache not observed mapped "
+              "(stale/default/skipped); refusing to time or claim a speedup",
+              file=sys.stderr)
+        print(log_text[-2000:], file=sys.stderr)
+        print(probe["stderr"].decode("utf-8", "replace")[-2000:], file=sys.stderr)
+        return 1
+
     print(f"[leyden] baseline: {args.forks} cold forks (same prefix, no AOT flags)")
     baseline = [
         run_jvm(args.java, prefix, jar, args.jar_arg, args.jvm_flag, args.timeout)
@@ -274,7 +416,7 @@ def main() -> int:
                   file=sys.stderr)
             return 1
     reference = baseline[0]["stdout"]
-    for sample in baseline[1:] + cached:
+    for sample in [probe, *baseline[1:], *cached]:
         if sample["stdout"] != reference:
             print("[leyden] FAIL stdout mismatch between baseline and cached runs",
                   file=sys.stderr)
@@ -284,15 +426,6 @@ def main() -> int:
     cached_ns = [s["wall_ns"] for s in cached]
     base_med, cached_med = median(base_ns), median(cached_ns)
     speedup = base_med / cached_med if cached_med > 0 else float("nan")
-
-    # Observed (not asserted): did HotSpot actually map the archive? Log
-    # formats vary by build; `-Xlog:aot` logs to stdout by default, so scan
-    # both streams. Report the observation without gating on it.
-    probe = run_jvm(args.java, [*use_flags, "-Xlog:aot"], jar, args.jar_arg, args.jvm_flag, args.timeout)
-    log_text = (probe["stdout"] + probe["stderr"]).decode("utf-8", "replace").lower()
-    mapped = ("mapped static" in log_text
-              or "opened aot cache" in log_text
-              or "using aot" in log_text)
 
     report = {
         "jar": str(jar),
@@ -315,10 +448,6 @@ def main() -> int:
           f"aot_mapped={mapped}")
     print(f"[leyden] report: {out / 'leyden_report.json'}")
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
 
 
 # ---------------------------------------------------------------------------
@@ -1043,3 +1172,6 @@ def launcher_env_for_aot(aot_path: Path, shared_jar: Path) -> dict[str, str]:
     """Environment for thin-launcher shared-cache mode (plus cache dir)."""
     return {AOT_CACHE_ENV: str(aot_path), AOT_SHARED_ENV: str(shared_jar)}
 
+
+if __name__ == "__main__":
+    raise SystemExit(main())
