@@ -9252,10 +9252,24 @@ lowerRefCase :: MCtx -> LEnv -> GenM [COp] -> MstgExpr -> MstgBinder
             -> ResShape -> GenM [COp]
 lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
   case (dataAlts, defBody) of
-    ([], Just body) -> case wideMulAddSpec ctx env scrut binder body of
-      Just spec -> lowerWideMulAdd ctx env refTransfer res spec
-      Nothing -> lowerRefCaseOrdinary ctx env refTransfer scrut binder
-                   dataAlts defBody res
+    ([], Just body) ->
+      let ordinary = case wideMulAddSpec ctx env scrut binder body of
+            Just spec -> lowerWideMulAdd ctx env refTransfer res spec
+            Nothing -> lowerRefCaseOrdinary ctx env refTransfer scrut binder
+                         dataAlts defBody res
+      in case res of
+           ResR | Just spec <- producerModWideMulAddSpec ctx env scrut binder body ->
+             -- See Note [Fused two-products producer, positive-mod identity,
+             -- wide mul-add]. A successful trial adds an extra copy of the
+             -- continuation. Let withSizedBody retry the original method
+             -- with speculative fusions disabled if the method grows too large.
+             GenM (\st ->
+               if not (gsCarryFuse st) then runGenM ordinary st
+               else case runGenM (lowerProducerModWideMulAdd ctx env refTransfer
+                                   res spec scrut binder body) st of
+                 Left _ -> runGenM ordinary st
+                 Right (ops, st1) -> Right (ops, st1 { gsCarryFired = True }))
+           _ -> ordinary
     _ -> let slow = lowerRefCaseOrdinary ctx env refTransfer scrut binder
                        dataAlts defBody res
          in case guardedDivision ctx env scrut binder dataAlts defBody res slow of
@@ -9858,7 +9872,12 @@ evaluatedConShape plainBudget allowInline ctx env v binder dataAlts defBody =
 -- check touches at most the budget, never the whole tree, and no
 -- speculative lowering has run when it declines.
 terminalPayloadOk :: MstgExpr -> Bool
-terminalPayloadOk expr = case go 128 expr of
+terminalPayloadOk = terminalPayloadWhere (const True)
+
+-- Check any additional admission constraint in the same bounded walk.
+-- Charge argument lists and captures too, even for leaf expressions.
+terminalPayloadWhere :: (MstgExpr -> Bool) -> MstgExpr -> Bool
+terminalPayloadWhere admit expr = case go 128 expr of
   Just _ -> True
   Nothing -> False
   where
@@ -9867,6 +9886,7 @@ terminalPayloadOk expr = case go 128 expr of
       | fuel >= n = Just (fuel - n)
       | otherwise = Nothing
     go :: Int -> MstgExpr -> Maybe Int
+    go _ node | not (admit node) = Nothing
     go fuel node = case node of
       MVar _ -> eat 1 fuel
       MLit _ -> eat 1 fuel
@@ -30956,6 +30976,569 @@ lowerWideMulAdd ctx env refTransfer res spec = do
     ++ integerTrialHit ++ integerTrialHit
     ++ deliverR [CLoadRef outSlot]
     ++ [CLabel miss] ++ missOps)
+
+-- Note [Fused two-products producer, positive-mod identity, wide mul-add]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- General one-operand fusion at a default-only reference case whose
+-- scrutinee is a saturated application of a same-run top bind (the
+-- producer) whose body is exactly the 'twoProductsLet' region under a
+-- two-argument lambda-lifted absolute-value join top, and whose
+-- single default arm is
+-- exactly: a let-no-escape join (one lifted formal) whose body is
+-- @case integerMul other formal of prod -> case integerAdd prod acc
+-- of res -> e@ (either mul order), applied once per arm of a
+-- three-alternative (@IS@\/@IP@\/@IN@) case on a settled modulus
+-- variable, each arm ending in @integerMod ds modulus@ feeding that
+-- join, the @IS@ arm keeping its literal-zero @divZeroError@ leg.
+-- The producer result binder must be dead outside those three mod
+-- first arguments, the escape @e@ must not name it, and every source
+-- operand must be a plain word load or a nonallocating speculative
+-- reference load in the consumer environment, exactly as in
+-- 'twoProductsLet' and 'wideMulAddSpec'. No forcing is added: every
+-- load is effect-free, the modulus is only peeked (an unsettled
+-- modulus declines and the original case forces it exactly as
+-- today, with the zero-divisor leg reachable there), and the
+-- absolute-value and word-adjust primops replay on already-bound
+-- plain ints. Object identity of the producer result vanishes on a
+-- hit, which is Haskell-invisible under the single-executing-use
+-- proof above (the three mod uses are mutually exclusive arms, and
+-- 'fastModReturnA' already aliases the dividend itself into the
+-- same consumer).
+--
+-- The RTS checks the poll and fuel before the trial, then debits
+-- the ten steps of the original path only on success. Entering the
+-- producer, its absolute-value join and the consumer join each cost
+-- one step, even on bounded direct transfers. The other seven steps
+-- cover four arithmetic operations, the modulus, multiply and add.
+-- The emitter charges the two dead @IS@ boxes and runs @e@ once
+-- with its result binder rebound to the fused result. The RTS
+-- accounts for the sequential arithmetic allocations (see
+-- Note [Fused two-products positive-mod wide mul-add] in @BigNatOps@).
+-- Every decline reaches the ordinary case before any debit or charge.
+--
+-- Admission is exact and fail-closed ('producerModWideMulAddSpec'
+-- declines to the ordinary case on any mismatch, before any debit,
+-- charge or effect): the IS guard case must test exactly its own
+-- @int@ payload binder (single @int@ rep, genuine local binder,
+-- exactly one default and one literal-zero arm), and the zero leg
+-- must be the pinned @GHC.Internal.Real.divZeroError@ identity
+-- itself -- full unit\/module\/namespace equality, unshadowed, and
+-- known-imported (linked bind, arity-0 lifted import row, or the
+-- archive CAF conjunction) -- never a name spelling. Payload,
+-- case, join and producer-internal binders are all genuine locals
+-- with exact reps, pairwise distinct within their own lexical
+-- scope (producer formals and abs-feed join formals are different
+-- scopes and may intentionally share a key, e.g. @ww1@); producer,
+-- abs-feed join and consumer join captures are local or
+-- unit+module-qualified globals, distinct, disjoint from the
+-- formals they close over, and cover every otherwise-unresolved
+-- free name of the body they bind, so no capture or sibling-local
+-- binder can shadow an operand the fused leg loads. The escape
+-- must not depend on a discarded binder, stays within the terminal
+-- payload budget, and cannot itself contain another producer root.
+-- Only nonallocating operand loads precede the RTS gate.
+
+-- | One admitted fused producer-mod-mul-add (see the Note above).
+data ProducerModWideMulAddSpec = ProducerModWideMulAddSpec
+  { pmWw :: MstgIdent
+  , pmWw1 :: MstgIdent
+  , pmAdjust :: [COp] -> [COp]
+  , pmB1 :: MstgIdent
+  , pmB2 :: MstgIdent
+  , pmBias :: MstgIdent
+  , pmOther :: MstgIdent
+  , pmAcc :: MstgIdent
+  , pmModulus :: MstgIdent
+  , pmResBinder :: MstgBinder
+  , pmEscape :: MstgExpr
+  , pmIsIx :: Int
+  , pmIpIx :: Int
+  , pmInIx :: Int
+  }
+
+-- | Match Note [Fused two-products producer, positive-mod identity,
+-- wide mul-add] at a default-only reference case, or decline
+-- ('Nothing') to the ordinary case lowering. Total.
+producerModWideMulAddSpec :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgExpr
+                          -> Maybe ProducerModWideMulAddSpec
+producerModWideMulAddSpec ctx env scrut dsBinder body = do
+  (cle, wwA, ww1A) <- case scrut of
+    MApp f [MVarArg a, MVarArg b] -> Just (f, a, b)
+    _ -> Nothing
+  _ <- if lookup (locKey cle) (leLocs env) == Nothing then Just () else Nothing
+  cb <- Map.lookup (locKey cle) (mcTops ctx)
+  -- The producer callee is a genuine same-run top (never a sibling
+  -- 'mcOthers' bind or a statics slot) with the exact two-@int@
+  -- formal, lifted-result shape; its captures are local or
+  -- qualified globals, distinct, disjoint from the formals, and
+  -- cover every non-formal free name of its body that does not
+  -- already resolve in this environment, so no capture can shadow
+  -- an operand observed at the consumer site.
+  _ <- if locKey (cbIdent cb) == locKey cle && cbArity cb == 2
+          && cbArgReps cb == ["int", "int"]
+          && cbResReps cb == Just ["lifted"]
+          && Map.notMember (locKey cle) (mcOthers ctx)
+          && lookupStaticSlot ctx cle == Nothing
+       then Just () else Nothing
+  (wwB, ww1B, absCase, prodCaps) <- case cbRhs cb of
+    MClosure _ _ caps [wB, w1B] pbody (Just [MstgRep "lifted"]) _ ->
+      Just (wB, w1B, pbody, caps)
+    _ -> Nothing
+  _ <- if binderReps wwB == [MstgRep "int"]
+          && binderReps ww1B == [MstgRep "int"]
+          && isLocalIdent (binderIdent wwB)
+          && isLocalIdent (binderIdent ww1B)
+          && all captureOk prodCaps
+          && Set.size (Set.fromList (map locKey prodCaps)) == length prodCaps
+          && all (\c -> locKey c /= locKey (binderIdent wwB)
+                        && locKey c /= locKey (binderIdent ww1B)) prodCaps
+          && locKey (binderIdent wwB) /= locKey (binderIdent ww1B)
+          && all (\i -> locKey i == locKey (binderIdent wwB)
+                        || locKey i == locKey (binderIdent ww1B)
+                        || locKey i `elem` map locKey prodCaps
+                        || resolvedIdent i)
+               (Set.toList (freeVarsExprSet absCase))
+       then Just () else Nothing
+  -- Post-lambda-lift shape only: the producer body is the
+  -- absolute-value case itself, feeding a same-module top-level
+  -- two-formal join (@[ww1, abs]@). The raw one-formal
+  -- let-no-escape model is not admitted.
+  (jwB, xB, jbody) <- absFeedOk absCase (binderIdent wwB) (binderIdent ww1B)
+  (box1Bind, mul1Case) <- case jbody of
+    MLet _ [bnd] rc -> Just (bnd, rc)
+    _ -> Nothing
+  (box1, px1) <- pmIsBox box1Bind
+  _ <- if locKey px1 == locKey (binderIdent jwB) then Just () else Nothing
+  (mul1, args1, p1, afterFirst) <- pmStrictCall mul1Case
+  (b1, _) <- scalarChainOperand box1 args1
+  (px2, adjust, wbList, second, rest) <- secondProductWord afterFirst
+  _ <- if locKey px2 == locKey (binderIdent xB) then Just () else Nothing
+  (box2, _) <- pmIsBox second
+  (mul2, args2, p2, afterSecond) <- pmStrictCall rest
+  (b2, _) <- scalarChainOperand box2 args2
+  (addF, sumArgs, total, MApp finishF finalArgs) <- pmStrictCall afterSecond
+  (pOther, _) <- scalarChainOperand p1 sumArgs
+  _ <- if pOther == p2 then Just () else Nothing
+  (bias, _) <- scalarChainOperand total finalArgs
+  (2, isIx, ipIx, inIx, _, _) <- integerFastPlan ctx env mul1 args1 ResR
+  (2, _, _, _, _, _) <- integerFastPlan ctx env mul2 args2 ResR
+  (0, _, _, _, _, _) <- integerFastPlan ctx env addF sumArgs ResR
+  (0, _, _, _, _, _) <- integerFastPlan ctx env finishF finalArgs ResR
+  -- Consumer: let-no-escape join applied from each modulus arm.
+  (j4B, arg1B, prodB, ds3B, other, acc, escape) <- consumerJoin body
+  (modId, modB, alts) <- case body of
+    MLetNoEscape _ [_] (MCase (MVar mv) mb ty3 alts3)
+      | ty3 == MAlgAlt pmIntegerType -> Just (mv, mb, alts3)
+    _ -> Nothing
+  _ <- if length alts == 3
+          && Set.fromList [c | MstgAlt (MDataAlt c) _ _ <- alts]
+             == Set.fromList [pmIsIdent, pmIpIdent, pmInIdent]
+          && length [() | MstgAlt (MDataAlt _) _ _ <- alts] == 3
+       then Just () else Nothing
+  mapM_ (modAltOk modB (binderIdent j4B)) alts
+  _ <- if map repSpelling (binderReps dsBinder) == ["lifted"]
+          && map repSpelling (binderReps ds3B) == ["lifted"]
+          && map repSpelling (binderReps prodB) == ["lifted"]
+          && map repSpelling (binderReps arg1B) == ["lifted"]
+          && map repSpelling (binderReps modB) == ["lifted"]
+          && isLocalIdent (binderIdent dsBinder)
+          && isLocalIdent (binderIdent ds3B)
+          && isLocalIdent (binderIdent prodB)
+          && isLocalIdent (binderIdent arg1B)
+          && isLocalIdent (binderIdent modB)
+       then Just () else Nothing
+  -- Producer-internal binders (formals, join formals, both boxes,
+  -- both product binders, the sum binder, and any word-adjust
+  -- binder from 'secondProductWord') are genuine locals and
+  -- distinct from every consumer operand. Distinctness is required
+  -- only within each lexical scope: the producer formals
+  -- (@ww@\/@ww1@) and the abs-feed join formals live in different
+  -- scopes, and the post-lift shape intentionally reuses the same
+  -- key for @ww1@ in both, so a cross-scope coincidence is not an
+  -- alias. Within the join scope the formals, word-adjust binder,
+  -- boxes and product binders are pairwise distinct.
+  let internalIds = map binderIdent [wwB, ww1B, jwB, xB] ++ wbList
+                      ++ [box1, box2, p1, p2, total]
+      joinIds = map binderIdent [jwB, xB] ++ wbList
+                  ++ [box1, box2, p1, p2, total]
+      consumerIds = [b1, b2, bias, other, acc, modId
+                    , binderIdent dsBinder, binderIdent ds3B
+                    , binderIdent prodB, binderIdent arg1B
+                    , binderIdent j4B, binderIdent modB]
+  _ <- if all isLocalIdent internalIds
+          && Set.size (Set.fromList (map locKey joinIds))
+               == length joinIds
+          && all (\v -> locKey v `notElem` map locKey consumerIds)
+                 internalIds
+       then Just () else Nothing
+  let locals = [wwA, ww1A, b1, b2, bias, other, acc, modId
+               , binderIdent dsBinder, binderIdent ds3B
+               , binderIdent prodB, binderIdent arg1B
+               , binderIdent j4B, binderIdent modB]
+  _ <- if Set.size (Set.fromList (map locKey locals)) == length locals
+          then Just () else Nothing
+  _ <- if all (\v -> locKey v `notElem` map locKey locals) [cle, mul1, mul2, addF, finishF]
+          then Just () else Nothing
+  _ <- if all pmPlainInt [wwA, ww1A] then Just () else Nothing
+  _ <- if all pmSpeculativeRef [b1, b2, bias, other, acc, modId]
+          then Just () else Nothing
+  -- The continuation appears both inline and on the fallback. Limit
+  -- its total size and prevent recursive duplication of another root.
+  _ <- if terminalPayloadWhere noProducerRoot escape then Just () else Nothing
+  -- Entering the producer and consumer joins leaves the original
+  -- bindings behind. Looking up a hidden name at the call site could
+  -- succeed by finding a different, outer value. Only ds3 is rebound.
+  let eliminated = Set.fromList (map locKey (internalIds ++ map binderIdent
+                       [dsBinder, j4B, arg1B, prodB]))
+      visible i = Set.notMember (locKey i) eliminated
+               && (locKey i == locKey (binderIdent ds3B) || resolvedIdent i)
+  _ <- if all visible (freeVarsExprSet escape) then Just () else Nothing
+  pure ProducerModWideMulAddSpec
+    { pmWw = wwA
+    , pmWw1 = ww1A
+    , pmAdjust = adjust
+    , pmB1 = b1
+    , pmB2 = b2
+    , pmBias = bias
+    , pmOther = other
+    , pmAcc = acc
+    , pmModulus = modId
+    , pmResBinder = ds3B
+    , pmEscape = escape
+    , pmIsIx = isIx
+    , pmIpIx = ipIx
+    , pmInIx = inIx
+    }
+  where
+    pmIntegerType = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Bignum.Integer") "t" "Integer" Nothing Nothing
+    pmIsIdent = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Bignum.Integer") "d" "IS" Nothing Nothing
+    pmIpIdent = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Bignum.Integer") "d" "IP" Nothing Nothing
+    pmInIdent = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Bignum.Integer") "d" "IN" Nothing Nothing
+    pmDivZeroIdent = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Real") "v" "divZeroError" Nothing Nothing
+    pmPlainInt v = lookup (locKey v) (leFormalReps env) == Just "int"
+      && case lookup (locKey v) (leLocs env) of
+           Just (LWParam _) -> True
+           Just (LWField _ _) -> True
+           _ -> False
+    pmSpeculativeRef v = pairSpeculativeOk ctx env (MVarArg v)
+    -- An identity already resolves at this site: a located local,
+    -- a linked top, an imported row, or a unit+module-qualified
+    -- global (constructor\/worker spelling). Used only to prove
+    -- capture lists cover the free names of the bodies they close
+    -- over; operand loads keep their stricter speculative proofs.
+    -- A capture is admissible when it is a genuine local or a
+    -- unit+module-qualified global ('archiveQualifiedGlobal'):
+    -- post-lift tops (@$llLift@ joins, @$j4@ consumers) carry
+    -- qualified globals in their free lists; those resolve by
+    -- identity and, carrying unit+module in their key, can never
+    -- shadow a local formal or operand. Anything else declines.
+    captureOk c = isLocalIdent c || archiveQualifiedGlobal c
+    resolvedIdent i = lookup (locKey i) (leLocs env) /= Nothing
+      || Map.member (locKey i) (mcTops ctx)
+      || Map.member (locKey i) (mcOthers ctx)
+      || case matchImportIdx ctx i of
+           Just _ -> True
+           Nothing -> case (miUnit i, miModule i) of
+             (Just _, Just _) -> True
+             _ -> False
+    noProducerRoot (MCase (MApp f [MVarArg _, MVarArg _]) _ _ _) =
+      Map.notMember (locKey f) (mcTops ctx)
+    noProducerRoot _ = True
+    -- Exact post-lift absolute-value feed: @ww >=# 0@ (literal
+    -- zero only, @int@ reps) with a literal-@1@ arm applying the
+    -- join to @[ww1, ww]@ and a default arm applying it to
+    -- @[ww1, neg]@ where @neg@ is exactly the @negateInt# ww@
+    -- case binder (never a discarded or substituted value). The
+    -- callee must be the same-run top-level two-formal jumped-to
+    -- join (@int@ formals) in both arms; foreign or local callees
+    -- decline. No name is matched.
+    absFeedOk absExpr wwId ww1Id = case absExpr of
+      MCase (MOp (MPrimOp ">=#")
+              [MVarArg a, MLitArg (NumberLit "int" "0")]
+              [MstgRep "int"] Nothing) geB
+          (MPrimAlt (MstgRep "int")) [alt1, alt2] -> do
+        _ <- if locKey a == locKey wwId
+                && binderReps geB == [MstgRep "int"]
+                && isLocalIdent (binderIdent geB)
+                && locKey (binderIdent geB) /= locKey wwId
+                && locKey (binderIdent geB) /= locKey ww1Id
+             then Just () else Nothing
+        (negArm, litArm) <- case (alt1, alt2) of
+          (MstgAlt MDefaultAlt [] d,
+           MstgAlt (MLitAlt (NumberLit "int" "1")) [] l) -> Just (d, l)
+          (MstgAlt (MLitAlt (NumberLit "int" "1")) [] l,
+           MstgAlt MDefaultAlt [] d) -> Just (d, l)
+          _ -> Nothing
+        (jId, negFirst) <- case negArm of
+          MCase (MOp (MPrimOp "negateInt#") [MVarArg na]
+                  [MstgRep "int"] Nothing) negB
+              (MPrimAlt (MstgRep "int"))
+              [MstgAlt MDefaultAlt [] (MApp f [MVarArg b1, MVarArg b2])]
+            | binderReps negB == [MstgRep "int"]
+            , isLocalIdent (binderIdent negB)
+            , locKey (binderIdent negB) /= locKey wwId
+            , locKey (binderIdent negB) /= locKey ww1Id
+            , locKey (binderIdent negB) /= locKey (binderIdent geB)
+            , locKey na == locKey wwId
+            , locKey b2 == locKey (binderIdent negB) -> Just (f, b1)
+          _ -> Nothing
+        (litFirst, litSecond) <- case litArm of
+          MApp f [MVarArg b1, MVarArg b2]
+            | locKey f == locKey jId -> Just (b1, b2)
+          _ -> Nothing
+        _ <- if locKey negFirst == locKey ww1Id
+                && locKey litFirst == locKey ww1Id
+                && locKey litSecond == locKey wwId
+             then Just () else Nothing
+        _ <- if lookup (locKey jId) (leLocs env) == Nothing
+                && Map.notMember (locKey jId) (mcOthers ctx)
+                && lookupStaticSlot ctx jId == Nothing
+             then Just () else Nothing
+        jcb <- Map.lookup (locKey jId) (mcTops ctx)
+        -- The abs-feed join is a same-run top (never a sibling
+        -- 'mcOthers' bind or a statics slot, mirroring the producer
+        -- callee) with exact @int@ formals and lifted result; its
+        -- captures are local or qualified globals (the post-lift
+        -- @$llLift@ free list is all qualified globals), distinct,
+        -- disjoint from the formals, and (with the formals and
+        -- already-resolved names) cover every free name of the
+        -- two-products body, so a capture cannot shadow a formal
+        -- or an outer operand.
+        (jwB, jxB, jbd, jCaps) <- case cbRhs jcb of
+          MClosure "jumped-to" _ caps [wB, xB] bd (Just [MstgRep "lifted"]) _ ->
+            Just (wB, xB, bd, caps)
+          _ -> Nothing
+        _ <- if locKey (cbIdent jcb) == locKey jId
+                && binderReps jwB == [MstgRep "int"]
+                && binderReps jxB == [MstgRep "int"]
+                && isLocalIdent (binderIdent jwB)
+                && isLocalIdent (binderIdent jxB)
+                && locKey (binderIdent jwB) /= locKey (binderIdent jxB)
+                && all captureOk jCaps
+                && Set.size (Set.fromList (map locKey jCaps)) == length jCaps
+                && all (\c -> locKey c /= locKey (binderIdent jwB)
+                           && locKey c /= locKey (binderIdent jxB)) jCaps
+                && all (\i -> locKey i == locKey (binderIdent jwB)
+                           || locKey i == locKey (binderIdent jxB)
+                           || locKey i `elem` map locKey jCaps
+                           || resolvedIdent i)
+                       (Set.toList (freeVarsExprSet jbd))
+             then Just () else Nothing
+        pure (jwB, jxB, jbd)
+      _ -> Nothing
+    pmIsBox (MstgBind b (MConRhs _ con [MVarArg x] Nothing))
+      | con == pmIsIdent, binderReps b == [MstgRep "lifted"] = Just (binderIdent b, x)
+    pmIsBox _ = Nothing
+    pmStrictCall (MCase (MApp fun args) b ty [MstgAlt MDefaultAlt [] arm])
+      | ty == MAlgAlt pmIntegerType
+      , binderReps b == [MstgRep "lifted"] = Just (fun, args, binderIdent b, arm)
+    pmStrictCall _ = Nothing
+    -- The consumer join: `MCase mul` then `MCase add` then escape.
+    -- Non-recursive let-no-escape only; the join binder and its
+    -- single formal are lifted locals, the closure result reps are
+    -- exactly @[lifted]@, and its captures are local or qualified
+    -- globals, distinct, disjoint from the formal, and cover (with
+    -- the formal and already-resolved names) every free name of the
+    -- mul-add body: a capture therefore cannot shadow the formal,
+    -- the operand locals the fused leg loads, or a sibling binder.
+    consumerJoin (MLetNoEscape False [MstgBind jb4 (MClosure _ _ caps [a1B] mulBody (Just [MstgRep "lifted"]) _)] _) = do
+      _ <- if binderReps jb4 == [MstgRep "lifted"]
+              && isLocalIdent (binderIdent jb4)
+              && binderReps a1B == [MstgRep "lifted"]
+              && isLocalIdent (binderIdent a1B)
+              && all captureOk caps
+              && Set.size (Set.fromList (map locKey caps)) == length caps
+              && all (\c -> locKey c /= locKey (binderIdent a1B)) caps
+              && all (\i -> locKey i == locKey (binderIdent a1B)
+                         || locKey i `elem` map locKey caps
+                         || resolvedIdent i)
+                     (Set.toList (freeVarsExprSet mulBody))
+           then Just () else Nothing
+      (mulF, mulArgs, prB, addCase) <- case mulBody of
+        MCase (MApp fun args) bnd ty [MstgAlt MDefaultAlt [] arm]
+          | ty == MAlgAlt pmIntegerType -> Just (fun, args, bnd, arm)
+        _ -> Nothing
+      (oth, fm) <- case mulArgs of
+        [MVarArg u, MVarArg v]
+          | locKey u == locKey (binderIdent a1B) -> Just (v, mulF)
+          | locKey v == locKey (binderIdent a1B) -> Just (u, mulF)
+        _ -> Nothing
+      _ <- if locKey oth /= locKey (binderIdent a1B) then Just () else Nothing
+      _ <- if binderReps prB == [MstgRep "lifted"]
+              && isLocalIdent (binderIdent prB)
+              && locKey (binderIdent prB) /= locKey (binderIdent a1B)
+              && locKey (binderIdent prB) /= locKey oth
+           then Just () else Nothing
+      (2, _, _, _, _, _) <- integerFastPlan ctx env fm mulArgs ResR
+      (addF', addArgs, ds3Bd, esc) <- case addCase of
+        MCase (MApp fun args) bnd ty [MstgAlt MDefaultAlt [] arm]
+          | ty == MAlgAlt pmIntegerType -> Just (fun, args, bnd, arm)
+        _ -> Nothing
+      (accId, _) <- scalarChainOperand (binderIdent prB) addArgs
+      (0, _, _, _, _, _) <- integerFastPlan ctx env addF' addArgs ResR
+      Just (jb4, a1B, prB, ds3Bd, oth, accId, esc)
+    consumerJoin _ = Nothing
+    -- One modulus arm: exactly the matched mod shape (plus, on the
+    -- IS arm, the literal-zero divZeroError leg), nothing else read.
+    -- The payload binder is a genuine local with the constructor's
+    -- exact field rep (@int@ for IS, @unlifted@ for IP\/IN),
+    -- distinct from the producer result, the modulus-case binder
+    -- and the consumer join. The IS guard case tests exactly that
+    -- payload variable (never an arbitrary scrutinee whose effects
+    -- or value the fused leg would silently discard), over a
+    -- single @int@ rep with a genuine local binder distinct from
+    -- every name above, and carries exactly one default arm and
+    -- one literal-@0@ arm. The zero leg is the pinned
+    -- @divZeroError@ identity itself (full unit\/module\/namespace
+    -- equality, never a name spelling), unshadowed at this site
+    -- and known-imported.
+    modAltOk modBinder j4Id (MstgAlt (MDataAlt con) [payB] altBody) = do
+      _ <- if con `elem` [pmIsIdent, pmIpIdent, pmInIdent] then Just () else Nothing
+      _ <- if isLocalIdent (binderIdent payB)
+              && binderReps payB == [MstgRep (if con == pmIsIdent then "int" else "unlifted")]
+              && locKey (binderIdent payB) /= locKey (binderIdent dsBinder)
+              && locKey (binderIdent payB) /= locKey (binderIdent modBinder)
+              && locKey (binderIdent payB) /= locKey j4Id
+           then Just () else Nothing
+      if con == pmIsIdent
+        then case altBody of
+               MCase (MVar payV) wildB (MPrimAlt (MstgRep "int")) alts2
+                 | locKey payV == locKey (binderIdent payB)
+                 , binderReps wildB == [MstgRep "int"]
+                 , isLocalIdent (binderIdent wildB)
+                 , locKey (binderIdent wildB) /= locKey (binderIdent payB)
+                 , locKey (binderIdent wildB) /= locKey (binderIdent dsBinder)
+                 , locKey (binderIdent wildB) /= locKey (binderIdent modBinder)
+                 , locKey (binderIdent wildB) /= locKey j4Id
+                 , length alts2 == 2
+                 , length [() | MstgAlt MDefaultAlt [] _ <- alts2] == 1
+                 , length [() | MstgAlt (MLitAlt (NumberLit "int" "0")) [] _ <- alts2] == 1 -> do
+                   mapM_ altArmOk alts2
+                   Just ()
+               _ -> Nothing
+        else modCaseOk altBody
+      where
+        altArmOk (MstgAlt MDefaultAlt [] b) = modCaseOk b
+        altArmOk (MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MVar dz))
+          | dzOk dz = Just ()
+        altArmOk _ = Nothing
+        -- Pinned imported @divZeroError@: exact identity equality,
+        -- no local shadow at this site, and a known resolution --
+        -- a linked top\/sibling bind, an arity-0 lifted import
+        -- row, or the archive CAF conjunction (SlotCaf slot plus
+        -- the exact singleton nullary lifted thunk external).
+        dzOk dz
+          | dz == pmDivZeroIdent
+          , lookup (locKey dz) (leLocs env) == Nothing
+          , Map.member (locKey dz) (mcTops ctx)
+              || Map.member (locKey dz) (mcOthers ctx)
+              || dzImportOk
+              || dzArchiveOk = True
+          | otherwise = False
+          where
+            dzImportOk = case matchImportIdx ctx dz of
+              Just (_, row) -> irArity row == 0
+                && filter (not . isVoidRep) (irArgReps row) == []
+                && irResReps row == Just ["lifted"]
+              Nothing -> False
+            dzArchiveOk = case lookupStaticSlot ctx dz of
+              Just slot | ssKind slot == SlotCaf ->
+                [ext | ext@(MstgExternal key _ _ _ _ _) <- mcExts ctx, key == dz]
+                  == [MstgExternal dz 0 "thunk" "other"
+                        (Just [MstgRep "lifted"]) Nothing]
+              _ -> False
+        modCaseOk (MCase (MApp modF [MVarArg dVar, MVarArg mVar]) rB ty
+                     [MstgAlt MDefaultAlt [] (MApp jf [MVarArg rVar])])
+          | ty == MAlgAlt pmIntegerType
+          , binderReps rB == [MstgRep "lifted"]
+          , isLocalIdent (binderIdent rB)
+          , locKey (binderIdent rB) /= locKey (binderIdent dsBinder)
+          , locKey (binderIdent rB) /= locKey (binderIdent modBinder)
+          , locKey (binderIdent rB) /= locKey j4Id
+          , locKey dVar == locKey (binderIdent dsBinder)
+          , locKey mVar == locKey (binderIdent modBinder)
+          , locKey rVar == locKey (binderIdent rB)
+          , jf == j4Id = do
+              (9, _, _, _, _, _) <- integerFastPlan ctx env modF
+                [MVarArg dVar, MVarArg mVar] ResR
+              Just ()
+        modCaseOk _ = Nothing
+    modAltOk _ _ _ = Nothing
+
+-- | Emission of Note [Fused two-products producer, positive-mod
+-- identity, wide mul-add]. Operand registers are stored to slots
+-- before the fuel gate and poll (the 'twoProductsLet' precedent);
+-- every decline lands on the untouched ordinary lowering of the
+-- whole case with zero fused debits or charges.
+lowerProducerModWideMulAdd :: MCtx -> LEnv -> GenM [COp] -> ResShape
+                           -> ProducerModWideMulAddSpec
+                           -> MstgExpr -> MstgBinder -> MstgExpr
+                           -> GenM [COp]
+lowerProducerModWideMulAdd ctx env refTransfer _res spec scrut dsBinder body = do
+  wwSlot <- freshSlot SLong
+  absSlot <- freshSlot SLong
+  x1Slot <- freshSlot SLong
+  x2Slot <- freshSlot SLong
+  b1Slot <- freshSlot SRef
+  b2Slot <- freshSlot SRef
+  biasSlot <- freshSlot SRef
+  otherSlot <- freshSlot SRef
+  accSlot <- freshSlot SRef
+  modSlot <- freshSlot SRef
+  outSlot <- freshSlot SRef
+  slow <- freshLabel "pmSlow"
+  keepAbs <- freshLabel "pmAbsKeep"
+  wwOps <- lowerWArg ctx env (MVarArg (pmWw spec))
+  x1Ops <- lowerWArg ctx env (MVarArg (pmWw1 spec))
+  b1Ops <- lowerRArg ctx env (MVarArg (pmB1 spec))
+  b2Ops <- lowerRArg ctx env (MVarArg (pmB2 spec))
+  biasOps <- lowerRArg ctx env (MVarArg (pmBias spec))
+  otherOps <- lowerRArg ctx env (MVarArg (pmOther spec))
+  accOps <- lowerRArg ctx env (MVarArg (pmAcc spec))
+  modOps <- lowerRArg ctx env (MVarArg (pmModulus spec))
+  fallback <- lowerRefCaseOrdinary ctx env refTransfer scrut dsBinder []
+                (Just body) ResR
+  escapeOps <- lowerTail ctx
+    (extendEnvBinders [(pmResBinder spec, LRJava outSlot)] env)
+    (pmEscape spec) ResR
+  let isInfo = loadCons ctx (pmIsIx spec)
+      chargeIS =
+        [ CLoadRef 1 ] ++ isInfo
+        ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+           , CInvokeStatic "ghcjvm/rts/AllocationCharge"
+               "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" ]
+      absOps =
+        [ CLoadLong wwSlot, CStoreLong absSlot, CLoadLong wwSlot, CPushLong 0, CLCmp, CPushInt 0, CIfCmpGe keepAbs
+        , CLoadLong wwSlot, CLNeg, CStoreLong absSlot, CLabel keepAbs ]
+      infos = loadCons ctx (pmIsIx spec) ++ loadCons ctx (pmIpIx spec)
+                ++ loadCons ctx (pmInIx spec)
+  pure (wwOps ++ [CStoreLong wwSlot]
+    ++ absOps
+    ++ pmAdjust spec [CLoadLong absSlot] ++ [CStoreLong x2Slot]
+    ++ x1Ops ++ [CStoreLong x1Slot]
+    ++ b1Ops ++ [CStoreRef b1Slot]
+    ++ b2Ops ++ [CStoreRef b2Slot]
+    ++ biasOps ++ [CStoreRef biasSlot]
+    ++ otherOps ++ [CStoreRef otherSlot]
+    ++ accOps ++ [CStoreRef accSlot]
+    ++ modOps ++ [CStoreRef modSlot]
+    ++ [ CLoadRef 1, CLoadLong x1Slot, CLoadRef b1Slot
+       , CLoadLong x2Slot, CLoadRef b2Slot, CLoadRef biasSlot
+       , CLoadRef otherSlot, CLoadRef accSlot, CLoadRef modSlot ]
+    ++ infos
+    ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps"
+           "tryTwoProductsModWideMulAddOrNull"
+           ("(Lghcjvm/rts/Fiber;JLjava/lang/Object;J" ++ concat (replicate 5 "Ljava/lang/Object;")
+             ++ concat (replicate 3 "Lghcjvm/rts/Info;") ++ ")Lghcjvm/rts/Con;")
+       , CStoreRef outSlot, CLoadRef outSlot, CIfNull slow ]
+    ++ chargeIS ++ chargeIS
+    ++ escapeOps
+    ++ [CLabel slow] ++ fallback)
 
 
 -- | Resolve lexical variables before looking for linker-supplied values.

@@ -12006,35 +12006,45 @@ public final class BigNatOps {
       return null;
     }
     Con ca = unwrapEvaluatedCon(a);
-    Con cb = unwrapEvaluatedCon(b);
-    Con cc = unwrapEvaluatedCon(c);
     if (ca == null || ca.info != ipInfo || !(ca instanceof Con.R1 ra)
-        || !(ra.r0 instanceof ByteArray aBa)
-        || cb == null || cb.info != ipInfo || !(cb instanceof Con.R1 rb)
-        || !(rb.r0 instanceof ByteArray bBa)
-        || cc == null || cc.info == null) {
+        || !(ra.r0 instanceof ByteArray aBa)) {
       return null;
     }
     int aLen = aBa.length();
-    int bLen = bBa.length();
-    if (aLen == 0 || (aLen & 7) != 0 || bLen == 0 || (bLen & 7) != 0) {
+    if (aLen != 8 && aLen != 16) {
       return null;
     }
     int aEff = aLen >>> 3;
-    int bEff = bLen >>> 3;
-    if (aEff > 2 || bEff > 2) {
-      return null;
-    }
     long[] aw = wordsView(ca);
-    long[] bw = wordsView(cb);
     long a0 = limbOf(ca, aw, aEff, 0);
     long a1 = aEff > 1 ? limbOf(ca, aw, aEff, 1) : 0L;
+    if (aEff == 1 ? a0 >= 0L : a1 == 0L) {
+      return null;
+    }
+    return positiveWideMulAdd(f, a0, a1, b, c, isInfo, ipInfo, inInfo, 0L);
+  }
+
+  // The first operand is already a canonical positive IP. Keeping it in
+  // registers lets the producer pass on its uncommitted allocation charge.
+  // See Note [Fused two-products positive-mod wide mul-add].
+  private static Con positiveWideMulAdd(
+      Fiber f, long a0, long a1, Object b, Object c,
+      Info isInfo, Info ipInfo, Info inInfo, long priorCharge) {
+    Con cb = unwrapEvaluatedCon(b);
+    Con cc = unwrapEvaluatedCon(c);
+    if (cb == null || cb.info != ipInfo || !(cb instanceof Con.R1 rb)
+        || !(rb.r0 instanceof ByteArray bBa) || cc == null || cc.info == null) {
+      return null;
+    }
+    int bLen = bBa.length();
+    if (bLen != 8 && bLen != 16) {
+      return null;
+    }
+    int bEff = bLen >>> 3;
+    long[] bw = wordsView(cb);
     long b0 = limbOf(cb, bw, bEff, 0);
     long b1 = bEff > 1 ? limbOf(cb, bw, bEff, 1) : 0L;
-    // Canonical positive IP: a single limb is canonical exactly at or
-    // above 2^63 (unsigned limb negative as a signed long); a two-limb
-    // magnitude is canonical exactly with a non-zero top limb.
-    if ((aEff == 1 ? a0 >= 0L : a1 == 0L) || (bEff == 1 ? b0 >= 0L : b1 == 0L)) {
+    if (bEff == 1 ? b0 >= 0L : b1 == 0L) {
       return null;
     }
     long c0 = 0L;
@@ -12129,7 +12139,7 @@ public final class BigNatOps {
     } else {
       r = packTrimmed(null, 1, new long[] {r0, r1, r2, r3, r4}, 5, isInfo, ipInfo, inInfo);
     }
-    long totalCharge = regionChargeBytes(prodIs ? isInfo : ipInfo);
+    long totalCharge = priorCharge + regionChargeBytes(prodIs ? isInfo : ipInfo);
     if (cEff == 0) {
       if (prodIs) {
         totalCharge += regionChargeBytes(isInfo);
@@ -12141,6 +12151,70 @@ public final class BigNatOps {
       AllocationCharge.chargeAfterSuccess(f, totalCharge);
     }
     return r;
+  }
+
+  // See Note [Fused two-products positive-mod wide mul-add].
+  // Match the original transfer budget even on bounded-direct calls.
+  // The two IS box charges still use the constructor descriptor at the
+  // call site. No charge or debit may precede a possible decline.
+  public static Con tryTwoProductsModWideMulAddOrNull(
+      Fiber f, long x1, Object b1, long x2, Object b2, Object bias,
+      Object other, Object addend, Object modulus,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    // Enter producer and its join, four operations, remainder, enter
+    // consumer join, multiply, add. Leave fuel for the continuation.
+    final int cost = 2 + 4 + 1 + 1 + 2;
+    if (f.fuel <= cost || JvmDirectSupport.pureRecMustBail(f)) {
+      return null;
+    }
+    Con result = evalTwoProductsModWideMulAddOrNull(
+        f, x1, b1, x2, b2, bias, other, addend, modulus, isInfo, ipInfo, inInfo);
+    if (result != null) {
+      f.fuel -= cost;
+    }
+    return result;
+  }
+
+  // Note [Fused two-products positive-mod wide mul-add]
+  //
+  // For a positive wide result v of the signed 128-bit sum of products,
+  // and a settled positive m > v, floor mod is the identity. Forward
+  // both limbs to the ordinary wide multiply-add before packing v.
+  // Keep the logical allocation charge pending until the final pack.
+  // A single-word modulus can rebox even an unchanged dividend and
+  // charge 48 bytes, so leave that case to ordinary division. With a
+  // multi-word modulus the identity path returns v without a charge.
+  // Negative values, zero divisors and unevaluated operands all resume
+  // the original computation before any arithmetic charge or debit.
+  static Con evalTwoProductsModWideMulAddOrNull(
+      Fiber f, long x1, Object b1, long x2, Object b2, Object bias,
+      Object other, Object addend, Object modulus,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    if (modulus == null) {
+      return null;
+    }
+    return twoProducts(f, x1, b1, x2, b2, bias, isInfo, ipInfo, inInfo, modulus, other, addend);
+  }
+
+  private static boolean identityWideMod(long hi, long lo, Object modulus, Info ipInfo) {
+    if (hi < 0L || (hi == 0L && lo >= 0L)) {
+      return false;
+    }
+    Con cm = unwrapEvaluatedCon(modulus);
+    if (cm == null || cm.info != ipInfo || !(cm instanceof Con.R1 mr)
+        || !(mr.r0 instanceof ByteArray mBa)) {
+      return false;
+    }
+    int len = mBa.length();
+    if (len < 16 || (len & 7) != 0 || len > 1024 * Long.BYTES) {
+      return false;
+    }
+    int n = len >>> 3;
+    long[] words = wordsView(cm);
+    long top = limbOf(cm, words, n, n - 1);
+    // A canonical three-limb modulus exceeds every signed 128-bit sum.
+    return top != 0 && (n > 2 || Long.compareUnsigned(hi, top) < 0
+        || (hi == top && Long.compareUnsigned(lo, limbOf(cm, words, n, 0)) < 0));
   }
 
   /**
@@ -13574,6 +13648,14 @@ public final class BigNatOps {
   public static Con evalTwoProductsOrNull(
       Fiber f, long x1, Object b1, long x2, Object b2, Object bias,
       Info isInfo, Info ipInfo, Info inInfo) {
+    return twoProducts(f, x1, b1, x2, b2, bias, isInfo, ipInfo, inInfo, null, null, null);
+  }
+
+  // A null modulus selects the ordinary packing path. The fused entry
+  // rejects a null operand before calling this private helper.
+  private static Con twoProducts(
+      Fiber f, long x1, Object b1, long x2, Object b2, Object bias,
+      Info isInfo, Info ipInfo, Info inInfo, Object modulus, Object other, Object addend) {
     if (isInfo == null || ipInfo == null || inInfo == null
         || isInfo == ipInfo || isInfo == inInfo || ipInfo == inInfo
         || isInfo.tag != 1 || ipInfo.tag != 2 || inInfo.tag != 3) {
@@ -13663,6 +13745,13 @@ public final class BigNatOps {
     long totalCharge = mul1Charge + mul2Charge
         + regionAddCharge(hi2, lo2, p2Info, hi1, lo1, p1Info, sInfo, isInfo)
         + regionAddCharge(sHi, sLo, sInfo, biasHi, biasLo, biasInfo, rInfo, isInfo);
+    if (modulus != null) {
+      // See Note [Fused two-products positive-mod wide mul-add].
+      if (!identityWideMod(hi, lo, modulus, ipInfo)) {
+        return null;
+      }
+      return positiveWideMulAdd(f, lo, hi, other, addend, isInfo, ipInfo, inInfo, totalCharge);
+    }
     Con r;
     if (sHi == 0L && sLo == 0L && biasInfo != isInfo) {
       // Match doAddLimbsCon's zero-add alias, including the original
