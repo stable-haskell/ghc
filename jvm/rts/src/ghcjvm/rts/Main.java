@@ -1064,9 +1064,19 @@ public final class Main {
     // Wave 35C: the packaged path owns one central-directory scan; entry
     // metadata comes from the caller's view when it already holds one
     // (JarMain shares its scan instead of reopening the jar).
-    StartupTimings.Scope jarReadPhase = StartupTimings.begin("jar_read");
-    try (LazyJar lazy = LazyJar.scan(jarPath)) {
-      return runPackaged(lazy, jarPath, rootId, declaringModule, profile, args);
+    // As in JarMain, jar_read covers the scan only. The jar itself stays
+    // open for lazy entry reads during metadata parsing and linking.
+    try {
+      LazyJar lazy;
+      StartupTimings.Scope jarReadPhase = StartupTimings.begin("jar_read");
+      try {
+        lazy = LazyJar.scan(jarPath);
+      } finally {
+        jarReadPhase.close();
+      }
+      try (lazy) {
+        return runPackaged(lazy, jarPath, rootId, declaringModule, profile, args);
+      }
     } catch (IOException e) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
@@ -1075,8 +1085,6 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
-    } finally {
-      jarReadPhase.close();
     }
   }
 
