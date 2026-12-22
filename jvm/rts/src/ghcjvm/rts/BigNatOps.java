@@ -13339,6 +13339,196 @@ public final class BigNatOps {
     return true;
   }
 
+  // Note [Bounded sum-of-two-products Integer region]
+  //
+  // General bounded shape `(x1*b1 + x2*b2) + bias` with raw signed
+  // `x1`/`x2`, already-settled canonical `IS` multipliers `b1`/`b2`,
+  // and an already-settled canonical `IS` or one-limb `IP`/`IN`
+  // bias, evaluated in scalar locals with no intermediate magnitude
+  // array and no intermediate `Con`: the accumulator is a signed
+  // 128-bit `(hi, lo)` pair and each product is exact in 128 bits
+  // (`Math.multiplyHigh`). Operand identity is tested against the
+  // passed descriptors themselves (`info == isInfo` etc.) with the
+  // exact carrier (`W1` for `IS`, `R1` over an 8-byte `ByteArray`
+  // for one-limb `IP`/`IN`); a descriptor tag is never trusted to
+  // identify an operand, and a wide bias must be canonical
+  // (one limb with magnitude `>= 2^63` for `IP`, `> 2^63` for `IN`,
+  // exactly raw -- padded, ragged, zero, or `IS`-fitting wide
+  // carriers decline). Settled indirections unwrap through
+  // {@link #unwrapEvaluatedCon}; unevaluated or malformed operands
+  // decline. Every decline returns `null` before any effect: fuel,
+  // `f.r[]`, the direct ledger, scratch, and the allocation counter
+  // are untouched, and entry is never performed here. On a hit the
+  // result is the surviving wide bias or comes from a packer with a
+  // null fiber (their internal charges are suppressed), and the
+  // exact logical allocation total of the original
+  // `MUL MUL ADD ADD` sequence -- simulated from register shapes
+  // exactly as `IntegerFastOps.evalBinaryOrNull` charges it: an
+  // `IS`/`IS` small leg charges {@code chargeCon} bytes, an
+  // `IS`/`IS` overflow leg charges the fixed 48-byte wide pack,
+  // and a wide `ADD` leg charges its result constructor except on
+  // the wide-plus-zero alias legs, which charge nothing -- lands
+  // once through `AllocationCharge.chargeAfterSuccess`. The two
+  // dead `IS`-let box charges, the fuel gate/debits, and the
+  // bail poll are the caller's responsibility on a hit only.
+  // Pure structural bound, no operand-specific cases.
+  /**
+   * {@code (x1*b1 + x2*b2) + bias} for raw signed `x1`/`x2`, settled
+   * canonical `IS` `b1`/`b2`, and a settled canonical `IS` or
+   * one-limb `IP`/`IN` bias; {@code null} (fiber registers, fuel,
+   * direct ledger, scratch, and allocation counter untouched) on
+   * any identity, carrier, canonicality, laziness, or signed-128
+   * overflow doubt. See Note [Bounded sum-of-two-products Integer
+   * region].
+   */
+  public static Con evalTwoProductsOrNull(
+      Fiber f, long x1, Object b1, long x2, Object b2, Object bias,
+      Info isInfo, Info ipInfo, Info inInfo) {
+    if (isInfo == null || ipInfo == null || inInfo == null
+        || isInfo == ipInfo || isInfo == inInfo || ipInfo == inInfo
+        || isInfo.tag != 1 || ipInfo.tag != 2 || inInfo.tag != 3) {
+      return null;
+    }
+    Con cb1 = unwrapEvaluatedCon(b1);
+    if (cb1 == null || cb1.info != isInfo || !(cb1 instanceof Con.W1 w1)) {
+      return null;
+    }
+    Con cb2 = unwrapEvaluatedCon(b2);
+    if (cb2 == null || cb2.info != isInfo || !(cb2 instanceof Con.W1 w2)) {
+      return null;
+    }
+    Con cbias = unwrapEvaluatedCon(bias);
+    if (cbias == null || cbias.info == null) {
+      return null;
+    }
+    long biasHi;
+    long biasLo;
+    Info biasInfo;
+    if (cbias.info == isInfo) {
+      if (!(cbias instanceof Con.W1 bw)) {
+        return null;
+      }
+      biasLo = bw.w0;
+      biasHi = bw.w0 >> 63;
+      biasInfo = isInfo;
+    } else if (cbias.info == ipInfo || cbias.info == inInfo) {
+      if (!(cbias instanceof Con.R1 br) || !(br.r0 instanceof ByteArray ba)
+          || ba.length() != 8) {
+        return null;
+      }
+      long m = ba.readInt64(0);
+      if (cbias.info == ipInfo) {
+        if (m >= 0L) {
+          return null;
+        }
+        biasHi = 0L;
+        biasLo = m;
+      } else {
+        if (m >= 0L || m == Long.MIN_VALUE) {
+          return null;
+        }
+        biasLo = -m;
+        biasHi = -1L;
+      }
+      biasInfo = cbias.info;
+    } else {
+      return null;
+    }
+    long y1 = w1.w0;
+    long y2 = w2.w0;
+    long hi1 = Math.multiplyHigh(x1, y1);
+    long lo1 = x1 * y1;
+    long hi2 = Math.multiplyHigh(x2, y2);
+    long lo2 = x2 * y2;
+    long lo = lo1 + lo2;
+    long carry = Long.compareUnsigned(lo, lo1) < 0L ? 1L : 0L;
+    long hiPre = hi1 + hi2;
+    if (((hi1 ^ hiPre) & (hi2 ^ hiPre)) < 0L
+        || (carry != 0L && hiPre == Long.MAX_VALUE)) {
+      return null;
+    }
+    long hi = hiPre + carry;
+    long sHi = hi;
+    long sLo = lo;
+    // Signed-128 bias add, overflow checked before any pack/charge.
+    long nLo = lo + biasLo;
+    long nCarry = Long.compareUnsigned(nLo, lo) < 0L ? 1L : 0L;
+    long nHi = sHi + biasHi;
+    if (((sHi ^ nHi) & (biasHi ^ nHi)) < 0L
+        || (nCarry != 0L && nHi == Long.MAX_VALUE)) {
+      return null;
+    }
+    lo = nLo;
+    hi = nHi + nCarry;
+    // Exact sequential `MUL MUL ADD ADD` charge simulation from the
+    // register shapes (see the note above); landed once below.
+    long mul1Charge = hi1 == (lo1 >> 63)
+        ? regionChargeBytes(isInfo) : 48L;
+    long mul2Charge = hi2 == (lo2 >> 63)
+        ? regionChargeBytes(isInfo) : 48L;
+    Info p1Info = sumShapeInfo(hi1, lo1, isInfo, ipInfo, inInfo);
+    Info p2Info = sumShapeInfo(hi2, lo2, isInfo, ipInfo, inInfo);
+    Info sInfo = sumShapeInfo(sHi, sLo, isInfo, ipInfo, inInfo);
+    Info rInfo = sumShapeInfo(hi, lo, isInfo, ipInfo, inInfo);
+    long totalCharge = mul1Charge + mul2Charge
+        + regionAddCharge(hi2, lo2, p2Info, hi1, lo1, p1Info, sInfo, isInfo)
+        + regionAddCharge(sHi, sLo, sInfo, biasHi, biasLo, biasInfo, rInfo, isInfo);
+    Con r;
+    if (sHi == 0L && sLo == 0L && biasInfo != isInfo) {
+      // Match doAddLimbsCon's zero-add alias, including the original
+      // wide constructor and its backing. Earlier operations still pay.
+      r = cbias;
+    } else if ((hi == 0L && lo >= 0L) || (hi == -1L && lo < 0L)) {
+      r = boxIS(null, lo, isInfo);
+    } else if (hi >= 0L) {
+      r = packSignedLimbs(null, 1,
+          hi == 0L ? new long[] {lo} : new long[] {lo, hi}, isInfo, ipInfo, inInfo);
+    } else {
+      long mLo = -lo;
+      long mHi = lo == 0L ? -hi : ~hi;
+      r = packSignedLimbs(null, -1,
+          mHi == 0L ? new long[] {mLo} : new long[] {mLo, mHi},
+          isInfo, ipInfo, inInfo);
+    }
+    if (f != null && totalCharge != 0L) {
+      AllocationCharge.chargeAfterSuccess(f, totalCharge);
+    }
+    return r;
+  }
+
+  /** Bytes {@code chargeCon} would debit for {@code info} (0 on the bare-descriptor lane). */
+  private static long regionChargeBytes(Info info) {
+    return info == null || !info.hasSemanticFieldReps() ? 0L : info.chargeBytes;
+  }
+
+  /**
+   * Exact `evalBinaryOrNull(ADD)` logical charge for two canonical
+   * register operands: the `IS`/`IS` small leg (chargeCon bytes, or
+   * the fixed 48-byte wide pack on signed overflow), else the wide
+   * leg (result-constructor bytes, or nothing on a zero alias).
+   * The `IS` operands' signed values ride in their `lo` limbs.
+   */
+  private static long regionAddCharge(long aHi, long aLo, Info aInfo,
+      long bHi, long bLo, Info bInfo, Info resultInfo, Info isInfo) {
+    if (aInfo == isInfo && bInfo == isInfo) {
+      long s = aLo + bLo;
+      return ((aLo ^ s) & (bLo ^ s)) < 0L ? 48L : regionChargeBytes(isInfo);
+    }
+    if ((aHi == 0L && aLo == 0L) || (bHi == 0L && bLo == 0L)) {
+      return 0L;
+    }
+    return regionChargeBytes(resultInfo);
+  }
+
+  /** `Info` a canonical `Integer` with signed-128 value `(hi, lo)` packs into. */
+  private static Info sumShapeInfo(long hi, long lo,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if ((hi == 0L && lo >= 0L) || (hi == -1L && lo < 0L)) {
+      return infoIS;
+    }
+    return (hi > 0L || (hi == 0L && lo != 0L)) ? infoIP : infoIN;
+  }
+
   /**
    * {@code integerQuot} (truncation toward zero); {@code false} on divisor 0.
    * W9-1 magnitude shortcut between the small leg and the

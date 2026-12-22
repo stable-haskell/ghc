@@ -76,7 +76,7 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
-import Control.Monad (when)
+import Control.Monad (guard, when)
 import qualified Control.Monad as Monad (guard)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
@@ -15395,6 +15395,7 @@ tryRecursiveJoin ctx noEsc env envR binder rhs cb body res =
 
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False _ [binding] body res
+  | Just emit <- twoProductsLet ctx env binding body res = emit
   | Just emit <- scalarChainLet ctx env binding body res = emit
   | Just emit <- scalarMulLet ctx env binding body res = emit
 lowerLetTail ctx env False noEsc binds body res = do
@@ -29183,6 +29184,152 @@ scalarChainLet ctx env (MstgBind b (MConRhs _ con [MVarArg x] _)) body res
       MMakeHaskellWeak _ _ _ -> False
       MChargeBytes _ _ -> False
 scalarChainLet _ _ _ _ _ = Nothing
+
+-- Note [Two-product Integer region without intermediate boxes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Consider two strict IS boxes, each used once in a saturated
+-- integerMul, followed by adding the products and a final addend:
+--
+-- > let t1 = IS x1 in
+-- > case integerMul t1 b1 of p1 ->
+-- >   let t2 = IS x2 in
+-- >   case integerMul t2 b2 of p2 ->
+-- >     case integerAdd p1 p2 of s -> integerAdd s bias
+--
+-- All three cases must be single default arms. We also admit a total
+-- Int# operation defining x2 between the products. Plain lexical word
+-- loads and wrapping JVM arithmetic can be replayed on a miss. Reference
+-- loads satisfy the same non-allocating proof as the Integer pair trial.
+-- The RTS only peeks at settled values. It checks the exact descriptors
+-- and carriers and declines before charging on signed 128-bit overflow.
+--
+-- The tail application closes the region. Distinct locals and exact
+-- uses prove that no intermediate escapes into a closure or continuation.
+-- We can therefore reserve four fuel debits before the bounded trial
+-- and deliver its single result without any intermediate case frame.
+-- The RTS charges the arithmetic on success. This caller charges both
+-- elided IS boxes and commits the four debits. A miss reconstructs and
+-- charges just the first IS and resumes the original body, which still
+-- contains the second let. See Note [Scalar IS elimination].
+
+-- | Extract the second box, optionally preceded by a total Int# case.
+-- The instruction builder is applied to one plain word load. Keep the
+-- optional case binder in the freshness check even though it disappears.
+secondProductWord :: MstgExpr
+                  -> Maybe (MstgIdent, [COp] -> [COp], [MstgIdent], MstgBind, MstgExpr)
+secondProductWord (MLet False [b@(MstgBind _ (MConRhs _ _ [MVarArg v] Nothing))] arm) =
+  Just (v, id, [], b, arm)
+secondProductWord
+    (MCase (MOp (MPrimOp op) args [MstgRep "int"] Nothing) wb
+      (MPrimAlt (MstgRep "int"))
+      [MstgAlt MDefaultAlt []
+        (MLet False [b@(MstgBind _ (MConRhs _ _ [MVarArg v] Nothing))] arm)])
+  | binderReps wb == [MstgRep "int"]
+  , v == binderIdent wb = do
+      (x, emit) <- operation op args
+      pure (x, emit, [v], b, arm)
+  where
+    operation "negateInt#" [MVarArg x] = Just (x, (++ [CLNeg]))
+    operation name [MVarArg x, MLitArg lit] = binary name x lit False
+    operation name [MLitArg lit, MVarArg x] = binary name x lit True
+    operation _ _ = Nothing
+    binary name x (NumberLit "int" raw) reverseArgs = do
+      instr <- lookup name [("+#", CLAdd), ("-#", CLSub)]
+      n <- either (const Nothing) Just (wordLitValue "int" raw)
+      pure (x, \load -> if reverseArgs then CPushLong n : load ++ [instr]
+                                        else load ++ [CPushLong n, instr])
+    binary _ _ _ _ = Nothing
+secondProductWord _ = Nothing
+
+-- | See Note [Two-product Integer region without intermediate boxes].
+twoProductsLet :: MCtx -> LEnv -> MstgBind -> MstgExpr -> ResShape
+               -> Maybe (GenM [COp])
+twoProductsLet ctx env first body ResR = do
+  (box1, x1) <- isBox first
+  (mul1, args1, p1, afterFirst) <- strictCall body
+  (b1, _) <- scalarChainOperand box1 args1
+  (x2, adjust, wordBinders, second, rest) <- secondProductWord afterFirst
+  (box2, _) <- isBox second
+  (mul2, args2, p2, afterSecond) <- strictCall rest
+  (b2, _) <- scalarChainOperand box2 args2
+  (add, sumArgs, total, MApp finish finalArgs) <- strictCall afterSecond
+  (other, _) <- scalarChainOperand p1 sumArgs
+  guard (other == p2)
+  (bias, _) <- scalarChainOperand total finalArgs
+  let bound = box1 : box2 : p1 : p2 : total : wordBinders
+      names = map locKey (bound ++ [x1, x2, b1, b2, bias])
+  guard (all isLocalIdent bound && Set.size (Set.fromList names) == length names)
+  guard (all ((`notElem` names) . locKey) [mul1, mul2, add, finish])
+  guard (all plainInt [x1, x2] && all speculativeRef [b1, b2, bias])
+  -- The same module's exact constructor indices apply to all four calls.
+  (2, isIx1, ipIx1, inIx1, _, _) <- integerFastPlan ctx env mul1 args1 ResR
+  (2, _, _, _, _, _) <- integerFastPlan ctx env mul2 args2 ResR
+  (0, _, _, _, _, _) <- integerFastPlan ctx env add sumArgs ResR
+  (0, _, _, _, _, _) <- integerFastPlan ctx env finish finalArgs ResR
+  pure $ do
+    x1Ops <- lowerWArg ctx env (MVarArg x1)
+    x2Ops <- adjust <$> lowerWArg ctx env (MVarArg x2)
+    x1Slot <- freshSlot SLong
+    x2Slot <- freshSlot SLong
+    b1Slot <- freshSlot SRef
+    b2Slot <- freshSlot SRef
+    biasSlot <- freshSlot SRef
+    outSlot <- freshSlot SRef
+    boxed <- freshSlot SRef
+    slow <- freshLabel "twoprodSlow"
+    b1Ops <- lowerRArg ctx env (MVarArg b1)
+    b2Ops <- lowerRArg ctx env (MVarArg b2)
+    biasOps <- lowerRArg ctx env (MVarArg bias)
+    fallback <- lowerTail ctx (extendEnv [(box1, LRJava boxed)] env)
+                  body ResR
+    let isInfo = loadCons ctx isIx1
+        chargeIS =
+          [ CLoadRef 1 ] ++ isInfo
+          ++ [ CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+             , CInvokeStatic "ghcjvm/rts/AllocationCharge"
+                 "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" ]
+        gate4 =
+          [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "fuel" "J"
+          , CPushLong 3, CLCmp, CIfLe slow ] ++ pureRecPoll slow
+    pure (x1Ops ++ [CStoreLong x1Slot]
+      ++ x2Ops ++ [CStoreLong x2Slot]
+      ++ b1Ops ++ [CStoreRef b1Slot]
+      ++ b2Ops ++ [CStoreRef b2Slot]
+      ++ biasOps ++ [CStoreRef biasSlot]
+      ++ gate4
+      ++ [ CLoadRef 1, CLoadLong x1Slot, CLoadRef b1Slot
+         , CLoadLong x2Slot, CLoadRef b2Slot, CLoadRef biasSlot ]
+      ++ loadCons ctx isIx1 ++ loadCons ctx ipIx1 ++ loadCons ctx inIx1
+      ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps" "evalTwoProductsOrNull"
+             "(Lghcjvm/rts/Fiber;JLjava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Lghcjvm/rts/Con;"
+         , CStoreRef outSlot, CLoadRef outSlot, CIfNull slow ]
+      ++ concat (replicate 4 integerTrialHit)
+      ++ chargeIS ++ chargeIS
+      ++ deliverR [CLoadRef outSlot]
+      ++ [CLabel slow, CNew "ghcjvm/rts/Con$W1", CDup] ++ isInfo
+      ++ [ CLoadLong x1Slot
+         , CInvokeSpecial "ghcjvm/rts/Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V"
+         , CStoreRef boxed ]
+      ++ chargeIS
+      ++ fallback)
+  where
+    isBox (MstgBind b (MConRhs _ con [MVarArg x] Nothing))
+      | con == showIsIdent, binderReps b == [MstgRep "lifted"] = Just (binderIdent b, x)
+    isBox _ = Nothing
+    strictCall (MCase (MApp fun args) b ty [MstgAlt MDefaultAlt [] arm])
+      | ty == MAlgAlt integerType
+      , binderReps b == [MstgRep "lifted"] = Just (fun, args, binderIdent b, arm)
+    strictCall _ = Nothing
+    integerType = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Bignum.Integer") "t" "Integer" Nothing Nothing
+    plainInt v = lookup (locKey v) (leFormalReps env) == Just "int"
+      && case lookup (locKey v) (leLocs env) of
+        Just (LWParam _) -> True
+        Just (LWField _ _) -> True
+        _ -> False
+    speculativeRef v = pairSpeculativeOk ctx env (MVarArg v)
+      && maybe True (== "lifted") (lookup (locKey v) (leFormalReps env))
+twoProductsLet _ _ _ _ _ = Nothing
 
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTailGeneral :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
