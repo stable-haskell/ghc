@@ -9203,10 +9203,10 @@ freeVars expr = go Set.empty expr []
 -- ('ResW'\/'ResTuple') ride a boxed scrutinee unchanged; illegal lane
 -- combinations still refuse inside 'lowerTail'.
 --
--- Any other scrutinee shape (nested case, let, tick, application,
--- ...) goes through 'forceScrutinee': install a return continuation,
--- lower the scrutinee at 'ResR' into it, then force its result to
--- WHNF in a second continuation before dispatch. Shapes 'lowerTail'
+-- Other scrutinees (nested case, let, tick, application, ...)
+-- run at 'ResR'. For a lifted binder a single continuation receives
+-- and demands the result before dispatch. See Note [One return frame
+-- for lifted scrutinees]. Shapes 'lowerTail'
 -- cannot deliver as a reference (word primops, multi-result bodies,
 -- primitive cases) refuse there, fail-closed.
 --
@@ -9310,11 +9310,7 @@ lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
       vSlot <- freshSlot SRef
       armOps <- lowerTail ctx (extendEnvBinders [(binder, LRJava vSlot)] envA) body res
       GenM (\st -> Right (takeR0Store vSlot ++ armOps, st))
-    -- Two-continuation force: lower the scrutinee at 'ResR' into a
-    -- return continuation, store its result, force that to WHNF into
-    -- a second continuation, then run the forced-value generator.
-    -- Always resume from restored locals. A second suspension must
-    -- save the new slots, not aliases of the original worker arguments.
+    -- See Note [One return frame for lifted scrutinees].
     unboxedArm (MstgAlt _ _ (MLit (NumberLit _ _))) = True
     unboxedArm (MstgAlt _ _ (MLit (CharLit _))) = True
     unboxedArm _ = False
@@ -9325,11 +9321,14 @@ lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
         MCase _ _ _ arms | any unboxedArm arms ->
           refuseGen "word-valued nested scrutinee in reference case"
         _ -> pure ()
-      (prelude, _) <- nonTailPrelude ctx ResR "caseR" env liveIn $ \envR -> do
-        sSlot <- freshSlot SRef
-        (cont, _) <- continuationPrelude ctx DemandWHNF "caseA" envR liveIn contGen
-        forceOps <- forceEnter sSlot
-        pure (takeR0Store sSlot ++ cont ++ forceOps)
+      (prelude, _) <- case map repSpelling (binderReps binder) of
+        ["lifted"] ->
+          continuationPrelude ctx DemandLifted "caseA" env liveIn contGen
+        _ -> nonTailPrelude ctx ResR "caseR" env liveIn $ \envR -> do
+          sSlot <- freshSlot SRef
+          (cont, _) <- continuationPrelude ctx DemandWHNF "caseA" envR liveIn contGen
+          forceOps <- forceEnter sSlot
+          pure (takeR0Store sSlot ++ cont ++ forceOps)
       transfer <- refTransfer
       pure (prelude ++ transfer)
 
@@ -12508,7 +12507,20 @@ nonTailPrelude ctx incoming = continuationPrelude ctx (Receive incoming)
 -- the frame and its saved environment intact while the dispatcher enters
 -- each new thunk. Only consume them once, when the value arrives. A plain
 -- return, in particular an IO tuple with a lifted field, stays lazy.
-data ReturnDemand = Receive ResShape | DemandWHNF
+--
+-- Note [One return frame for lifted scrutinees]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A non-tail call in a lifted case used to restore the saved locals
+-- on return, save them again in a WHNF frame, and re-enter even an
+-- already returned constructor. Both frames have the same live set
+-- and the same single reference result. Install just the latter frame
+-- before the call. As in Dispatcher.runEnterArm, only Con and Pap are
+-- ready. Every other return (including ApStack, or a malformed value)
+-- goes through ENTER with r[0] and the saved environment intact.
+-- A thunk returning a thunk will thus be entered again before the
+-- frame is consumed. Do not apply this check to unlifted references,
+-- whose legitimate carriers can be neither Con nor Pap.
+data ReturnDemand = Receive ResShape | DemandWHNF | DemandLifted
 
 continuationPrelude :: MCtx -> ReturnDemand -> String -> LEnv
                     -> Maybe (Set.Set LocKey) -> (LEnv -> GenM [COp])
@@ -12517,6 +12529,7 @@ continuationPrelude ctx demand name env liveIn gen = do
   let incoming = case demand of
         Receive shape -> shape
         DemandWHNF -> ResR
+        DemandLifted -> ResR
       -- See Note [Continuation saves respect continuation liveness]:
       -- 'Just' keys are the continuation bodies' provably-live set,
       -- closed over location dependencies; 'Nothing' (uncertain)
@@ -12541,6 +12554,13 @@ continuationPrelude ctx demand name env liveIn gen = do
     -- See Note [Demand a value before popping the case frame].
     demandOps <- case demand of
       Receive _ -> pure []
+      DemandLifted -> do
+        ready <- freshLabel "lifted"
+        let result = [CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+                     , CPushInt 0, CALoadR]
+        pure (result ++ [CInstanceOf "ghcjvm/rts/Con", CIfNe ready]
+          ++ result ++ [CInstanceOf "ghcjvm/rts/Pap", CIfNe ready
+                       , CPushInt 1, CIReturn, CLabel ready])
       DemandWHNF -> do
         ready <- freshLabel "whnf"
         pure [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
