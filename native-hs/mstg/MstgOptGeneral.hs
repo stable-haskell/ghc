@@ -132,6 +132,7 @@ module MstgOptGeneral
   , countArithSites
   , floatOutInvariant
   , countFloatOutSites
+  , prepareJvmArchiveModule
   , pruneDeadAlts
   , countDeadArmSites
   , floatOutDeadArm
@@ -8759,9 +8760,16 @@ sjFloatIn (_, bid, ops) bind body _boundBody = case body of
 --
 -- Soundness gates (every violation leaves the binding in place):
 --
--- * The target is a single-binding 'MLet' over a closure (join points
---   in 'MLetNoEscape' never float: their jumped-to discipline is
---   position-sensitive, see Note [Nullary Join Splicing]).
+-- * The target is a single-binding 'MLet' over a genuine function
+--   closure: update flag @"reentrant"@ with at least one parameter
+--   (a void parameter counts). Nullary closures are thunks, and
+--   @"updatable"@, @"single-entry"@ and @"jumped-to"@ closures may
+--   carry single-entry\/update-in-place or join-point semantics:
+--   hoisting any of those above a loop head would change sharing
+--   and the execution count of potentially stateful work, so they
+--   never float (join points in 'MLetNoEscape' likewise never float:
+--   their jumped-to discipline is position-sensitive, see
+--   Note [Nullary Join Splicing]).
 -- * The closure binder itself is not forbidden (not rebound on the
 --   peel path or by the loop head), and a non-recursive closure never
 --   self-references.
@@ -8809,6 +8817,14 @@ countFloatOutSites mm
       where
         (m2, k2) = foModule m
 
+-- | Keep the serialized MSTG unchanged. Fusion creates a local recursive
+-- function. Float invariant functions while captures are still local,
+-- then lift on every production archive path. See Note [Counted Iterate Fusion]
+-- and Note [Invariant Lambda Float-Out].
+prepareJvmArchiveModule :: MstgModule -> MstgModule
+prepareJvmArchiveModule =
+  lambdaLift . floatOutInvariant . fuseCountedIterate
+
 -- | Candidate hoist: @(recursive flag, floated binding, body without
 -- the target let)@.
 type FoCand = (Bool, MstgBind, MstgExpr)
@@ -8846,9 +8862,11 @@ tryFloatFrom forb expr = case expr of
     bindBinder (MstgBind binder _) = binder
 
 -- | The floatability check for one candidate binding (see Note).
+-- Only a genuine reentrant function (non-nullary; a void parameter
+-- counts) may float: every other closure form is refused here.
 foEligible :: Set.Set MstgIdent -> Bool -> MstgBind -> Bool
 foEligible forb rec (MstgBind binder rhs) = case rhs of
-  MClosure _ _ free args cbody _ _ ->
+  MClosure "reentrant" _ free args@(_ : _) cbody _ _ ->
     let bid = binderIdent binder
         rawFrees = freeVarsExprSet cbody `Set.difference` Set.fromList (map binderIdent args)
         frees = Set.filter isLocalIdent (rawFrees `Set.difference` Set.singleton bid)

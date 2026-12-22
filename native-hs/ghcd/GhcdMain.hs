@@ -276,7 +276,7 @@ import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import MstgDriverPipeline (knownPassNames, parseOptMstg)
-import MstgOptGeneral (fuseCountedIterate, lambdaLift)
+import MstgOptGeneral (prepareJvmArchiveModule)
 import MstgLibraryTargets (compileLibraryTargets)
 import MstgAst (MstgBind (..), MstgDataCon (..), MstgExternal (..),
                 MstgIdent, MstgItem (..), MstgModule, MstgTyCon (..), TargetProfile,
@@ -4525,12 +4525,6 @@ compileForAbi RtsAbiProduction = \opts modules ->
       assertNoBridgeRt (prodClasses prog)
       _ <- verifyProductionAbiClasses [productionHostClass mm] (prodClasses prog)
       productionJar prog
-
--- | Keep the serialized MSTG unchanged. The lazy producer rewrite
--- creates a local recursive function, so it must precede lifting on
--- every production archive path. See Note [Counted Iterate Fusion].
-prepareJvmArchiveModule :: MstgModule -> MstgModule
-prepareJvmArchiveModule = lambdaLift . fuseCountedIterate
 
 -- | Whole modules have no host launcher. Check every guest before
 -- making any output available, including in multi-target builds.
