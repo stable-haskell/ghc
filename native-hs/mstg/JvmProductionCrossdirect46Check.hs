@@ -9,7 +9,7 @@
 -- bounded-tail guards as the same-block backedge, and on a
 -- @Fiber.tryEnterBoundedTail()Z@ grant invokes the callee's
 -- @$direct@ worker in-process, refunds the budget with
--- @Fiber.leaveBoundedTail()V@, and returns the callee status
+-- @Fiber.leaveBoundedTail()V@ unless the fiber parked, and returns the callee status
 -- verbatim.  Every decline branches to the ordinary bounce whose
 -- single fuel debit is the only debit on that path.  Java nesting
 -- is bounded by the capability tail budget (re-armed by the
@@ -294,6 +294,36 @@ invokePos :: Bytes -> [Int] -> Int -> [Int]
 invokePos code idxs opcode =
   [ i | i <- [0 .. length code - 3]
       , byteAt code i == Just opcode, maybe False (`elem` idxs) (u2At code (i + 1)) ]
+-- Check the status local and both branch targets in the emitted
+-- caller. The BLOCK branch must jump over the receiver load as well
+-- as the refund, and both exits must return the original status.
+-- See Note [Bounded-tail return on BLOCK].
+blockSafe :: Bytes -> Int -> Int -> Bool
+blockSafe code direct leave = case local 0x36 0x3B (direct + 3) of
+  Nothing -> False
+  Just (slot, p) -> case local 0x15 0x1A p of
+    Just (loaded, q)
+      | loaded == slot, byteAt code q == Just 0x06
+      , byteAt code (q + 1) == Just 0x9F
+      , Just delta <- u2At code (q + 2)
+      , byteAt code (q + 4) == Just 0x2B
+      , q + 5 == leave
+      , Just end <- returns slot (leave + 3)
+      , end == q + 1 + delta
+      , Just _ <- returns slot end -> True
+    _ -> False
+  where
+    local op short pos = case byteAt code pos of
+      Just b | b == op, Just n <- byteAt code (pos + 1) -> Just (n, pos + 2)
+             | b >= short && b < short + 4 -> Just (b - short, pos + 1)
+             | b == 0xC4, byteAt code (pos + 1) == Just op
+             , Just n <- u2At code (pos + 2) -> Just (n, pos + 4)
+      _ -> Nothing
+    returns slot pos = case local 0x15 0x1A pos of
+      Just (loaded, end) | loaded == slot && byteAt code end == Just 0xAC ->
+        Just (end + 1)
+      _ -> Nothing
+
 -- Caller-link shape in one method code array: a $direct worker
 -- invokevirtual strictly between the bounded-tail grant and the
 -- leave release, and exactly one fuel debit (getfield/dup..
@@ -325,6 +355,7 @@ linkedMethod (Right prog) = any okClass (prodClasses prog)
                        , maybe False (`elem` fuels) (u2At code (i + 1)) ]
       in case (g, d, l) of
            (gi : _, di : _, li : _) -> gi < di && di < li && length debits == 1
+             && blockSafe code di li
            _ -> False
 linkedMethod (Left _) = False
 
@@ -340,6 +371,13 @@ main = do
       wordTopMod = runTops [calleeWBind, callerWBind]
       underMod = runTops [calleeBind, callerUnderBind]
       badShapeMod = runTops [calleeBind, callerBadShapeBind]
+  -- A release with no guard, an inverted branch, a branch into the
+  -- release, and a return of another slot must all fail the check.
+  let arm op off reg = blockSafe
+        [0xB6, 0, 1, 0x3D, 0x1C, 0x06, op, 0, off, 0x2B,
+         0xB6, 0, 2, 0x1C, 0xAC, reg, 0xAC] 0 10
+  check "+block-return-same-slot" (arm 0x9F 9 0x1C)
+  check "-bad-block-return" (not (or [arm 0xA0 9 0x1C, arm 0x9F 3 0x1C, arm 0x9F 9 0x1D]))
   check "R-cross-top-direct-link" (hasLink crossMod && linkedMethod crossMod)
   check "+local-worker-direct-link" (hasLink localMod && linkedMethod localMod)
   check "-word-only-top-keeps-bounce" (noLink wordTopMod)

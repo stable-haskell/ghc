@@ -32627,10 +32627,14 @@ lowerCallTail ctx env callee args res = do
     -- dispatcher visits -- INV-STACK-001\/004: the explicit
     -- Haskell stack, never the Java stack, owns unbounded
     -- recursion) invoke the callee worker with @this@, the fiber
-    -- and the snapshot lanes, stash its status, refund the budget
-    -- with @Fiber.leaveBoundedTail()@ (fuel stays debited, so
-    -- yield\/preemption cadence is preserved), and return the
-    -- callee status verbatim: CONTINUE leaves @f.next@ exactly
+    -- and the snapshot lanes, stash its status, and return it
+    -- through the shared 'boundedTailReturnOps' (See Note
+    -- [Bounded-tail return on BLOCK]): every non-BLOCK status
+    -- refunds the budget with @Fiber.leaveBoundedTail()@ (fuel
+    -- stays debited, so yield\/preemption cadence is preserved)
+    -- and returns verbatim, while BLOCK returns at once with no
+    -- fiber access (the callee parked and unmounted it).
+    -- CONTINUE leaves @f.next@ exactly
     -- as the callee installed it, RETURN\/ENTER\/RAISE reach the
     -- dispatcher arms exactly as if the callee had returned
     -- directly, because on the bounce path those same statuses
@@ -32657,6 +32661,7 @@ lowerCallTail ctx env callee args res = do
       rTemps <- mapM (\_ -> freshSlot SRef) rops
       stSlot <- freshSlot SInt
       lBail <- freshLabel "xbail"
+      lBlock <- freshLabel "btblock"
       let snap = concat [ops ++ [CStoreLong t] | (ops, t) <- zip wops wTemps]
               ++ concat [ops ++ [CStoreRef t] | (ops, t) <- zip rops rTemps]
           paramW = [[CLoadLong t] | t <- wTemps]
@@ -32668,11 +32673,9 @@ lowerCallTail ctx env callee args res = do
         ++ concat paramW ++ concat paramR
         ++ [ CInvokeVirtual (mcOwner ctx) (workerName lab)
                (directDesc nwC (length rops))
-           , CStoreInt stSlot
-           , CLoadRef 1
-           , CInvokeVirtual "ghcjvm/rts/Fiber" "leaveBoundedTail" "()V"
-           , CLoadInt stSlot, CIReturn
-           , CLabel lBail ]
+           , CStoreInt stSlot ]
+        ++ boundedTailReturnOps stSlot lBlock
+        ++ [ CLabel lBail ]
         ++ bail)
     -- Note [Continuation direct tail links]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -33258,6 +33261,22 @@ tailGuardOps lBail =
   ++ [ CLoadRef 1
      , CInvokeVirtual "ghcjvm/rts/Fiber" "tryEnterBoundedTail" "()Z"
      , CIfEq lBail ]
+
+-- Note [Bounded-tail return on BLOCK]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Fiber.parkImpl unmounts the fiber before returning Abi.BLOCK (3).
+-- Under WE-1 the parking carrier may no longer access that fiber.
+-- Even leaveBoundedTail reads its fields to find the capability.
+-- Return BLOCK using only the saved status local. Dispatcher.run
+-- re-arms the budget before the next code.run excursion. Other
+-- statuses refund the tail slot as before, leaving fuel debited.
+boundedTailReturnOps :: Int -> String -> [COp]
+boundedTailReturnOps stSlot lBlock =
+  [ CLoadInt stSlot, CPushInt 3, CIfCmpEq lBlock
+  , CLoadRef 1
+  , CInvokeVirtual "ghcjvm/rts/Fiber" "leaveBoundedTail" "()V"
+  , CLoadInt stSlot, CIReturn
+  , CLabel lBlock, CLoadInt stSlot, CIReturn ]
 
 -- | Instance @$direct@ worker name and descriptor for a label.
 workerName :: Int -> String
