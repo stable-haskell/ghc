@@ -20,10 +20,10 @@
 --   deterministically refused (no rewrite, identical IR).
 module Main (main) where
 
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, sort)
 import MstgAst
 import MstgEval (EvalValue (..), evalModule, evalModuleCount)
-import MstgLint (lintModule)
+import MstgLint (LintError (..), lintModule)
 import MstgOptGeneral
 import System.Exit (exitFailure, exitSuccess)
 
@@ -94,6 +94,21 @@ topIdentsOf mm =
 sibOf :: MstgIdent -> String -> MstgIdent
 sibOf fun suffix =
   MstgIdent (miUnit fun) (miModule fun) (miNamespace fun) (miName fun ++ suffix) (miParent fun) Nothing
+
+-- | Top-level group shapes @(recursive, binder identities)@ in order.
+groupShapes :: MstgModule -> [(Bool, [MstgIdent])]
+groupShapes mm =
+  [ (rec, [binderIdent binder | MstgBind binder _ <- binds])
+  | MBindGroup rec binds <- mstgItems mm
+  ]
+
+-- | Every nonrecursive group holds exactly one binding (the
+-- 'MstgLint.lintGroup' contract clones must not violate).
+nonrecSingletonOk :: MstgModule -> Bool
+nonrecSingletonOk mm = all ok (groupShapes mm)
+  where
+    ok (False, binds) = length binds == 1
+    ok (True, _) = True
 
 grinTexts :: MstgModule -> [String]
 grinTexts mm = [text | (key, text) <- mstgAdvisory mm, key == "grin-eval-devirt"]
@@ -254,6 +269,11 @@ t2Ident = g "w41t2"
 t3Ident = g "w41t3"
 t4Ident = g "w41t4"
 
+-- Force counts below follow 'MstgEval.forceAddr': forcing a global
+-- thunk bumps the counter (the nullary entry itself is evaluated
+-- directly, uncounted). So P1 forces @t1@ once (1), P2 forces the
+-- alias @u2@ and then @t1@ (2), and P3 forces @w3@ and then the
+-- selected @t1@ (2); the t-fields are literals, never thunks.
 conThunk :: MstgIdent -> Integer -> Integer -> MstgBind
 conThunk ident x y =
   MstgBind (MstgBinder ident [liftedR] (Just False)) (MThunk (MCon pairC [litInt x, litInt y]))
@@ -306,7 +326,12 @@ p3Module =
         [ MstgBind
             (MstgBinder w3Ident [liftedR] (Just False))
             ( MThunk
-                ( MCase (MLit (NumberLit "int" "5")) (intB "s" 0) (MPrimAlt intR)
+                -- Distinct identity, not @"s" 0@: the entry case below
+                -- declares @s@0@ lifted, and 'MstgLint' rep-drift is
+                -- module-wide by identity, so reusing @s@0@ with @int@
+                -- reps here made the whole module malformed (and the
+                -- GRIN pass bail unchanged) before any fact was emitted.
+                ( MCase (MLit (NumberLit "int" "5")) (intB "w41w3s" 0) (MPrimAlt intR)
                     [ MstgAlt (MLitAlt (NumberLit "int" "5")) [] (MVar t1Ident)
                     , MstgAlt MDefaultAlt [] (MVar t2Ident)
                     ]
@@ -337,7 +362,11 @@ n1Module =
         [ MstgBind
             (MstgBinder u4Ident [liftedR] (Just False))
             ( MThunk
-                ( MCase (MLit (NumberLit "int" "0")) (intB "s" 0) (MPrimAlt intR)
+                -- Distinct identity, not @"s" 0@ (see 'p3Module'):
+                -- @s@0@ is declared lifted at the entry case, so an
+                -- @int@ declaration here is module-wide rep drift and
+                -- the fixture is lint-refused before evaluation.
+                ( MCase (MLit (NumberLit "int" "0")) (intB "w41u4s" 0) (MPrimAlt intR)
                     [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MVar t1Ident)
                     , MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MVar t2Ident)
                     , MstgAlt (MLitAlt (NumberLit "int" "2")) [] (MVar t3Ident)
@@ -520,11 +549,104 @@ n5Module =
 n5Entry :: MstgIdent
 n5Entry = g "w41n5"
 
+-- Regression R3 (demand81): three producers cloned in one module.
+--
+-- The real @rb-tree-map@ capture gained three @$cpr@ siblings; the
+-- pass emitted them as one @MBindGroup False [s1, s2, s3]@, which
+-- 'MstgLint' refuses ("nonrecursive group must have exactly one
+-- binding"). Each entry arm is lazy (returns the second field), so
+-- every site deterministically takes the @$cpr@ path. Single-producer
+-- modules above could not expose this: one sibling satisfies the
+-- singleton rule by accident.
+
+multiAIdent, multiBIdent, multiCIdent :: MstgIdent
+multiAIdent = g "w41multiA"
+multiBIdent = g "w41multiB"
+multiCIdent = g "w41multiC"
+
+multiProdBind :: MstgIdent -> MstgBind
+multiProdBind ident =
+  MstgBind
+    (MstgBinder ident [liftedR] (Just False))
+    ( MClosure "reentrant" "current" [] [liftedB "x" 0, liftedB "y" 1]
+        (MCon pairC [MVarArg (l "x" 0), MVarArg (l "y" 1)])
+        Nothing
+        Nothing
+    )
+
+multiEntryBind :: MstgBind
+multiEntryBind =
+  closure0 (g "w41multi")
+    ( MCase (MApp multiAIdent [litInt 1, litInt 2]) (liftedB "ms0" 0) (MAlgAlt pairT)
+        [ MstgAlt (MDataAlt pairC) [liftedB "ma" 1, liftedB "mb" 2]
+            ( MCase (MApp multiBIdent [litInt 10, litInt 20]) (liftedB "ms1" 3) (MAlgAlt pairT)
+                [ MstgAlt (MDataAlt pairC) [liftedB "mc" 4, liftedB "md" 5]
+                    ( MCase (MApp multiCIdent [litInt 100, litInt 200]) (liftedB "ms2" 6) (MAlgAlt pairT)
+                        [MstgAlt (MDataAlt pairC) [liftedB "me" 7, liftedB "mf" 8] (MVar (l "mf" 8))]
+                    )
+                ]
+            )
+        ]
+    )
+
+multiModule :: MstgModule
+multiModule =
+  fixtureModule
+    "W41Multi"
+    [ MBindGroup False [multiProdBind multiAIdent]
+    , MBindGroup False [multiProdBind multiBIdent]
+    , MBindGroup False [multiProdBind multiCIdent]
+    , MBindGroup False [multiEntryBind]
+    ]
+
+multiEntry :: MstgIdent
+multiEntry = g "w41multi"
+
+-- Negative for R3: the @$cpr@ name is already taken by a different
+-- body, so no sibling may be built or reused and the site must keep
+-- calling the original producer.
+takenModule :: MstgModule
+takenModule =
+  fixtureModule
+    "W41Taken"
+    [ MBindGroup False [multiProdBind multiAIdent]
+    , MBindGroup
+        False
+        [ MstgBind
+            (MstgBinder (sibOf multiAIdent "$cpr") [liftedR] (Just False))
+            ( MClosure "reentrant" "current" [] [liftedB "x" 0, liftedB "y" 1]
+                (MCon pairC [litInt 9, litInt 9])
+                Nothing
+                Nothing
+            )
+        ]
+    , MBindGroup
+        False
+        [ closure0
+            (g "w41taken")
+            ( MCase (MApp multiAIdent [litInt 1, litInt 2]) (liftedB "ts" 0) (MAlgAlt pairT)
+                [MstgAlt (MDataAlt pairC) [liftedB "ta" 1, liftedB "tb" 2] (MVar (l "tb" 2))]
+            )
+        ]
+    ]
+
+takenEntry :: MstgIdent
+takenEntry = g "w41taken"
+
+-- Negative oracle guard: a hand-made multi-binding nonrecursive
+-- group must stay lint-refused (the fix must not weaken lint or
+-- re-mark groups recursive).
+badGroupModule :: MstgModule
+badGroupModule =
+  fixtureModule
+    "W41BadGroup"
+    [MBindGroup False [multiProdBind multiAIdent, multiProdBind multiBIdent]]
+
 -- Main: the triad.
 
 main :: IO ()
 main = do
-  results <- sequence (gatingChecks ++ regressionChecks ++ positiveChecks ++ negativeChecks)
+  results <- sequence (gatingChecks ++ regressionChecks ++ positiveChecks ++ negativeChecks ++ demandGroupChecks)
   putStrLn ("w41 checks: " ++ show (length [ok | ok <- results, ok]) ++ "/" ++ show (length results) ++ " passed")
   if and results then exitSuccess else exitFailure
 
@@ -555,14 +677,14 @@ regressionChecks =
 positiveChecks :: [Check]
 positiveChecks =
   [ runCheck "positive (+) valid 1-target devirt emits guarded decision" (length facts1 == 1 && all hasFallback facts1 && any ("w41t1" `isInfixOf`) facts1)
-  , runCheck "positive (+) 1-target eval and force count identical" (evalModuleCount p1Out p1Entry [] == Right (VInt 3, 0) && evalModuleCount p1Out p1Entry [] == evalModuleCount p1Module p1Entry [])
+  , runCheck "positive (+) 1-target eval and force count identical" (evalModuleCount p1Out p1Entry [] == Right (VInt 3, 1) && evalModuleCount p1Out p1Entry [] == evalModuleCount p1Module p1Entry [])
   , runCheck "positive (+) 1-target lint clean before/after" (isClean p1Module && isClean p1Out)
   , runCheck "positive (+) 1-target re-application converges" (grinEvalDevirt True p1Out == p1Out)
   , runCheck "positive (+) valid 2-target devirt names both thunks" (length facts2 == 1 && any ("w41u2" `isInfixOf`) facts2 && any ("w41t1" `isInfixOf`) facts2)
-  , runCheck "positive (+) 2-target eval and force count identical" (evalModuleCount p2Out p2Entry [] == Right (VInt 3, 0) && evalModuleCount p2Out p2Entry [] == evalModuleCount p2Module p2Entry [])
+  , runCheck "positive (+) 2-target eval and force count identical" (evalModuleCount p2Out p2Entry [] == Right (VInt 3, 2) && evalModuleCount p2Out p2Entry [] == evalModuleCount p2Module p2Entry [])
   , runCheck "positive (+) 2-target lint clean before/after" (isClean p2Module && isClean p2Out)
   , runCheck "positive (+) valid 3-target devirt within total-4 budget" (length facts3 == 1 && any ("w41w3" `isInfixOf`) facts3 && any ("fallback=else" `isInfixOf`) facts3)
-  , runCheck "positive (+) 3-target eval and force count identical" (evalModuleCount p3Out p3Entry [] == Right (VInt 3, 0) && evalModuleCount p3Out p3Entry [] == evalModuleCount p3Module p3Entry [])
+  , runCheck "positive (+) 3-target eval and force count identical" (evalModuleCount p3Out p3Entry [] == Right (VInt 3, 2) && evalModuleCount p3Out p3Entry [] == evalModuleCount p3Module p3Entry [])
   , runCheck "positive (+) 3-target lint clean before/after" (isClean p3Module && isClean p3Out)
   , runCheck "positive (+) valid f$cpr sibling created and site rewritten" (sibOf mkpairIdent "$cpr" `elem` topIdentsOf p4Out && sibOf mkpairIdent "$cpr" `elem` scrutCallees p4Out)
   , runCheck "positive (+) f$cpr keeps fields lazy: body identical, no strict sibling" (bindBodyOf p4Out (sibOf mkpairIdent "$cpr") == bindBodyOf p4Module mkpairIdent && not (sibOf mkpairIdent "$strictFields" `elem` topIdentsOf p4Out))
@@ -618,3 +740,32 @@ negativeChecks =
     isLeftN4 result = case result of
       Left _ -> True
       Right _ -> False
+
+-- Demand81 triad: sibling emission must keep every nonrecursive
+-- group a singleton (rb-tree-map: three @$cpr@ siblings broke lint).
+demandGroupChecks :: [Check]
+demandGroupChecks =
+  [ runCheck "regression demand81: three-sibling output lint clean (fails before fix)" (isClean multiModule && isClean multiOut)
+  , runCheck "regression demand81: every nonrecursive group is a singleton" (nonrecSingletonOk multiOut)
+  , runCheck "regression demand81: siblings are trailing singleton nonrecursive groups" (all isSibSingleton trailing && sort (concatMap snd trailing) == sort multiSibs)
+  , runCheck "positive (+) demand81: all three $cpr sites rewritten, no strictFields" (all (`elem` scrutCallees multiOut) multiSibs && not (any (`elem` topIdentsOf multiOut) multiStrictSibs))
+  , runCheck "positive (+) demand81: $cpr bodies identical to producers" (all (\sib -> bindBodyOf multiOut sib == bindBodyOf multiModule (origOf sib)) multiSibs)
+  , runCheck "positive (+) demand81: consumer order preserved, siblings appended" (take origTopCount (topIdentsOf multiOut) == topIdentsOf multiModule && sort (drop origTopCount (topIdentsOf multiOut)) == sort multiSibs)
+  , runCheck "positive (+) demand81: eval identical" (evalModule multiOut multiEntry [] == Right (VInt 200) && evalModule multiOut multiEntry [] == evalModule multiModule multiEntry [])
+  , runCheck "positive (+) demand81: clone re-application converges" (demandProducerClone True multiOut == multiOut)
+  , runCheck "negative (-) demand81: taken $cpr name refuses sibling, site unchanged" (multiAIdent `elem` scrutCallees takenOut && length [i | i <- topIdentsOf takenOut, i == sibOf multiAIdent "$cpr"] == 1)
+  , runCheck "negative (-) demand81: taken-name eval and lint unchanged" (evalModule takenOut takenEntry [] == Right (VInt 2) && evalModule takenOut takenEntry [] == evalModule takenModule takenEntry [] && isClean takenModule && isClean takenOut)
+  , runCheck "negative (-) demand81: hand-made multi-binding nonrecursive group still lint-refused" (either (any (\e -> "nonrecursive group" `isInfixOf` lintMessage e)) (const False) (lintModule badGroupModule))
+  ]
+  where
+    multiOut = demandProducerClone True multiModule
+    multiSibs = map (\i -> sibOf i "$cpr") [multiAIdent, multiBIdent, multiCIdent]
+    multiStrictSibs = map (\i -> sibOf i "$strictFields") [multiAIdent, multiBIdent, multiCIdent]
+    origOf sib = case [i | i <- [multiAIdent, multiBIdent, multiCIdent], sibOf i "$cpr" == sib] of
+      (orig : _) -> orig
+      [] -> multiAIdent
+    trailing = drop (length (groupShapes multiModule)) (groupShapes multiOut)
+    origTopCount = length (topIdentsOf multiModule)
+    isSibSingleton (False, [sib]) = sib `elem` multiSibs
+    isSibSingleton _ = False
+    takenOut = demandProducerClone True takenModule

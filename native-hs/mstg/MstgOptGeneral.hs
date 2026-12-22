@@ -7455,9 +7455,21 @@ cloneItems tops repEnv items st0 =
         let (binds2, st2) = cloneTopBinds tops repEnv binds st
          in (MBindGroup rec binds2 : acc, st2)
       MStringItem _ _ -> (item : acc, st)
-    siblingGroups st = case cloneSibs st of
-      [] -> []
-      sibs -> [MBindGroup False sibs]
+    -- Each sibling is its own nonrecursive singleton group: a
+    -- nonrecursive group must have exactly one binding
+    -- ('MstgLint.lintGroup'). A sibling body is its producer's body
+    -- (identity for @$cpr@, tail-forced for @$strictFields@), so its
+    -- references are exactly those the producer body already had:
+    -- producer locals, input top-level binders (the producer itself
+    -- included), or external globals. Sibling names were fresh
+    -- ('buildSibling' rejects taken names) and did not exist in any
+    -- producer body when it was copied, so no copied body directly
+    -- references a sibling binder. That is the whole claim: indirect
+    -- producer cycles through those existing references remain
+    -- possible exactly as in the input, and no global acyclicity is
+    -- asserted. Siblings keep the trailing position they already
+    -- occupied.
+    siblingGroups st = map (\sib -> MBindGroup False [sib]) (cloneSibs st)
     cloneTopBinds _ _ [] st = ([], st)
     cloneTopBinds tx rx (bind : rest) st =
       let (bind2, st1) = cloneTopBind tx rx bind st
