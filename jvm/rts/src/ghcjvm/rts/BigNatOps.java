@@ -11953,6 +11953,191 @@ public final class BigNatOps {
     return newIS(f, 0L, infoIS);
   }
 
+  // Note [Fused positive wide mul-add]
+  //
+  // General bounded fusion `(a * b) + c` for two canonical positive
+  // wide (`IP`) factors of at most two limbs each and a non-negative
+  // canonical addend (`IS` or `IP`) of at most four limbs. The bound
+  // keys only on carrier identity, signs, and measured limb counts
+  // (INV-QUAL-006: no benchmark, module, symbol, or value
+  // special-casing, and no change to any `BigInteger` threshold). The
+  // 2x2 product column arithmetic of {@link #packMulMag2x2} is held
+  // in scalar locals and the addend folds into those same locals with
+  // the {@link #addSameSign4} carry idiom, so no transient product
+  // array, `ByteArray`, or intermediate `Con` exists: on a wide hit
+  // the only allocation is the exact-size result backing array. Every
+  // operand must match the exact layout guards of
+  // {@link #evalTwoProductsOrNull} (descriptor identity against the
+  // passed `Info`s, never a bare tag; exact carrier; canonical limb
+  // count with a non-zero top limb, and a single-limb `IP` magnitude
+  // at or above `2^63`); any doubt -- wrong type or tag object,
+  // unevaluated thunk, negative or `IN` operand, non-canonical or
+  // over-wide backing, null descriptors -- declines with `null`
+  // before any allocation or charge, leaving fiber registers, fuel,
+  // scratch, and the allocation counter untouched. On a hit the
+  // result packs with a null fiber and the exact logical charge of
+  // the unfused `MUL` then `ADD` sequence lands once through
+  // {@link AllocationCharge#chargeAfterSuccess}: the multiply charges
+  // its canonical product constructor (the unit-alias legs of
+  // {@link #tryMulLimbsCon} are unreachable for canonical `IP`
+  // factors, whose magnitudes exceed one), and the add charges its
+  // result constructor except on the wide-plus-zero alias leg of
+  // {@link #doAddLimbsCon}, which charges nothing. A null fiber
+  // suppresses the landing, exactly as in
+  // {@link #evalTwoProductsOrNull} (the `$jvmDirect` caller owns the
+  // simulated charge there).
+  /**
+   * {@code (a * b) + c} for settled canonical positive `IP` factors
+   * `a`/`b` of at most two limbs each and a settled non-negative
+   * canonical `IS`/`IP` addend `c` of at most four limbs; {@code null}
+   * on any identity, carrier, canonicality, laziness, sign, or width
+   * doubt. See Note [Fused positive wide mul-add].
+   */
+  public static Con evalPositiveWideMulAddOrNull(
+      Fiber f, Object a, Object b, Object c, Info isInfo, Info ipInfo, Info inInfo) {
+    if (isInfo == null || ipInfo == null || inInfo == null
+        || isInfo == ipInfo || isInfo == inInfo || ipInfo == inInfo
+        || isInfo.tag != 1 || ipInfo.tag != 2 || inInfo.tag != 3) {
+      return null;
+    }
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    Con cc = unwrapEvaluatedCon(c);
+    if (ca == null || ca.info != ipInfo || !(ca instanceof Con.R1 ra)
+        || !(ra.r0 instanceof ByteArray aBa)
+        || cb == null || cb.info != ipInfo || !(cb instanceof Con.R1 rb)
+        || !(rb.r0 instanceof ByteArray bBa)
+        || cc == null || cc.info == null) {
+      return null;
+    }
+    int aLen = aBa.length();
+    int bLen = bBa.length();
+    if (aLen == 0 || (aLen & 7) != 0 || bLen == 0 || (bLen & 7) != 0) {
+      return null;
+    }
+    int aEff = aLen >>> 3;
+    int bEff = bLen >>> 3;
+    if (aEff > 2 || bEff > 2) {
+      return null;
+    }
+    long[] aw = wordsView(ca);
+    long[] bw = wordsView(cb);
+    long a0 = limbOf(ca, aw, aEff, 0);
+    long a1 = aEff > 1 ? limbOf(ca, aw, aEff, 1) : 0L;
+    long b0 = limbOf(cb, bw, bEff, 0);
+    long b1 = bEff > 1 ? limbOf(cb, bw, bEff, 1) : 0L;
+    // Canonical positive IP: a single limb is canonical exactly at or
+    // above 2^63 (unsigned limb negative as a signed long); a two-limb
+    // magnitude is canonical exactly with a non-zero top limb.
+    if ((aEff == 1 ? a0 >= 0L : a1 == 0L) || (bEff == 1 ? b0 >= 0L : b1 == 0L)) {
+      return null;
+    }
+    long c0 = 0L;
+    long c1 = 0L;
+    long c2 = 0L;
+    long c3 = 0L;
+    int cEff;
+    if (cc.info == isInfo) {
+      if (!(cc instanceof Con.W1 cw) || cw.w0 < 0L) {
+        return null;
+      }
+      c0 = cw.w0;
+      cEff = cw.w0 == 0L ? 0 : 1;
+    } else if (cc.info == ipInfo) {
+      if (!(cc instanceof Con.R1 rc) || !(rc.r0 instanceof ByteArray cBa)) {
+        return null;
+      }
+      int cLen = cBa.length();
+      if (cLen == 0 || (cLen & 7) != 0) {
+        return null;
+      }
+      cEff = cLen >>> 3;
+      if (cEff > 4) {
+        return null;
+      }
+      long[] cwv = wordsView(cc);
+      c0 = limbOf(cc, cwv, cEff, 0);
+      c1 = cEff > 1 ? limbOf(cc, cwv, cEff, 1) : 0L;
+      c2 = cEff > 2 ? limbOf(cc, cwv, cEff, 2) : 0L;
+      c3 = cEff > 3 ? limbOf(cc, cwv, cEff, 3) : 0L;
+      long cTop = cEff == 4 ? c3 : cEff == 3 ? c2 : cEff == 2 ? c1 : c0;
+      if (cEff == 1 ? c0 >= 0L : cTop == 0L) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    // Product columns in scalar locals, verbatim from packMulMag2x2.
+    long h00 = Math.unsignedMultiplyHigh(a0, b0);
+    long l01 = a0 * b1;
+    long h01 = Math.unsignedMultiplyHigh(a0, b1);
+    long l10 = a1 * b0;
+    long l11 = a1 * b1;
+    long q0 = a0 * b0;
+    long s = h00 + l01;
+    int cv = (Long.compareUnsigned(s, l01) >> 31) & 1;
+    s += l10;
+    cv += (Long.compareUnsigned(s, l10) >> 31) & 1;
+    long q1 = s;
+    s = h01 + Math.unsignedMultiplyHigh(a1, b0);
+    int cv2 = (Long.compareUnsigned(s, h01) >> 31) & 1;
+    s += l11;
+    cv2 += (Long.compareUnsigned(s, l11) >> 31) & 1;
+    long q2 = s + cv;
+    cv2 += (Long.compareUnsigned(q2, s) >> 31) & 1;
+    long q3 = Math.unsignedMultiplyHigh(a1, b1) + cv2;
+    // Addend folded in with the addSameSign4 carry idiom; the fifth
+    // limb is the carry out of bit 255, so cross-carry beyond four
+    // limbs is exact rather than a decline.
+    long r0 = q0 + c0;
+    long carry = (Long.compareUnsigned(r0, q0) >> 31) & 1L;
+    long s1 = q1 + c1;
+    long cc1 = (Long.compareUnsigned(s1, q1) >> 31) & 1L;
+    s1 += carry;
+    carry = cc1 + ((Long.compareUnsigned(s1, carry) >> 31) & 1L);
+    long r1 = s1;
+    long s2 = q2 + c2;
+    long cc2 = (Long.compareUnsigned(s2, q2) >> 31) & 1L;
+    s2 += carry;
+    carry = cc2 + ((Long.compareUnsigned(s2, carry) >> 31) & 1L);
+    long r2 = s2;
+    long s3 = q3 + c3;
+    long cc3 = (Long.compareUnsigned(s3, q3) >> 31) & 1L;
+    s3 += carry;
+    long r3 = s3;
+    long r4 = cc3 + ((Long.compareUnsigned(s3, carry) >> 31) & 1L);
+    int pEff = q3 != 0L ? 4 : q2 != 0L ? 3 : q1 != 0L ? 2 : q0 != 0L ? 1 : 0;
+    boolean prodIs = pEff == 1 && q0 >= 0L;
+    int rEff = r4 != 0L ? 5 : r3 != 0L ? 4 : r2 != 0L ? 3 : r1 != 0L ? 2 : r0 != 0L ? 1 : 0;
+    boolean resIs = rEff == 1 && r0 >= 0L;
+    Con r;
+    if (rEff == 0) {
+      r = newIS(null, 0L, isInfo);
+    } else if (rEff == 1) {
+      r = packUnsignedWord(null, 1, r0, isInfo, ipInfo, inInfo);
+    } else if (rEff == 2) {
+      r = packTrimmed(null, 1, new long[] {r0, r1}, 2, isInfo, ipInfo, inInfo);
+    } else if (rEff == 3) {
+      r = packTrimmed(null, 1, new long[] {r0, r1, r2}, 3, isInfo, ipInfo, inInfo);
+    } else if (rEff == 4) {
+      r = packTrimmed(null, 1, new long[] {r0, r1, r2, r3}, 4, isInfo, ipInfo, inInfo);
+    } else {
+      r = packTrimmed(null, 1, new long[] {r0, r1, r2, r3, r4}, 5, isInfo, ipInfo, inInfo);
+    }
+    long totalCharge = regionChargeBytes(prodIs ? isInfo : ipInfo);
+    if (cEff == 0) {
+      if (prodIs) {
+        totalCharge += regionChargeBytes(isInfo);
+      }
+    } else {
+      totalCharge += regionChargeBytes(resIs ? isInfo : ipInfo);
+    }
+    if (f != null && totalCharge != 0L) {
+      AllocationCharge.chargeAfterSuccess(f, totalCharge);
+    }
+    return r;
+  }
+
   /**
    * W28F: zero-input-copy magnitude multiply for {@code <= 31}-limb operands
    * (Lane 5D medium window)

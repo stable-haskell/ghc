@@ -9225,6 +9225,18 @@ lowerRefCase :: MCtx -> LEnv -> GenM [COp] -> MstgExpr -> MstgBinder
             -> ResShape -> GenM [COp]
 lowerRefCase ctx env refTransfer scrut binder dataAlts defBody res =
   case (dataAlts, defBody) of
+    ([], Just body) -> case wideMulAddSpec ctx env scrut binder body of
+      Just spec -> lowerWideMulAdd ctx env refTransfer res spec
+      Nothing -> lowerRefCaseOrdinary ctx env refTransfer scrut binder
+                   dataAlts defBody res
+    _ -> lowerRefCaseOrdinary ctx env refTransfer scrut binder
+           dataAlts defBody res
+
+lowerRefCaseOrdinary :: MCtx -> LEnv -> GenM [COp] -> MstgExpr -> MstgBinder
+            -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
+            -> ResShape -> GenM [COp]
+lowerRefCaseOrdinary ctx env refTransfer scrut binder dataAlts defBody res =
+  case (dataAlts, defBody) of
     ([], Just body) | rawStackClosure scrut binder ->
       rawDefaultOnly scrut body
     ([], Just body) -> defaultOnly scrut body
@@ -29350,6 +29362,164 @@ twoProductsLet ctx env first body ResR = do
     speculativeRef v = pairSpeculativeOk ctx env (MVarArg v)
       && maybe True (== "lifted") (lookup (locKey v) (leFormalReps env))
 twoProductsLet _ _ _ _ _ = Nothing
+
+-- Note [Fused wide mul-add with one shared return continuation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Consider, in a reference case with no data alternatives (malformed
+-- alternative rows are refused by the caller before this point), the
+-- exact pinned shape
+--
+-- > case integerMul a b of r1 ->
+-- >   case integerAdd r1 u of r2 -> e        (either add order)
+--
+-- over @Integer@ with @lifted@ binders @r1@\/@r2@, still three
+-- nonallocating speculative operands (@a@, @b@, @u@:
+-- 'pairSpeculativeOk'), pairwise-distinct locals, unshadowed callees,
+-- each call admitted by 'integerFastPlan' with its pinned opcode
+-- (@integerMul@ \/ @integerAdd@ exactly), and the intermediate @r1@
+-- absent from the free variables of @e@.
+--
+-- Lower the escape @e@ once. Copying it onto both the hit and
+-- fallback paths would cause exponential growth in chains of
+-- strict operations. Both paths share a DemandLifted frame with
+-- @r2@ rebound on return. No saved value depends on @r1@.
+--
+-- Reserve and push that frame before testing the two-debit fuel
+-- gate. On success the RTS has charged both logical operations
+-- without allocating the intermediate box. Debit both operations
+-- and return the canonical sum. A decline charges nothing. Force
+-- the product through the original case and perform the addition
+-- as its tail call, preserving forcing order and leaving the same
+-- return frame below the product's own continuation.
+
+-- | One admitted fused wide mul-add (see the Note above).
+data WideMulAddSpec = WideMulAddSpec
+  { wmScrut1 :: MstgExpr
+  , wmBinder1 :: MstgBinder
+  , wmBinder2 :: MstgBinder
+  , wmEscape :: MstgExpr
+  , wmAddFun :: MstgIdent
+  , wmAddArgs :: [MstgArg]
+  , wmA :: MstgIdent
+  , wmB :: MstgIdent
+  , wmOther :: MstgIdent
+  , wmIsIx :: Int
+  , wmIpIx :: Int
+  , wmInIx :: Int
+  }
+
+-- | Match Note [Fused wide mul-add with one shared return
+-- continuation] at a default-only reference case, or decline
+-- ('Nothing') to the ordinary case lowering.  Total: every
+-- failure is an ordinary 'Maybe' bind failure.
+wideMulAddSpec :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgExpr
+               -> Maybe WideMulAddSpec
+wideMulAddSpec ctx env scrut binder1 body1 = do
+  (fun1, args1) <- case scrut of
+    MApp fun args -> Just (fun, args)
+    _ -> Nothing
+  (aId, bId) <- case args1 of
+    [MVarArg a, MVarArg b] -> Just (a, b)
+    _ -> Nothing
+  (fun2, args2, binder2, escape) <- case body1 of
+    MCase (MApp fun args) bnd ty2 [MstgAlt MDefaultAlt [] arm]
+      | ty2 == MAlgAlt integerType -> Just (fun, args, bnd, arm)
+    _ -> Nothing
+  (other, _swapped) <- scalarChainOperand (binderIdent binder1) args2
+  (op1, isIx, ipIx, inIx, _, _) <-
+    integerFastPlan ctx env fun1 args1 ResR
+  (op2, _, _, _, _, _) <-
+    integerFastPlan ctx env fun2 args2 ResR
+  () <- if op1 == 2 && op2 == 0
+        then Just () else Nothing
+  () <- if map repSpelling (binderReps binder1) == ["lifted"]
+           && map repSpelling (binderReps binder2) == ["lifted"]
+        then Just () else Nothing
+  () <- if isLocalIdent (binderIdent binder1)
+           && isLocalIdent (binderIdent binder2)
+        then Just () else Nothing
+  () <- if Set.size (Set.fromList
+              (map locKey [aId, bId, other, binderIdent binder1
+                          , binderIdent binder2])) == 5
+        then Just () else Nothing
+  () <- if all (\v -> locKey v `notElem` map locKey
+                        [aId, bId, other, binderIdent binder1
+                        , binderIdent binder2])
+              [fun1, fun2]
+        then Just () else Nothing
+  () <- if all (pairSpeculativeOk ctx env . MVarArg) [aId, bId, other]
+        then Just () else Nothing
+  () <- if any ((== locKey (binderIdent binder1)) . locKey)
+              (freeVarsExprSet escape)
+        then Nothing else Just ()
+  pure WideMulAddSpec
+    { wmScrut1 = scrut
+    , wmBinder1 = binder1
+    , wmBinder2 = binder2
+    , wmEscape = escape
+    , wmAddFun = fun2
+    , wmAddArgs = args2
+    , wmA = aId
+    , wmB = bId
+    , wmOther = other
+    , wmIsIx = isIx
+    , wmIpIx = ipIx
+    , wmInIx = inIx
+    }
+  where
+    integerType = MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Bignum.Integer") "t" "Integer" Nothing Nothing
+
+-- | Emission of Note [Fused wide mul-add with one shared return
+-- continuation].  The single 'continuationPrelude' runs straight-line
+-- after the operand loads, so every branch (gate decline, trial
+-- miss, hit) pushes it exactly once.  The miss leg is the ordinary
+-- first case whose body is only the add application at 'ResR', so
+-- its result returns into that same waiting continuation.
+lowerWideMulAdd :: MCtx -> LEnv -> GenM [COp] -> ResShape
+                -> WideMulAddSpec -> GenM [COp]
+lowerWideMulAdd ctx env refTransfer res spec = do
+  aSlot <- freshSlot SRef
+  bSlot <- freshSlot SRef
+  uSlot <- freshSlot SRef
+  outSlot <- freshSlot SRef
+  miss <- freshLabel "wideMulAddMiss"
+  aOps <- lowerRArg ctx env (MVarArg (wmA spec))
+  bOps <- lowerRArg ctx env (MVarArg (wmB spec))
+  uOps <- lowerRArg ctx env (MVarArg (wmOther spec))
+  (prelude, _label) <- continuationPrelude ctx DemandLifted
+    "wideMulAddCase" env
+    (Just (liveKeysOfBodies [(wmEscape spec,
+                              [binderIdent (wmBinder2 spec)])]))
+    $ \envA -> do
+      r2Slot <- freshSlot SRef
+      rest <- lowerTail ctx
+        (extendEnvBinders [(wmBinder2 spec, LRJava r2Slot)] envA)
+        (wmEscape spec) res
+      pure (takeR0Store r2Slot ++ rest)
+  missOps <- lowerRefCaseOrdinary ctx env refTransfer
+    (wmScrut1 spec) (wmBinder1 spec) []
+    (Just (MApp (wmAddFun spec) (wmAddArgs spec))) ResR
+  let infos = loadCons ctx (wmIsIx spec) ++ loadCons ctx (wmIpIx spec)
+                ++ loadCons ctx (wmInIx spec)
+      fusedCall =
+        [ CLoadRef 1, CLoadRef aSlot, CLoadRef bSlot, CLoadRef uSlot ]
+        ++ infos
+        ++ [ CInvokeStatic "ghcjvm/rts/BigNatOps"
+               "evalPositiveWideMulAddOrNull"
+               "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Lghcjvm/rts/Info;Lghcjvm/rts/Info;Lghcjvm/rts/Info;)Lghcjvm/rts/Con;"
+           , CStoreRef outSlot ]
+  pure (aOps ++ [CStoreRef aSlot]
+    ++ bOps ++ [CStoreRef bSlot]
+    ++ uOps ++ [CStoreRef uSlot]
+    ++ prelude
+    ++ integerTrialGate2 miss
+    ++ fusedCall
+    ++ [CLoadRef outSlot, CIfNull miss]
+    ++ integerTrialHit ++ integerTrialHit
+    ++ deliverR [CLoadRef outSlot]
+    ++ [CLabel miss] ++ missOps)
+
 
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTailGeneral :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
