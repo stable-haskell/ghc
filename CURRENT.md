@@ -2,6 +2,12 @@
 
 ## JVM performance campaign (2026-12-22)
 
+### Work after the #82 cut
+
+- `d2e04da54` returns BLOCK through direct callers without touching a parked fiber. The lowered continuation checks and a real MVar park and wake case passed. `b899fad75` adds `make -f mk/goal0037-stage12.mk stage1-compiler` for compiler-only iteration. The clean trial took 7m43s versus 18m10s for the full pair and produced an identical compiler. The default build is unchanged.
+- The short arithmetic run spends most of its iterations before the JIT settles. With 5 warmups and 30 samples the local diagnostic median was 497 µs on Temurin and 357 µs on GraalVM. In the final 300 samples of a separate 512-warmup, 3,000-sample diagnostic the medians were 15 and 40 µs. Keep the official measurement window. A 900,000-entry interval contained 649,916 continuation pushes. Focus on repeated transfers between short Integer operations.
+- The private codec candidate `a96f127df` admits counts loaded from scrutinized constructor fields. The 1,000-record probe reduced element demands from 188,976 to 71, with the same 12,036 destination allocations and native output. Six alternating 10,000-record Linux pairs on the same source, 4 warmups and 12 samples, improved by median 38.9% Temurin and 32.8% GraalVM. Only `Main.class` changed. Run the installed compiler triads before integrating. All numbers here are diagnostics outside the dashboard.
+
 ### After #81 · Snapshot #82 candidate at `7009312d4`
 
 - The arithmetic run with seed 83617, 4,096 bits, 32 rounds, 5 warmups and 30 samples performed 1,120 multiplies on operands of at most two limbs. None of 2,205 trimmed results required a copy. Of 3,395 modulo calls, 3,360 returned the smaller input. A wider multiplication algorithm or a lower BigInteger crossover cannot address that measured cost.
