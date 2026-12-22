@@ -2,6 +2,13 @@
 
 ## JVM performance campaign (2026-12-22)
 
+### After #81 · Snapshot #82 candidate at `7009312d4`
+
+- The arithmetic run with seed 83617, 4,096 bits, 32 rounds, 5 warmups and 30 samples performed 1,120 multiplies on operands of at most two limbs. None of 2,205 trimmed results required a copy. Of 3,395 modulo calls, 3,360 returned the smaller input. A wider multiplication algorithm or a lower BigInteger crossover cannot address that measured cost.
+- `34d9720c7` combines lifted case demand and return in one frame. `89ba53fd4` eliminates a dead intermediate Integer product and shares the continuation of the fused operation. The instrumented short run went from 5,639 to 3,399 generic binary trials. Six alternating Linux pairs against the #81 JAR gave median time changes of −20.8% Temurin and −19.1% GraalVM for the short run. The longer diagnostic was flat on Temurin and −27.7% on GraalVM. Both VMs matched native on the four modulus widths with ordinary and forced-low fuel. Keep the extra chaining experiment off master. It regressed the short Temurin run.
+- `7009312d4` emits a checked byte loop for a private counted list consumed by length and pack. The 8,192-record Builder probe at seed 3 exposed 288 thunk heads to the generic packer, down from 262,400. Six pairs against the preceding emitter gave −5.5% / −9.8% end-to-end on Linux. Five differential and refusal tests passed with the emitted classes. Rerun through the installed compiler with `GHC_JVM_BYTESTRING_BOOT_JAR` set to its bytestring closure.
+- These are diagnostic JAR comparisons. The published denominator and snapshot remain #81 pending the integrated warm, cold and NoFib runs. The older NoFib guest with #81 RTS classes installed 9,293,028 Pin objects on exact-reals. Repeat with a freshly generated guest and boot archive before attributing that cost to current code.
+
 ### Snapshot #81
 
 - `d2c66fb90` publishes the unified build at `997b7a16a`. Temurin / GraalVM warm geomeans were 8.365× / 10.258× over 32 pairs and cold 28.26× / 31.94× over 35. Fast NoFib matched 116/118 on both, at 34.32× / 43.92×. Both report a golden mismatch for `smallpt` and a JVM run failure for `fannkuch-redux`. All six receipts, 156 artifacts per Mac and both renders verified. The noisy GraalVM warm self-compile row had no published ratio. Pixel stayed paused.
