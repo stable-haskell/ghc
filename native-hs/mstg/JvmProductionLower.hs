@@ -2399,10 +2399,10 @@ planTopBinds mm =
 data BootArchiveIndex = BootArchiveIndex
   { baiPresent :: Bool
   , baiClasses :: [String]
-  , baiFuns :: Map.Map String (Int, [String], Maybe [String])
-  , baiSlots :: Map.Map String (LM.Identity, StaticSlotKind)
+  , baiFuns :: Map.Map ArchiveKey (Int, [String], Maybe [String])
+  , baiSlots :: Map.Map ArchiveKey (LM.Identity, StaticSlotKind)
   , baiCtors :: Map.Map String LM.Constructor
-  , baiSeen :: Set.Set String
+  , baiSeen :: Set.Set ArchiveKey
   -- Canonical identity keys of 'LM.KindBottomCaf' rows (wire
   -- @kind:"caf"@ plus @dead_end:true@): the definition-side
   -- structural bottom proof, carried beside the 'SlotCaf' slot.
@@ -2418,6 +2418,25 @@ data BootArchiveIndex = BootArchiveIndex
   -- of resolving as an unknown import.
   , baiRefused :: Map.Map String (LM.Identity, String)
   }
+
+-- Note [Structural archive lookup keys]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Planning indexes every boot binding even for a tiny client. Rendering
+-- all those identities as JSON, then comparing their shared prefixes at
+-- every tree level, dominates index and slot construction. Compare name
+-- first and include every field emitted by identityToJVal, including
+-- absent vs present parent and ordinal. The positional match makes a
+-- change to the Identity constructor visible here at build time.
+--
+-- These lookup tables have no observable traversal order. The linked
+-- slots are still checked in canonical key order for the first conflict,
+-- duplicate archive bindings still fail in input order with a rendered
+-- key, and planStatics still emits slots in first-use order.
+type ArchiveKey = (String, String, String, Maybe Int, Maybe String, String, String)
+
+archiveKey :: LM.Identity -> ArchiveKey
+archiveKey (LM.Identity entity unitName modName name ns ordinal parent) =
+  (name, modName, ns, ordinal, parent, unitName, entity)
 
 emptyBootArchiveIndex :: BootArchiveIndex
 emptyBootArchiveIndex =
@@ -2460,7 +2479,9 @@ buildBootArchiveIndex manifests = do
 
 addArchiveBinding :: BootArchiveIndex -> LM.Binding -> Either String BootArchiveIndex
 addArchiveBinding idx b = do
+  -- See Note [Structural archive lookup keys].
   let ident = LM.bindingId b
+      structural = archiveKey ident
       key = LM.identityKey ident
       dup k = Left ("production-rts: duplicate binding definition in precompiled archive: " ++ k)
   case LM.bindingKind b of
@@ -2473,10 +2494,10 @@ addArchiveBinding idx b = do
              else Left ("production-rts: function arity below arg_reps in precompiled archive: " ++ key)
       _ <- mapM repValid argReps
       _ <- mapM (mapM repValid) (LM.bindingResultReps b)
-      if Set.member key (baiSeen idx)
+      if Set.member structural (baiSeen idx)
         then dup key
-        else Right idx { baiSeen = Set.insert key (baiSeen idx)
-                       , baiFuns = Map.insert key (arity, argReps, LM.bindingResultReps b) (baiFuns idx) }
+        else Right idx { baiSeen = Set.insert structural (baiSeen idx)
+                       , baiFuns = Map.insert structural (arity, argReps, LM.bindingResultReps b) (baiFuns idx) }
     LM.KindForwardFunction -> do
       -- Hand-built manifests need the same checks as decoded ones.
       -- Reuse the normal function path for argument lanes and uniqueness.
@@ -2508,10 +2529,10 @@ addArchiveBinding idx b = do
               && LM.bindingRefusal b == Nothing
              then Right ()
              else Left ("production-rts: malformed bottom CAF binding in precompiled archive: " ++ key)
-      if Set.member key (baiSeen idx)
+      if Set.member structural (baiSeen idx)
         then dup key
-        else Right idx { baiSeen = Set.insert key (baiSeen idx)
-                       , baiSlots = Map.insert key (ident, SlotCaf) (baiSlots idx)
+        else Right idx { baiSeen = Set.insert structural (baiSeen idx)
+                       , baiSlots = Map.insert structural (ident, SlotCaf) (baiSlots idx)
                        , baiBottomCafs = Set.insert key (baiBottomCafs idx) }
     LM.KindRefused -> do
       -- A refused row is refusal-only (wire @refused@): any
@@ -2527,20 +2548,20 @@ addArchiveBinding idx b = do
               && LM.bindingBytes b == Nothing
              then Right ()
              else Left ("production-rts: malformed refused binding in precompiled archive: " ++ key)
-      if Set.member key (baiSeen idx)
+      if Set.member structural (baiSeen idx)
         then dup key
-        else Right idx { baiSeen = Set.insert key (baiSeen idx)
+        else Right idx { baiSeen = Set.insert structural (baiSeen idx)
                        , baiRefused = Map.insert key (ident, reason) (baiRefused idx) }
     kind
       | Just slotKind <- bindingSlotKind kind ->
-          if Set.member key (baiSeen idx)
+          if Set.member structural (baiSeen idx)
             then dup key
-            else Right idx { baiSeen = Set.insert key (baiSeen idx)
-                           , baiSlots = Map.insert key (ident, slotKind) (baiSlots idx) }
+            else Right idx { baiSeen = Set.insert structural (baiSeen idx)
+                           , baiSlots = Map.insert structural (ident, slotKind) (baiSlots idx) }
       | otherwise ->
-          if Set.member key (baiSeen idx)
+          if Set.member structural (baiSeen idx)
             then dup key
-            else Right idx { baiSeen = Set.insert key (baiSeen idx) }
+            else Right idx { baiSeen = Set.insert structural (baiSeen idx) }
 
 addArchiveCtor :: BootArchiveIndex -> LM.Constructor -> Either String BootArchiveIndex
 addArchiveCtor idx c = do
@@ -3636,7 +3657,7 @@ planProgramWith emitForwarders archive modules = do
           -- through its own @statics[]@ slot (see 'planStatics'),
           -- and a CAF callee is entered through its cell, never
           -- called as a worker (see 'lowerAppTail').
-          slotted i = Map.member (LM.identityKey (manifestIdent i)) targets
+          slotted i = Map.member (archiveKey (manifestIdent i)) targets
           -- Bare pinned function values need the same import as direct
           -- calls. With an archive only the recorded function table counts.
           pinnedValue i
@@ -3658,7 +3679,7 @@ planProgramWith emitForwarders archive modules = do
                -- construct its PAP, even when its defining module was
                -- compiled in an earlier invocation.
                , Map.member v siblings
-                 || Map.member (LM.identityKey (manifestIdent v)) (baiFuns idx)
+                 || Map.member (archiveKey (manifestIdent v)) (baiFuns idx)
                  || pinnedValue v])))
       pure plan { mpImports = imports }
     planStaticsOf targets plan = do
@@ -3953,7 +3974,7 @@ closeForkRefused idx withRefs known
 
 -- | Every @addr@\/@static@ binding planned by 'staticTables' plus
 -- every lifted CAF code bind across the linked program, keyed by
--- canonical identity key. 'staticTables' omits executable binds,
+-- structural identity. 'staticTables' omits executable binds,
 -- so without the CAF rows a cross-module CAF reference would
 -- find no slot (and, before the import-row exclusion above, a
 -- bogus import row instead). With a precompiled archive, its exact
@@ -3963,19 +3984,24 @@ closeForkRefused idx withRefs known
 -- ambiguous overlapping definition and refuses. The pinned boot
 -- slot dictionary participates only when no archive was supplied.
 slotTargetsWith :: BootArchiveIndex -> [ModulePlan]
-                -> Either String (Map.Map String (LM.Identity, StaticSlotKind))
+                -> Either String (Map.Map ArchiveKey (LM.Identity, StaticSlotKind))
 slotTargetsWith idx cores = do
-  case [k | (k, (_, kind)) <- Map.toList linkedSlots
-          , Just (_, archiveKind) <- [Map.lookup k (baiSlots idx)]
+  case [k | (k, (ident, kind)) <- Map.toList linkedSlots
+          , Just (_, archiveKind) <- [Map.lookup (archiveKey ident) (baiSlots idx)]
           , archiveKind /= kind ] of
     (k : _) -> Left ("production-rts: slot kind conflicts with precompiled archive: " ++ k)
     [] -> Right ()
-  case [k | k <- Map.keys linkedSlots, Map.member k (baiFuns idx)] of
+  case [k | (k, (ident, _)) <- Map.toList linkedSlots
+          , Map.member (archiveKey ident) (baiFuns idx)] of
     (k : _) -> Left ("production-rts: archive function overlaps linked slot: " ++ k)
     [] -> case [k | k <- Map.keys linkedSlots, Map.member k (baiRefused idx)] of
       (k : _) -> Left ("production-rts: archive refused binding overlaps linked slot: " ++ k)
       [] -> Right ()
-  Right (Map.union linkedSlots (Map.union (baiSlots idx) pinnedBootSlots))
+  -- Keep diagnostic ordering separate from lookup ordering.
+  -- See Note [Structural archive lookup keys].
+  let linkedTargets = Map.fromList
+        [(archiveKey ident, row) | row@(ident, _) <- Map.elems linkedSlots]
+  Right (Map.union linkedTargets (Map.union (baiSlots idx) pinnedBootSlots))
   where
     linkedSlots = Map.fromList
       ( [ (LM.identityKey (LM.bindingId b), (LM.bindingId b, kind))
@@ -4003,7 +4029,7 @@ slotTargetsWith idx cores = do
     pinnedBootSlots
       | baiPresent idx = Map.empty
       | otherwise = Map.fromList
-          [ (LM.identityKey pinnedNumInt, (pinnedNumInt, SlotStatic)) ]
+          [ (archiveKey pinnedNumInt, (pinnedNumInt, SlotStatic)) ]
     pinnedNumInt = manifestIdent
       (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Num")
         "v" "$fNumInt" Nothing Nothing)
@@ -4020,7 +4046,7 @@ bindingSlotKind _ = Nothing
 -- | Slots are loads, distinct from static definitions. Keep exactly
 -- the referenced entries, in deterministic first-use order. The RTS
 -- resolves both own-module and imported identities from this array.
-planStatics :: Map.Map String (LM.Identity, StaticSlotKind)
+planStatics :: Map.Map ArchiveKey (LM.Identity, StaticSlotKind)
             -> ModulePlan -> Either String [StaticSlot]
 planStatics targets plan = Right
   [StaticSlot ident idx kind | (idx, (ident, kind)) <- zip [0 ..] rows]
@@ -4028,7 +4054,7 @@ planStatics targets plan = Right
     rows = nubOnKey (LM.identityKey . fst)
       [row | cb <- mpBinds plan
            , ident <- staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) (cbRhs cb)
-           , Just row <- [Map.lookup (LM.identityKey (manifestIdent ident)) targets]]
+           , Just row <- [Map.lookup (archiveKey (manifestIdent ident)) targets]]
 
 -- | Every variable identity referenced by a right-hand side, in
 -- traversal order: tail variables, application callees, values in
@@ -4155,18 +4181,19 @@ importRowWith idx siblings ident
           ++ show (miUnit ident, miModule ident, miName ident)
           ++ " in precompiled archive (" ++ closureCoverage ++ ")")
   where
-    key = LM.identityKey (manifestIdent ident)
+    key = archiveKey (manifestIdent ident)
 
 -- | Cross-check one same-run sibling against the archive definition
 -- of its exact identity, when one exists.
 checkSiblingAgainstArchive :: BootArchiveIndex -> CodeBind -> Either String ()
 checkSiblingAgainstArchive idx cb = do
-  let key = LM.identityKey (manifestIdent (cbIdent cb))
+  let structural = archiveKey (manifestIdent (cbIdent cb))
+      key = LM.identityKey (manifestIdent (cbIdent cb))
       shown = show (miUnit (cbIdent cb), miModule (cbIdent cb), miName (cbIdent cb))
       conflict what = Left ("production-rts: " ++ what
         ++ " conflicts with precompiled archive: " ++ shown
         ++ " (" ++ closureCoverage ++ ")")
-  _ <- if Map.member key (baiSlots idx)
+  _ <- if Map.member structural (baiSlots idx)
          then conflict "linked function"
          else Right ()
   _ <- if Map.member key (baiRefused idx)
@@ -4181,7 +4208,7 @@ checkSiblingAgainstArchive idx cb = do
           && not (cbRes cb == ResForward && cbResReps cb == Nothing)
          then conflict "linked signature"
          else Right ()
-  case Map.lookup key (baiFuns idx) of
+  case Map.lookup structural (baiFuns idx) of
     Nothing -> Right ()
     Just (arity, argReps, resReps) -> do
       _ <- if arity == cbArity cb

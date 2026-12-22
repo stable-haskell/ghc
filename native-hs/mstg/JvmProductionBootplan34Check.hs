@@ -156,8 +156,51 @@ errHas _ (Right _) = False
 overlapManifest :: LM.Manifest
 overlapManifest = manifest "main" "Main" "hs/main/Main"
   [funB (ident "ghc-internal" "GHC.Internal.Char" "chr") 1 ["lifted"] (Just ["lifted"])] []
+-- See Note [Structural archive lookup keys] in JvmProductionLower.
+-- Each decoy changes just one component. Supply the decoys as slots
+-- alongside a function, then as functions alongside a slot. Neither
+-- dictionary may hide a definition in the other, and the order of
+-- unrelated archive rows must leave all emitted bytes unchanged.
+neighbours :: LM.Identity -> [LM.Identity]
+neighbours i =
+  [ i { LM.identName = LM.identName i ++ "'" }
+  , i { LM.identModule = LM.identModule i ++ ".Other" }
+  , i { LM.identNs = "d" }
+  , i { LM.identOrd = Just 0 }
+  , i { LM.identParent = Just "" }
+  , i { LM.identUnit = LM.identUnit i ++ "-other" }
+  , i { LM.identEntity = "constructor" }
+  ]
+
+archiveKeyChecks :: [(String, Bool)]
+archiveKeyChecks =
+  [ ("R-function-among-slots", sameBytes chrManifest (mainCall chrId) slotRows)
+  , ("+slot-among-functions", sameBytes cafManifest mainCaf functionRows)
+  , ("-neighbour-not-an-import", errHas "unknown import"
+        (lowerProductionArchiveWith
+          [chrManifest { LM.manifestBindings = map fun (neighbours chr) }]
+          [mainCall chrId]))
+  , ("-exact-duplicate-diagnostic", Left
+        ("production-rts: duplicate binding definition in precompiled archive: " ++ LM.identityKey chr)
+        == lowerProductionArchiveWith [chrManifest
+          { LM.manifestBindings = slotRows ++ [fun chr, cafB chr] }] [mainCall chrId])
+  ]
+  where
+    chr = ident "ghc-internal" "GHC.Internal.Char" "chr"
+    caf = ident "ghc-internal" "GHC.Internal.Base" "myCaf"
+    fun i = funB i 1 ["lifted"] (Just ["lifted"])
+    slotRows = map cafB (neighbours chr)
+    functionRows = map fun (neighbours caf)
+    sameBytes base client extras =
+      let lower rows = lowerProductionArchiveWith
+            [base { LM.manifestBindings = rows }] [client]
+          original = LM.manifestBindings base
+          expected = lower original
+      in ok expected && lower (extras ++ original) == expected
+         && lower (original ++ reverse extras) == expected
+
 checks :: [(String, Bool)]
-checks =
+checks = archiveKeyChecks ++
   [ ("R-empty-modules", errHas "no boot modules"
       (lowerProductionArchiveWith [chrManifest] []))
   , ("R-empty-archive-pinned", ok (lowerProductionArchive [mainCall numSelId]))
