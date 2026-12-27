@@ -34,9 +34,9 @@ module MhsTool.Process
 import Prelude
 
 import Control.Exception (bracket, catch)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Foreign.C.Error (throwErrnoIfMinus1, throwErrnoIfMinus1_)
-import Foreign.C.String (CString, newCAString, withCAString)
+import Foreign.C.String (CString, newCAString, peekCAString, withCAString)
 import Foreign.C.Types (CInt(..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes, free)
 import Foreign.Marshal.Array (withArray0)
@@ -44,10 +44,9 @@ import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.Storable (peek, pokeElemOff, sizeOf)
 import System.Directory (getCurrentDirectory, getTemporaryDirectory, removeFile)
 import System.Exit (ExitCode(..))
-import System.IO (Handle, hClose, hFlush, openFile, IOMode(..))
+import System.IO (Handle, hFlush, openFile, IOMode(..))
 import System.IO.Error (IOException, catchIOError)
 import System.IO.Internal (BFILE, withHandleAny)
-import System.IO.Unsafe (unsafePerformIO)
 
 foreign import ccall "mhs_tool_posix.h mhs_tool_spawn" c_spawn
   :: CString -> Ptr CString -> CString -> CInt -> CString -> CInt
@@ -57,6 +56,8 @@ foreign import ccall "mhs_tool_posix.h mhs_tool_waitpid" c_waitpid
 foreign import ccall "mhs_tool_posix.h mhs_tool_handle_fd" c_handleFd
   :: Ptr BFILE -> IO CInt
 foreign import ccall "mhs_tool_posix.h mhs_tool_chdir" c_chdir
+  :: CString -> IO CInt
+foreign import ccall "mhs_tool_posix.h mhs_tool_mktemp" c_mktemp
   :: CString -> IO CInt
 
 data StdStream
@@ -159,24 +160,19 @@ flushQuietly h = catch (hFlush h) ignoreIO
 handleFd :: Handle -> IO CInt
 handleFd h = withHandleAny h c_handleFd
 
-foreign import ccall "unistd.h getpid" c_getpid :: IO CInt
-
-{-# NOINLINE pipeCounter #-}
-pipeCounter :: IORef Int
-pipeCounter = unsafePerformIO (newIORef 0)
-
--- Fresh temporary file path for a `CreatePipe` stream. Including the PID
--- prevents concurrent tool invocations (e.g. parallel hsc2hs under -jN)
--- from colliding on the same capture file; the file is created (truncating
--- any stale leftover) so the child can open it without O_CREAT.
+-- Fresh temporary file for a `CreatePipe` stream, created atomically
+-- and exclusively by mkstemp (0600, O_CREAT | O_EXCL; see
+-- cbits/mhs_tool_posix.c): the unguessable name plus exclusive
+-- creation means a pre-created symlink in a shared /tmp cannot
+-- redirect the child's write, and parallel tool invocations
+-- (e.g. hsc2hs under -jN) cannot collide. The (empty) file already
+-- exists when returned, so the child can open it without O_CREAT.
 tempPipeFile :: IO FilePath
 tempPipeFile = do
   tmp <- getTemporaryDirectory
-  pid <- c_getpid
-  n <- atomicModifyIORef' pipeCounter (\c -> let c' = c + 1 in (c', c'))
-  let path = tmp ++ "/mhs-tool-pipe-" ++ show pid ++ "-" ++ show n
-  bracket (openFile path WriteMode) hClose (\_ -> return ())
-  return path
+  bracket (newCAString (tmp ++ "/mhs-tool-pipe-XXXXXX")) free $ \buf -> do
+    throwErrnoIfMinus1_ "MhsTool.Process.mktemp" (c_mktemp buf)
+    peekCAString buf
 
 -- Prepare one stream: the child redirection plus an optional parent
 -- `Handle` to return, optional temporary files to clean up on reap,

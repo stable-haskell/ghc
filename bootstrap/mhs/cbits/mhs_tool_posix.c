@@ -159,6 +159,35 @@ mhs_tool_handle_fd(void *p)
   return fd;
 }
 
+/* Atomically create a unique empty file from a template ending in
+ * "XXXXXX" (modified in place to the created path) via mkstemp(3):
+ * mode 0600, O_CREAT | O_EXCL, so a pre-created symlink at a guessed
+ * path in a shared /tmp can never redirect the caller's write.
+ * The descriptor is closed again -- callers reopen by path.
+ * Returns 0 on success, -1 with errno set on failure.
+ */
+int
+mhs_tool_mktemp(char *tmpl)
+{
+  int fd;
+
+  if (tmpl == NULL) {
+    errno = EINVAL;
+    return -1;
+  }
+  fd = mkstemp(tmpl);
+  if (fd < 0) {
+    return -1;
+  }
+  if (close(fd) != 0) {
+    int saved = errno;
+    unlink(tmpl);
+    errno = saved;
+    return -1;
+  }
+  return 0;
+}
+
 /* Change the working directory. Returns 0 on success, -1 with errno
  * set on failure.
  */

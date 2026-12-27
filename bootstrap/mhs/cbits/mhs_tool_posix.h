@@ -19,6 +19,7 @@ int mhs_tool_spawn(const char *prog, char *const *argv,
 int mhs_tool_waitpid(int pid, int *code);
 int mhs_tool_handle_fd(void *p);
 int mhs_tool_chdir(const char *path);
+int mhs_tool_mktemp(char *tmpl);
 int64_t mhs_mtime(const char *path);
 
 #endif /* MHS_TOOL_POSIX_H */

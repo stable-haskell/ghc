@@ -63,9 +63,6 @@ import GHC.Prelude.Basic
 import GHC.Prelude
 #endif
 
-#if defined(__MHS__)
-import Data.IORef (IORef, newIORef, atomicModifyIORef')
-#endif
 import GHC.Data.FastString
 import GHC.Utils.Encoding
 #if !defined(__MHS__)
@@ -133,8 +130,9 @@ instance Show StringBuffer where
 -- managed by the garbage collector.
 hGetStringBuffer :: FilePath -> IO StringBuffer
 #if defined(__MHS__)
--- No hSeek/hTell and binary handles yield raw bytes, so strip a BOM
--- in-buffer after the read instead of seeking past it (see skipBOM).
+-- Binary handles yield raw bytes, so strip a BOM in-buffer after
+-- the read instead of seeking past it (see skipBOM).  This handle
+-- is freshly opened, so the read always starts at position 0.
 hGetStringBuffer fname = do
    h <- openBinaryFile fname ReadMode
    size_i <- hFileSize h
@@ -167,24 +165,19 @@ hGetStringBuffer fname = do
 
 hGetStringBufferBlock :: Handle -> Int -> IO StringBuffer
 #if defined(__MHS__)
--- MicroHs Handle has no hTell.  A short read is end-of-file.
--- A BOM is stripped in-buffer on the first block read from a handle:
--- bomCheckedHandles records handles whose first block was already read
--- (there is no hTell to test for position 0).  If a closed handle's
--- underlying pointer is later reused, the only consequence is that a
--- BOM in that file is retained, as before -- never corrupted data.
-{-# NOINLINE bomCheckedHandles #-}
-bomCheckedHandles :: IORef [Handle]
-bomCheckedHandles = unsafePerformIO (newIORef [])
-
+-- MicroHs 0.18.3.0 supports hTell: strip a BOM in-buffer only when
+-- the pre-read position is 0.  (A global handle registry is not
+-- usable here: MicroHs compares handles by underlying pointer, and
+-- a closed handle's pointer is reused by later openings, 5/5 in a
+-- runtime probe, which would suppress stripping on reopened files.)
+-- A short read is end-of-file.
 hGetStringBufferBlock handle wanted = do
+  pos <- hTell handle
   buf <- mallocForeignPtrArray (wanted + 3)
   unsafeWithForeignPtr buf $ \ptr -> do
     r <- if wanted == 0 then return 0 else hGetBuf handle ptr wanted
     sb <- newUTF8StringBuffer buf ptr r
-    first <- atomicModifyIORef' bomCheckedHandles $ \hs ->
-               if handle `elem` hs then (hs, False) else (handle : hs, True)
-    if first && r >= 3 then do
+    if pos == 0 && r >= 3 then do
       bom <- hasBOMPrefix ptr
       return (if bom then sb { cur = 3 } else sb)
     else return sb
