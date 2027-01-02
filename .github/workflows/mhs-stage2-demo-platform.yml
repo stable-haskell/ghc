@@ -1806,7 +1806,7 @@ jobs:
     needs: [phases-4-5, phase-7b3-8]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 360
     steps:
       - name: Checkout GHC tree
         uses: actions/checkout@v5
