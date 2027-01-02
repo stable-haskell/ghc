@@ -45,8 +45,8 @@ jobs:
           - { plat: x86_64-linux,   ghc: '98', dynamic: 1, runner: '"ubuntu-latest"' }
           - { plat: aarch64-linux,  ghc: '98', dynamic: 0, runner: '"ubuntu-24.04-arm"' }
           - { plat: aarch64-linux,  ghc: '98', dynamic: 1, runner: '"ubuntu-24.04-arm"' }
-          - { plat: aarch64-darwin, ghc: '98', dynamic: 0, runner: '["self-hosted", "nix"]' }
-          - { plat: aarch64-darwin, ghc: '98', dynamic: 1, runner: '["self-hosted", "nix"]' }
+          - { plat: aarch64-darwin, ghc: '98', dynamic: 0, runner: '"macos-latest"' }
+          - { plat: aarch64-darwin, ghc: '98', dynamic: 1, runner: '"macos-latest"' }
 
     steps:
     # Ephemeral Tart VMs: 80GB disk split between system (41GB APFS, ~7GB free
@@ -92,8 +92,14 @@ jobs:
     # These are baked into the base image but we verify defensively.
     - name: Ensure devx prerequisites
       run: |
-        export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
-        command -v zstd || nix-env -iA nixpkgs.zstd
+        export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:$PATH"
+        if ! command -v zstd >/dev/null 2>&1; then
+          if command -v nix-env >/dev/null 2>&1; then
+            nix-env -iA nixpkgs.zstd
+          elif command -v brew >/dev/null 2>&1; then
+            brew install zstd
+          fi
+        fi
         sudo mkdir -p /usr/local/bin
 
     - uses: input-output-hk/actions/devx@latest
@@ -139,7 +145,7 @@ jobs:
     # GIT_COMMIT_ID env var instead of running 'git rev-parse HEAD'.
     - name: Build stage0 + stage1
       shell: devx {0}
-      timeout-minutes: 30
+      timeout-minutes: 45
       run: |
         set -eo pipefail
         export CABAL_DIR="$GITHUB_WORKSPACE/_build/cabal-dir"
@@ -190,7 +196,7 @@ jobs:
 
     - name: Build stage2
       shell: devx {0}
-      timeout-minutes: 60
+      timeout-minutes: 90
       run: |
         set -eo pipefail
         export CABAL_DIR="$GITHUB_WORKSPACE/_build/cabal-dir"
@@ -347,8 +353,8 @@ jobs:
           - { plat: x86_64-linux,   ghc: '98', dynamic: 1, runner: '"ubuntu-latest"' }
           - { plat: aarch64-linux,  ghc: '98', dynamic: 0, runner: '"ubuntu-24.04-arm"' }
           - { plat: aarch64-linux,  ghc: '98', dynamic: 1, runner: '"ubuntu-24.04-arm"' }
-          - { plat: aarch64-darwin, ghc: '98', dynamic: 0, runner: '["self-hosted", "nix"]' }
-          - { plat: aarch64-darwin, ghc: '98', dynamic: 1, runner: '["self-hosted", "nix"]' }
+          - { plat: aarch64-darwin, ghc: '98', dynamic: 0, runner: '"macos-latest"' }
+          - { plat: aarch64-darwin, ghc: '98', dynamic: 1, runner: '"macos-latest"' }
 
     steps:
     - name: Clean workspace
@@ -378,8 +384,14 @@ jobs:
 
     - name: Ensure devx prerequisites
       run: |
-        export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
-        command -v zstd || nix-env -iA nixpkgs.zstd
+        export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:$PATH"
+        if ! command -v zstd >/dev/null 2>&1; then
+          if command -v nix-env >/dev/null 2>&1; then
+            nix-env -iA nixpkgs.zstd
+          elif command -v brew >/dev/null 2>&1; then
+            brew install zstd
+          fi
+        fi
         sudo mkdir -p /usr/local/bin
 
     - uses: input-output-hk/actions/devx@latest
@@ -592,7 +604,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { plat: aarch64-darwin, devx-plat: aarch64-darwin, runner: '["self-hosted", "nix"]' }
+          - { plat: aarch64-darwin, devx-plat: aarch64-darwin, runner: '"macos-latest"' }
           - { plat: x86_64-linux,   devx-plat: x86_64-linux,   runner: '"ubuntu-latest"' }
           - { plat: aarch64-linux,  devx-plat: aarch64-linux,  runner: '"ubuntu-24.04-arm"' }
 
@@ -633,8 +645,14 @@ jobs:
 
     - name: Ensure devx prerequisites
       run: |
-        export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
-        command -v zstd || nix-env -iA nixpkgs.zstd
+        export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:$PATH"
+        if ! command -v zstd >/dev/null 2>&1; then
+          if command -v nix-env >/dev/null 2>&1; then
+            nix-env -iA nixpkgs.zstd
+          elif command -v brew >/dev/null 2>&1; then
+            brew install zstd
+          fi
+        fi
         sudo mkdir -p /usr/local/bin
 
     - uses: input-output-hk/actions/devx@latest
@@ -698,12 +716,16 @@ jobs:
             sudo apt-get install -y --no-install-recommends nodejs
             ;;
           Darwin)
-            export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+            export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
             for tool in jq unzip zstd node; do
               if ! command -v "$tool" >/dev/null 2>&1; then
                 pkg="$tool"
                 [ "$tool" = "node" ] && pkg="nodejs"
-                /nix/var/nix/profiles/default/bin/nix-env -iA "nixpkgs.$pkg"
+                if command -v nix-env >/dev/null 2>&1; then
+                  nix-env -iA "nixpkgs.$pkg"
+                elif command -v brew >/dev/null 2>&1; then
+                  brew install "$tool"
+                fi
               fi
             done
             ;;
