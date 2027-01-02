@@ -1103,7 +1103,6 @@ jobs:
             --logs-dir "$LDIR"
             --ghc
             build
-            "$CABAL_JOBS"
             --project-file cabal.project.stage2.mhs
             --builddir "$BDIR"
             --with-compiler="$S1/bin/ghc"
@@ -1114,10 +1113,12 @@ jobs:
             --ghc-options "-ghcversion-file=$GITHUB_WORKSPACE/rts/include/ghcversion.h"
           )
 
+          # rts has build-type: Configure with 5 sublibraries sharing rts/;
+          # building sublibraries concurrently races on configure temp files.
           T phase7-rts "Phase 7a — Stage 2 rts" -- \
-            "${CABAL_STAGE2[@]}" rts
+            "${CABAL_STAGE2[@]}" -j1 rts
           T phase7-boot-libs "Phase 7a — Stage 2 boot libraries + ghc-iserv" -- \
-            "${CABAL_STAGE2[@]}" \
+            "${CABAL_STAGE2[@]}" "$CABAL_JOBS" \
               lib:base lib:containers lib:bytestring lib:text \
               lib:ghc-internal lib:ghc-prim lib:template-haskell \
               lib:ghci lib:Cabal-syntax lib:Cabal exe:ghc-iserv
@@ -1932,7 +1933,6 @@ jobs:
             --logs-dir "$LDIR"
             --ghc
             build
-            "$CABAL_JOBS"
             --project-file cabal.project.stage3.mhs
             --builddir "$BDIR"
             --with-compiler="$S2/bin/ghc"
@@ -1943,14 +1943,16 @@ jobs:
             --ghc-options "-ghcversion-file=$GITHUB_WORKSPACE/rts/include/ghcversion.h"
           )
 
+          # rts has build-type: Configure with 5 sublibraries sharing rts/;
+          # building sublibraries concurrently races on configure temp files.
           T phase9-rts "Phase 9b — Stage 3 (-O1) rts" -- \
-            "${CABAL_STAGE3[@]}" rts
+            "${CABAL_STAGE3[@]}" -j1 rts
           T phase9-exes "Phase 9c — Stage 3 (-O1) GHC + executables" -- \
-            "${CABAL_STAGE3[@]}" \
+            "${CABAL_STAGE3[@]}" "$CABAL_JOBS" \
               exe:ghc exe:ghc-pkg exe:hsc2hs exe:unlit exe:runghc \
               exe:hp2ps exe:ghc-iserv exe:haddock exe:hpc
           T phase9-libs "Phase 9d — Stage 3 (-O1) core libraries" -- \
-            "${CABAL_STAGE3[@]}" \
+            "${CABAL_STAGE3[@]}" "$CABAL_JOBS" \
               lib:base lib:containers lib:bytestring lib:text \
               lib:ghc-internal lib:ghc-prim lib:template-haskell
 
