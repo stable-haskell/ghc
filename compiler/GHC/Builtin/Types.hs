@@ -7,6 +7,7 @@ Wired-in knowledge about {\em non-primitive} types
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ParallelListComp #-}
 {-# LANGUAGE MultiWayIf #-}
+{-# LANGUAGE CPP #-}
 
 {-# OPTIONS_GHC -Wno-incomplete-uni-patterns #-}
 
@@ -211,7 +212,11 @@ import GHC.Unit.Module        ( Module )
 import Data.Maybe
 import Data.Array
 import GHC.Data.FastString
+#if defined(__MHS__)
+import GHC.Data.BooleanFormula ( BooleanFormula(And) )
+#else
 import GHC.Data.BooleanFormula ( mkAnd )
+#endif
 
 import GHC.Utils.Outputable
 import GHC.Utils.Misc
@@ -1823,12 +1828,24 @@ eqSCSelId, heqSCSelId, coercibleSCSelId :: Id
 mk_class :: TyCon -> PredType -> Id -> Class
 mk_class tycon sc_pred sc_sel_id
   = mkClass (tyConName tycon) (tyConTyVars tycon) [] [sc_pred] [sc_sel_id]
+#if defined(__MHS__)
+-- 'mkAnd []' is 'And []', but 'mkAnd' needs 'Eq'/'UnXRec' constraints
+-- MicroHs cannot discharge through the 'XRec' type family; use the
+-- constructor directly (same meaning). GHC keeps the upstream spelling.
+            [] [] (And []) tycon
+#else
             [] [] (mkAnd []) tycon
+#endif
 
 mk_ctuple_class :: TyCon -> ThetaType -> [Id] -> Class
 mk_ctuple_class tycon sc_theta sc_sel_ids
   = mkClass (tyConName tycon) (tyConTyVars tycon) [] sc_theta sc_sel_ids
+#if defined(__MHS__)
+-- As in 'mk_class' above: 'And []' for MicroHs.
+            [] [] (And []) tycon
+#else
             [] [] (mkAnd []) tycon
+#endif
 
 {- *********************************************************************
 *                                                                      *

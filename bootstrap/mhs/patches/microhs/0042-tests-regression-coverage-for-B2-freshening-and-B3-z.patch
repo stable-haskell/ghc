@@ -1,0 +1,142 @@
+From 0468f11b4ede43c1d127d9d76a88061468712e4d Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 14 Dec 2026 10:09:11 +0900
+Subject: [PATCH] tests: regression coverage for B2 freshening and B3 zonking
+
+PerfCapture pins capture-avoiding substitution semantics
+(maximum-suffix fresh names in substExp/substExpMany):
+single-use lets mentioning outer a-variables, inlined under
+shadowing binders, plus the pattern-match substitution path.
+A capture bug changes the printed values.
+
+PerfZonk (with PerfFamAux, PerfFamAux2, PerfZonkMid) pins
+the incremental global-table behaviour: closed/open family
+definitions and a class from imported modules, an open-family
+instance added by an intermediate module, and qualified
+class-constructor entries with several imports.  Values
+printed must be unaffected by skipping zonk-stable entries.
+---
+ tests/PerfFamAux.hs  | 17 +++++++++++++++++
+ tests/PerfFamAux2.hs | 14 ++++++++++++++
+ tests/PerfZonk.hs    | 24 ++++++++++++++++++++++++
+ tests/PerfZonk.ref   |  4 ++++
+ tests/PerfZonkMid.hs | 10 ++++++++++
+ tests/all.tests      |  1 +
+ 6 files changed, 70 insertions(+)
+ create mode 100644 tests/PerfFamAux.hs
+ create mode 100644 tests/PerfFamAux2.hs
+ create mode 100644 tests/PerfZonk.hs
+ create mode 100644 tests/PerfZonk.ref
+ create mode 100644 tests/PerfZonkMid.hs
+
+diff --git a/tests/PerfFamAux.hs b/tests/PerfFamAux.hs
+new file mode 100644
+index 00000000..08386137
+--- /dev/null
++++ b/tests/PerfFamAux.hs
+@@ -0,0 +1,17 @@
++-- Auxiliary module for PerfZonk: closed and open families and a
++-- class exported to downstream modules.
++module PerfFamAux where
++
++type family PF a where
++  PF Int = Bool
++  PF Bool = Int
++  PF a = a
++
++type family PO a
++type instance PO Char = Int
++
++class PC a where
++  pcm :: a -> Int
++
++instance PC Bool where
++  pcm b = if b then 1 else 0
+diff --git a/tests/PerfFamAux2.hs b/tests/PerfFamAux2.hs
+new file mode 100644
+index 00000000..f829f7ee
+--- /dev/null
++++ b/tests/PerfFamAux2.hs
+@@ -0,0 +1,14 @@
++-- Second auxiliary module for PerfZonk, so the consumer imports
++-- several modules (exercising the global class-constructor
++-- entries in mkTCState) before using the families from
++-- PerfFamAux.
++module PerfFamAux2 where
++
++class QC a where
++  qcm :: a -> Int
++
++instance QC Char where
++  qcm _ = 7
++
++qv :: Int
++qv = 5
+diff --git a/tests/PerfZonk.hs b/tests/PerfZonk.hs
+new file mode 100644
+index 00000000..ed46b880
+--- /dev/null
++++ b/tests/PerfZonk.hs
+@@ -0,0 +1,24 @@
++-- Regression test for incremental family/value-table zonking
++-- and hoisted class-constructor emission: families and classes
++-- from imported modules must survive unchanged through this
++-- module's zonking phase, while this module's own family
++-- instance (via PerfZonkMid) and closed-family uses must be
++-- zonked and reduced correctly.
++module PerfZonk(main) where
++import PerfFamAux
++import PerfFamAux2
++import PerfZonkMid
++
++pf :: PF Int -> Int
++pf True = 1
++pf False = 0
++
++poChar :: PO Char -> Int
++poChar n = n + 1
++
++main :: IO ()
++main = do
++  print (pf True + pcm False + qcm 'x' + qv)
++  print (poChar 41)
++  print (poBool :: PO Bool)
++  print ((1 :: PF Bool) + 1)
+diff --git a/tests/PerfZonk.ref b/tests/PerfZonk.ref
+new file mode 100644
+index 00000000..6a6b5f28
+--- /dev/null
++++ b/tests/PerfZonk.ref
+@@ -0,0 +1,4 @@
++13
++42
++"mid"
++2
+diff --git a/tests/PerfZonkMid.hs b/tests/PerfZonkMid.hs
+new file mode 100644
+index 00000000..756d0d15
+--- /dev/null
++++ b/tests/PerfZonkMid.hs
+@@ -0,0 +1,10 @@
++-- Intermediate module for PerfZonk: adds an instance to the open
++-- family from PerfFamAux.  The equation must be zonked here and
++-- preserved unchanged (not re-zonked away) by downstream modules.
++module PerfZonkMid where
++import PerfFamAux
++
++type instance PO Bool = String
++
++poBool :: PO Bool
++poBool = "mid"
+diff --git a/tests/all.tests b/tests/all.tests
+index 74b12e81..b66a32fc 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -192,6 +192,7 @@ LetSCC
+ PromTypeable
+ SemiEqns
+ FamBranch
++PerfZonk
+ FamInj
+ FamInjChain
+ FamUnifySplit

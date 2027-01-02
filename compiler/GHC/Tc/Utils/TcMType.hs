@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP                   #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE LambdaCase            #-}
 {-# LANGUAGE MultiWayIf            #-}
@@ -441,7 +442,12 @@ newInferExpTypeFRR :: InferInstFlag -> FixedRuntimeRepContext -> TcM ExpTypeFRR
 newInferExpTypeFRR iif frr_orig
   = do { th_lvl <- getThLevel
        ; let mb_frr = case th_lvl of
+#if defined(__MHS__)
+                        -- Empty record match on this pattern synonym is rejected.
+                        TypedBrack _ -> IFRR_Any
+#else
                         TypedBrack {} -> IFRR_Any
+#endif
                         _             -> IFRR_Check frr_orig
                -- mb_frr: see [Wrinkle: Typed Template Haskell]
                -- in Note [hasFixedRuntimeRep] in GHC.Tc.Utils.Concrete.
@@ -806,7 +812,12 @@ mkConcreteInfo :: ConcreteTvOrigin -> TcM MetaInfo
 mkConcreteInfo conc_origin
   = do { th_lvl <- getThLevel
        ; case th_lvl of
+#if defined(__MHS__)
+            -- Empty record match on this pattern synonym is rejected.
+            TypedBrack _ -> return TauTv
+#else
             TypedBrack {} -> return TauTv
+#endif
             _             -> return (ConcreteTv conc_origin) }
 
 newPatTyVar :: Name -> Kind -> TcM TcTyVar
@@ -2301,14 +2312,18 @@ to short-cut the process for built-in types.  We can do this in two places;
 -}
 
 tcShortCutLit :: HsOverLit GhcRn -> ExpRhoType -> TcM (Maybe (HsOverLit GhcTc))
-tcShortCutLit lit@(OverLit { ol_val = val, ol_ext = OverLitRn rebindable _}) exp_res_ty
+tcShortCutLit (OverLit { ol_val = val, ol_ext = OverLitRn rebindable _}) exp_res_ty
   | not rebindable
   , Just res_ty <- checkingExpType_maybe exp_res_ty
   = do { dflags <- getDynFlags
        ; let platform = targetPlatform dflags
        ; case shortCutLit platform val res_ty of
+            -- MicroHs keeps the original pass on a record update, so
+            -- rebuild OverLit. Same meaning as
+            -- @lit { ol_ext = OverLitTc False expr res_ty }@.
             Just expr -> return $ Just $
-                         lit { ol_ext = OverLitTc False expr res_ty }
+                         (OverLit { ol_ext = OverLitTc False expr res_ty
+                                  , ol_val = val } :: HsOverLit GhcTc)
             Nothing   -> return Nothing }
   | otherwise
   = return Nothing

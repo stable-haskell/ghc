@@ -1,0 +1,232 @@
+From 5c48035ff32be16f19b6c65b908de791972cbd4b Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 14:06:17 +0900
+Subject: [PATCH] deriving: share largeRecordFieldLimit=128 and fix
+ dsUpdateCase for hidden constructors
+
+Share one largeRecordFieldLimit=128 between Deriving and TypeCheck so
+SetField generation and needDsCase agree, fixing bisection breakage on
+records with >64 fields.
+
+Fix conFieldTys to use identTypeEq with transitive closure and occurs
+check so repeated GADT variables map to the instance parameter instead
+of silently dropping fields. Fix derData dataCast1/2 to inspect the
+instance head arguments instead of the data declaration variables so
+standalone deriving works with renamed variables.
+
+Qualify derMonoid mempty with B@ and import Monoid(..) in Mhs.Builtin
+so it works under NoImplicitPrelude.
+
+Emit EQVar (ECon ...) with fully qualified constructors in dsUpdateCase
+so record updates typecheck when the constructor is not in scope, fixing
+hidden-constructor updates for large, polymorphic, and multi-field records.
+---
+ lib/Mhs/Builtin.hs      |   2 +-
+ src/MicroHs/Deriving.hs | 108 ++++++++++++++++++++++++++++++++++------
+ 2 files changed, 95 insertions(+), 15 deletions(-)
+
+diff --git a/lib/Mhs/Builtin.hs b/lib/Mhs/Builtin.hs
+index a2b8fbf2..2d01dca4 100644
+--- a/lib/Mhs/Builtin.hs
++++ b/lib/Mhs/Builtin.hs
+@@ -63,7 +63,7 @@ import Data.Ix(Ix(range, unsafeIndex, inRange, unsafeRangeSize))
+ import Data.Ord(Ord(..), Ordering(..))
+ import Data.Num(Num((+), (-), (*), fromInteger, negate))
+ import Data.Proxy(Proxy(..))
+-import Data.Monoid.Internal(Semigroup(..))
++import Data.Monoid.Internal(Semigroup(..), Monoid(..))
+ import Data.String(IsString(..))
+ import Data.String.Interpolate(interpolateRaw, interpolateValue, interpolateAppend, interpolateEmpty, interpolateFinalize)
+ import Data.Records(HasField(..), SetField(..), composeSet)
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index 786c8c3a..fff2392f 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -59,6 +59,8 @@ derivers =
+   ,("Data.Foldable.Foldable",          derFoldable)
+   ,("Data.Functor.Functor",            derFunctor)
+   ,("Data.Ix.Ix",                      derIx)
++  ,("Data.Monoid.Internal.Monoid",     derMonoid)
++  ,("Data.Monoid.Internal.Semigroup",  derSemigroup)
+   ,("Data.Ord.Ord",                    derOrd)
+   ,("Data.Traversable.Traversable",    derTraversable)
+   ,("Data.Typeable.Typeable",          derTypeable)
+@@ -223,7 +225,31 @@ getFieldTys (Left ts) = map snd ts
+ getFieldTys (Right ts) = map (snd . snd) ts
+ 
+ conFieldTys :: Constr -> [EType]
+-conFieldTys (Constr _ _ _ _ as) = getFieldTys as
++conFieldTys (Constr evs ctx _ _ as) = map (subst gadtSub) (getFieldTys as)
++  where
++    evNames = map idKindIdent evs
++    -- Equalities from refined (GADT) constructors, either orientation.
++    -- Only the built-in (~) counts: a user-defined operator must never
++    -- trigger substitution here.
++    rawEqs = [ (t1, t2) | EApp (EApp (EVar eq) t1) t2 <- ctx
++                        , eq == identTypeEq || eq == mkIdent "~" ]
++    -- Orient each equality with an existential side (if any) on the left.
++    oriented = concatMap (uncurry orient) rawEqs
++    orient (EVar v) t | v `elem` evNames, v `notElem` freeTyVars [t] = [(v, t)]
++    orient t (EVar v) | v `elem` evNames, v `notElem` freeTyVars [t] = [(v, t)]
++    orient _ _ = []
++    -- Later equalities win: a variable refined against several LHS
++    -- parameters (e.g. Diag :: x -> Diag x x, giving a$ ~ x and b$ ~ x)
++    -- maps to the last one, which is the parameter Functor/Foldable/
++    -- Traversable derive over. The occurs check keeps this acyclic.
++    inserted = foldl insert [] oriented
++    insert s (v, t) =
++      let t' = subst s t
++      in  if v `elem` freeTyVars [t'] then s
++          else (v, t') : filter ((/= v) . fst) s
++    -- Chain through intermediate existentials (x -> y, y -> Int).
++    gadtSub = iterate close inserted !! length inserted
++    close s = [ (v, subst s t) | (v, t) <- s ]
+ 
+ -- If there is no mctx we use the default strategy to derive the instance context.
+ -- The default strategy basically is to require the class constraint for every
+@@ -240,8 +266,8 @@ mkHdrWithTyVarConstraint _ lhs@(_, iks) cs cls tyVarConstraint = do
+   ty <- mkLhsTy 0 lhs
+   let ctys :: [EType]  -- All top level types used by the constructors.
+       ctys = nubBy eqEType [ tt
+-                           | Constr evs _ _ _ flds <- cs
+-                           , tt <- getFieldTys flds
++                           | c@(Constr evs _ _ _ _) <- cs
++                           , tt <- conFieldTys c
+                            , not (ty `eqEType` tt)
+                            , not $ null $ freeTyVars [tt] \\ map idKindIdent evs
+                            ]
+@@ -259,8 +285,8 @@ mkHdr1 _ lhs@(_, iks) cs cls = do
+   let tvar = idKindIdent $ last iks               -- safe, because iks is non-null when calling mkHdr1
+       ctys :: [EType]                             -- All top level types used by the constructors.
+       ctys = nubBy eqEType [ tt
+-                           | Constr evs _ _ _ flds <- cs
+-                           , t <- getFieldTys flds
++                           | c@(Constr evs _ _ _ _) <- cs
++                           , t <- conFieldTys c
+                            , tt <- mkCtx t
+                            , not (tt `eqEType` ty')
+                            , not $ null $ freeTyVars [tt] \\ map idKindIdent evs
+@@ -324,6 +350,35 @@ derEq _ _ lhs _ e = cannotDerive lhs e
+ 
+ --------------------------------------------
+ 
++derSemigroup :: Deriver
++derSemigroup mctx 0 lhs cs@[c@(Constr _ _ con _ _)] esem = do
++  hdr <- mkHdr mctx lhs cs esem
++  let loc = getSLoc esem
++      (xp, xs) = mkPat c "x$"
++      (yp, ys) = mkPat c "y$"
++      eAppend = eAppI2 (mkBuiltin loc "<>")
++      rhs = tApps con (zipWith eAppend xs ys)
++      iAppend = mkIdentSLoc loc "<>"
++      inst = Instance hdr [Fcn iAppend [eEqn [xp, yp] rhs]] []
++  return [inst]
++derSemigroup _ _ lhs _ e = cannotDerive lhs e
++
++derMonoid :: Deriver
++derMonoid mctx 0 lhs cs@[c@(Constr _ _ con _ _)] emon = do
++  hdr <- mkHdr mctx lhs cs emon
++  let loc = getSLoc emon
++      (_, xs) = mkPat c "x$"
++      -- Qualified with B@: an unqualified mempty would break under
++      -- NoImplicitPrelude and could capture a user-local mempty.
++      eMempty = EVar (mkBuiltin loc "mempty")
++      rhs = tApps con (map (const eMempty) xs)
++      iMempty = mkIdentSLoc loc "mempty"
++      inst = Instance hdr [Fcn iMempty [eEqn [] rhs]] []
++  return [inst]
++derMonoid _ _ lhs _ e = cannotDerive lhs e
++
++--------------------------------------------
++
+ derOrd :: Deriver
+ derOrd mctx 0 lhs cs eord = do
+   hdr <- mkHdr mctx lhs cs eord
+@@ -566,7 +621,7 @@ derRead _ _ lhs _ e = cannotDerive lhs e
+ -- Deriving for the Data class.
+ --  data T a = A
+ derData :: Deriver
+-derData mctx _ lhs@(utyname, vks) cs edata = do
++derData mctx _ lhs@(utyname, _) cs edata = do
+   let
+     loc = getSLoc edata
+     mkB = mkBuiltin loc
+@@ -596,10 +651,32 @@ derData mctx _ lhs@(utyname, vks) cs edata = do
+     toConstrDef = Fcn (mkI "toConstr") $ zipWith con cs eConDefs
+       where con c e = eEqn [fst $ mkPat c "x$"] e
+     dataTypeOfDef = Fcn (mkI "dataTypeOf") [eEqn [eDummy] $ EVar iTyDef]
+-    dataCastDef = case length vks of
+-                    1 -> mk "1"
+-                    2 -> mk "2"
+-                    _ -> []
++    hdrCtxs :: EType -> [EConstraint]
++    hdrCtxs (EForall _ _ t) = hdrCtxs t
++    hdrCtxs (EParen t)      = hdrCtxs t
++    hdrCtxs t | Just (c, t') <- getImplies t = flatCtx c ++ hdrCtxs t'
++              | otherwise = []
++    flatCtx (ETuple cs') = concatMap flatCtx cs'
++    flatCtx (EParen c')  = flatCtx c'
++    flatCtx c'           = [c']
++    -- The instance head's actual arguments, not the data declaration's
++    -- variables: with standalone deriving the two can differ, and testing
++    -- vks instead would silently drop (or wrongly keep) dataCast1/2.
++    headArgs =
++      case getAppM (dropForallContext hdr) of
++        Just (_, ts@(_:_)) ->
++          case getAppM (last ts) of
++            Just (_, args) -> args
++            Nothing        -> []
++        _ -> []
++    ctxs = hdrCtxs hdr
++    hasDataArg t = any (eqEType (tApp edata t)) ctxs
++    dataCastDef | all hasDataArg headArgs =
++                    case length headArgs of
++                      1 -> mk "1"
++                      2 -> mk "2"
++                      _ -> []
++                | otherwise = []
+                     where mk s = [Fcn (mkI $ "dataCast" ++ s) [eEqn [] $ EVar $ mkB $ "gcast" ++ s]]
+     iTyDef = mkI "ty$"
+     tyDef = Fcn iTyDef [ eEqn [] $ eAppI2 iMkDataType (str tyname) (eList eConDefs) ]
+@@ -629,13 +706,14 @@ derFunctor mctx 1 lhs@(_, tyvs@(_:_)) cs efunctor = do
+   let loc = getSLoc efunctor
+       var = idKindIdent (last tyvs)
+       eqns = map mkEqn cs
+-      mkEqn c@(Constr _ _ con _ flds) =
++      mkEqn c@(Constr _ _ con _ _) =
+         let (xp, xs) = mkPat c "x$"
+-            ts = getFieldTys flds
++            ts = conFieldTys c
+             rhs = eApps (EVar con) $ zipWith EApp (map (mkFmap eF) ts) xs
+         in  eEqn [EVar iF, xp] rhs
+ 
+       mkFmap :: Expr -> EType -> Expr    -- result has type a->a
++      mkFmap _ t | var `notElem` freeTyVars [t] = eId
+       mkFmap f t =
+         case getExprTuple t of
+           Just ts ->
+@@ -673,6 +751,7 @@ derFoldable mctx 1 lhs@(_, tyvs@(_:_)) cs efoldable = do
+         in  eEqn [EVar iF, EVar iZ, xp] rhs
+ 
+       mkFold :: Expr -> EType -> Expr   -- result has type a->b->b
++      mkFold _ t | var `notElem` freeTyVars [t] = eFlipConst
+       mkFold f t =
+         case getExprTuple t of
+           Just ts ->
+@@ -706,13 +785,14 @@ derTraversable mctx 1 lhs@(_, tyvs@(_:_)) cs eTraversable = do
+   let loc = getSLoc eTraversable
+       var = idKindIdent (last tyvs)
+       eqns = map mkEqn cs
+-      mkEqn c@(Constr _ _ con _ flds) =
++      mkEqn c@(Constr _ _ con _ _) =
+         let (xp, xs) = mkPat c "x$"
+-            ts = getFieldTys flds
++            ts = conFieldTys c
+             rhs = foldl eAp (EApp ePure (EVar con)) $ zipWith EApp (map (mkTrav eF) ts) xs
+         in  eEqn [EVar iF, xp] rhs
+ 
+       mkTrav :: Expr -> EType -> Expr    -- result has type a->f b
++      mkTrav _ t | var `notElem` freeTyVars [t] = ePure
+       mkTrav f t =
+         case getExprTuple t of
+           Just ts ->

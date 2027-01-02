@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP               #-}
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE LambdaCase          #-}
@@ -549,6 +550,12 @@ rnHsTyKi env tv@(HsTyVar _ ip (L loc rdr_name))
        ; explicit_level_imports <- xoptM LangExt.ExplicitLevelImports
        ; let loc_gre_with_rdr = L loc $ WithUserRdr rdr_name gre
              name = greName gre
+             -- fmap fixes the occurrence as GenLocated, and MicroHs then
+             -- will not reduce LIdOccP (XRec (GhcPass 'Renamed)) back to
+             -- that. Rebuild it under the renamed-pass signature. Same value
+             -- as `fmap greName <$> loc_gre_with_rdr`.
+             occ :: LIdOccP GhcRn
+             occ = L loc (WithUserRdr rdr_name name)
        ; if  | explicit_level_imports
              -- See Note [Strict level checks with ExplicitLevelImports]
              -> checkThLocalNameNoLift loc_gre_with_rdr
@@ -566,7 +573,7 @@ rnHsTyKi env tv@(HsTyVar _ ip (L loc rdr_name))
        ; when (isDataConName name && not (isPromoted ip)) $
          -- NB: a prefix symbolic operator such as (:) is represented as HsTyVar.
             addDiagnostic (TcRnUntickedPromotedThing $ UntickedConstructor Prefix name)
-       ; return (HsTyVar noAnn ip $ fmap greName <$> loc_gre_with_rdr, unitFV name) }
+       ; return (HsTyVar noAnn ip occ, unitFV name) }
 
 rnHsTyKi env ty@(HsOpTy _ prom ty1 l_op ty2)
   = setSrcSpan (getLocA l_op) $
@@ -1196,8 +1203,10 @@ bindHsForAllTelescopes doc (tele:teles) thing_inside =
     thing_inside (tele':teles')
 
 -- See Note [Wildcard binders in disallowed contexts] in GHC.Hs.Type
+-- Callers pass renamed binders. Pinning GhcRn lets Anno reduce to
+-- SrcSpanAnnA; a polymorphic GhcPass p does not, so locA has no HasLoc.
 checkForAllTelescopeWildcardBndrs :: HsDocContext
-                                  -> [LHsTyVarBndr flag (GhcPass p)]
+                                  -> [LHsTyVarBndr flag GhcRn]
                                   -> RnM ()
 checkForAllTelescopeWildcardBndrs doc tvbs = mapM_ report_err wc_bndr_locs
   where
@@ -1385,7 +1394,9 @@ rnHsConDeclRecFields ctxt fls fields
 rnField :: FastStringEnv FieldLabel -> RnTyKiEnv -> LHsConDeclRecField GhcPs
         -> RnM (LHsConDeclRecField GhcRn, FreeVars)
 rnField fl_env env (L l (HsConDeclRecField _ names ty))
-  = do { let new_names = map (fmap (lookupField fl_env)) names
+  = do { -- LFieldOcc is XRec, which has no Functor instance under MicroHs.
+         -- Anno (FieldOcc (GhcPass p)) is SrcSpanAnnA on every pass.
+         let new_names = map (\ (L ln n) -> L ln (lookupField fl_env n)) names
        ; (new_ty, fvs) <- rnHsConDeclFieldTyKi env ty
        ; return (L l (HsConDeclRecField noExtField new_names new_ty)
                 , fvs) }
@@ -1435,8 +1446,17 @@ mkHsOpTyRn :: PromotionFlag
            -> RnM (HsType GhcRn)
 
 mkHsOpTyRn prom1 op1 fix1 ty1 (L loc2 (HsOpTy _ prom2 ty2a op2 ty2b))
-  = do  { fix2 <- lookupTyFixityRn (fmap getName op2)
-        ; mk_hs_op_ty prom1 op1 fix1 ty1 prom2 op2 fix2 ty2a ty2b loc2 }
+  = do  { -- op2 is LIdOccP GhcRn, i.e. XRec. MicroHs will not reduce that
+          -- to LocatedN, so fmap getName stays on the wrong type. The
+          -- annotation of a renamed WithUserRdr Name is SrcSpanAnnN.
+          let op2' :: LocatedN (WithUserRdr Name)
+              op2' = case op2 of
+                L l occ -> L l occ
+              op_nm :: LocatedN Name
+              op_nm = case op2' of
+                L l occ -> L l (getName occ)
+        ; fix2 <- lookupTyFixityRn op_nm
+        ; mk_hs_op_ty prom1 op1 fix1 ty1 prom2 op2' fix2 ty2a ty2b loc2 }
 
 mkHsOpTyRn prom1 op1 _ ty1 ty2              -- Default case, no rearrangement
   = return (HsOpTy noExtField prom1 ty1 op1 ty2)
@@ -1604,7 +1624,11 @@ checkPrecMatch op (MG { mg_alts = (L _ ms) })
     check (L _ (Match { m_pats = L _ ( (L l1 p1)
                                      : (L l2 p2)
                                      : _) }))
+#if defined(__MHS__)
+      = setSrcSpan (locA (combineSrcSpansA l1 l2 :: SrcSpanAnnA)) $
+#else
       = setSrcSpan (locA $ combineSrcSpansA l1 l2) $
+#endif
         do checkPrec op p1 False
            checkPrec op p2 True
 

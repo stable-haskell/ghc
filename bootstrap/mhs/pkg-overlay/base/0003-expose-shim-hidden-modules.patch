@@ -1,0 +1,39 @@
+diff --git a/base.cabal b/base.cabal
+--- a/base.cabal
++++ b/base.cabal
+@@ -230,10 +230,15 @@ library base
+         -- These should not be exported, but some modules use them
+         Control.Monad.ST_Type
+         Data.ByteString.Internal
+         Data.ByteString.Lazy.Internal
+         MiniPrelude
+         System.IO.Base
+         System.IO.Internal
++        -- Stage 1 shims import these hidden helpers directly, so they
++        -- stay visible outside base: GHC.Real needs Ratio(..) and
++        -- GHC.Read needs choose.
++        Data.Ratio_Type
++        Text.Read.Internal
+         -- temporarily
+         Primitives
+ 
+@@ -270,17 +270,17 @@ library base
+         Data.Orphans
+         Data.List_Type
+         Data.Maybe_Type
+-        Data.Ratio_Type
++--        Data.Ratio_Type
+         Data.Text.Internal
+         Foreign.ForeignPtr_Type
+ --        MiniPrelude
+         Numeric.Read
+         Numeric.Show
+ --        Primitives
+ --        System.IO.Base
+ --        System.IO.Internal
+         System.IO.Open
+         System.IO_Handle
+-        Text.Read.Internal
++--        Text.Read.Internal
+ 
+     build-depends:

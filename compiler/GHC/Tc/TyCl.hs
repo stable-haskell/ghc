@@ -7,7 +7,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE TupleSections, ScopedTypeVariables, MultiWayIf #-}
 {-# LANGUAGE TypeFamilies #-}
-{-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE LambdaCase #-}
 
 -- | Typecheck type and class declarations
@@ -1927,9 +1926,9 @@ getInitialKind InitialKindInfer (FamDecl { tcdFam = decl })
        ; return [tc] }
 
 getInitialKind (InitialKindCheck msig) (FamDecl { tcdFam =
-  FamilyDecl { fdLName     = unLoc -> name
+  FamilyDecl { fdLName     = L _ name
              , fdTyVars    = ktvs
-             , fdResultSig = unLoc -> resultSig
+             , fdResultSig = L _ resultSig
              , fdInfo      = info } } )
   = do { let flav = familyInfoTyConFlavour Nothing info
              ctxt = TyFamResKindCtxt name
@@ -1983,9 +1982,9 @@ check_initial_kind_assoc_fam
   -> TcM TcTyCon
 check_initial_kind_assoc_fam cls
   FamilyDecl
-    { fdLName     = unLoc -> name
+    { fdLName     = L _ name
     , fdTyVars    = ktvs
-    , fdResultSig = unLoc -> resultSig
+    , fdResultSig = L _ resultSig
     , fdInfo      = info }
   = kcDeclHeader (InitialKindCheck CUSK) name flav ktvs $
     case famResultKindSignature resultSig of
@@ -3581,7 +3580,8 @@ tcDataDefn err_ctxt roles_info tc_name
     -- In an hs-boot or a signature file,
     -- a 'data' declaration with no constructors
     -- indicates a nominally distinct abstract data type.
-    mk_tc_rhs (isHsBootOrSig -> True) _ (DataTypeCons _ [])
+    mk_tc_rhs boot _ (DataTypeCons _ [])
+      | isHsBootOrSig boot
       = return AbstractTyCon
 
     mk_tc_rhs _ tycon data_cons = case data_cons of

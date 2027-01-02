@@ -830,6 +830,7 @@ tcFamTyPats fam_tc hs_pats
   where
     fam_name  = tyConName fam_tc
     fam_arity = tyConArity fam_tc
+    lhs_fun   :: LHsType GhcRn
     lhs_fun   = noLocA (HsTyVar noAnn NotPromoted (noLocA $ noUserRdr fam_name))
 
 {- Note [tcFamTyPats: zonking the result kind]
@@ -2585,10 +2586,14 @@ kcCheckDeclHeader_sig
 --   kind(returned PolyTcTyCon) = sig_kind
 --
 kcCheckDeclHeader_sig sig_kind name flav
-          (HsQTvs { hsq_ext      = implicit_nms
+          (HsQTvs { hsq_ext      = implicit_nms_ext
                   , hsq_explicit = hs_tv_bndrs }) kc_res_ki
   = addErrCtxt (TyConDeclCtxt name flav) $
-    do { skol_info <- mkSkolemInfo (TyConSkol flav name)
+    -- XHsQTvs GhcRn is [Name]. MicroHs does not reduce that family
+    -- before Foldable instance search, so null never sees the list.
+    do { let implicit_nms :: [Name]
+             implicit_nms = implicit_nms_ext
+       ; skol_info <- mkSkolemInfo (TyConSkol flav name)
        ; let avoid_occs = map nameOccName (hsLTyVarNames hs_tv_bndrs)
        ; (sig_tcbs :: [TcTyConBinder], sig_res_kind :: Kind)
              <- splitTyConKind skol_info emptyInScopeSet
@@ -4604,7 +4609,11 @@ tyPatToBndr HsTP{hstp_body = (L _ hs_ty)} = go hs_ty where
   go_bvar :: HsType GhcRn -> Maybe (HsBndrVar GhcRn)
   go_bvar (HsTyVar _ _ tv)
     | isTyVarName (getName tv)
-    = Just (HsBndrVar noExtField (fmap getName tv))
+    = Just (HsBndrVar noExtField (occToBndr tv))
+    where
+      -- LIdOccP is XRec. MicroHs has no Functor instance for that family.
+      occToBndr :: LIdOccP GhcRn -> LIdP GhcRn
+      occToBndr (L l occ) = L l (getName occ)
   go_bvar (HsWildCardTy _)
     = Just (HsBndrWildCard noExtField)
   go_bvar _ = Nothing

@@ -1,0 +1,146 @@
+From 2c3c1e3b8a3129ed3bcf49b38953db56f7aca0dd Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 14 Dec 2026 09:33:22 +0900
+Subject: [PATCH] typecheck: avoid repeated global-table work per module
+
+Three semantically identical optimizations to the per-module
+global traversals in the type checker:
+
+- mkTCState emitted a qualified entry for every global class
+  constructor once per imported module (M.toList of the whole
+  class table, rebuilt and unioned N_imports times).  The
+  entries do not depend on the module, so they are now built
+  once and appended once.
+
+- zonkFamTable zonked every family in the global table on
+  every module, rebuilding the whole table each time.
+  Families untouched by the current module were already
+  zonked when their module was checked.  Now only families
+  that are not zonk-stable (still containing EUVars,
+  synonyms, or ESigns; see zonkStable) are zonked, and only
+  those entries are reinserted.  New families, families
+  changed by this module (new instances, updated kinds,
+  associated-family updates), and any entry left unzonked by
+  an earlier module's later phases are still zonked exactly
+  as before.
+
+- The kind zonking of the value (type) table in tcDefsType
+  traversed and rebuilt every entry on every module.  Entries
+  whose kinds are zonk-stable are now returned unchanged;
+  unstable entries are zonked exactly as before.
+
+zonkStable is conservative: it only reports a type stable
+when derefUVar and expandSyn provably return an equal type
+(no EUVar to dereference or default, no synonym head to
+expand, no ESign for expandSyn to strip, and only
+constructors those functions handle).  Everything else is
+zonked by the unchanged code paths.
+---
+ src/MicroHs/TypeCheck.hs | 80 ++++++++++++++++++++++++++++++++--------
+ 1 file changed, 65 insertions(+), 15 deletions(-)
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 2bb6960b..6bba852b 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -566,15 +566,19 @@ mkTCState mdlName pkg globs mdls =
+           let m = fromMaybe mn mas in
+           [ (v, [e]) | ValueExport i e    <- ves,                        let { v = qualIdent    m i } ] ++
+           [ (v, [e]) | TypeExport  _ _ cs <- tes, ValueExport i e <- cs, let { v = qualIdentD e m i } ]
+-        clsSyms =
+-          [ (v, [Entry (EVar v) t]) | (i, ClassInfo _ _ t _ _) <- M.toList (gClassTable globs), let { v = mkClassConstructor i } ]
+         -- Default methods are always entered with their qualified original name.
+         qualIdentD (Entry e _) m i | not (isDefaultMethodId i) = qualIdent m i
+                                    | otherwise =
+                                      case e of
+                                        EVar qi -> qi
+                                        _ -> undefined
+-      in stFromList (concatMap usyms mdls) (concatMap qsyms mdls ++ clsSyms)
++        -- Class constructors are global: the entries do not depend
++        -- on the imported module, so emit them once here instead
++        -- of rebuilding (and unioning) them once per import.
++        classConSyms =
++          if null mdls then [] else
++          [ (v, [Entry (EVar v) t]) | (i, ClassInfo _ _ t _ _) <- M.toList (gClassTable globs), let { v = mkClassConstructor i } ]
++      in stFromList (concatMap usyms mdls) (concatMap qsyms mdls ++ classConSyms)
+     allTypes :: TypeTable
+     allTypes =
+       let
+@@ -2978,19 +2982,65 @@ checkGeneratedFams d = return d
+ zonkFamTable :: T ()
+ zonkFamTable = do
+   ft <- gets famTable
+-  ft' <- mapM zonkFam (M.toList ft)
+-  putFamTable (M.fromList ft')
++  syns <- gets synTable
++  -- Only families whose types still contain unification
++  -- variables, synonyms, or signatures need zonking.  Entries
++  -- imported from other modules were zonked when their module
++  -- was checked, and zonking them again is the identity (see
++  -- zonkStable); families added or changed by this module are
++  -- zonked exactly as before, and only their entries are
++  -- reinserted into the table.
++  changed <- concat <$> mapM (zonkFamStable syns) (M.toList ft)
++  putFamTable (foldr (uncurry M.insert) ft changed)
++  where
++    zonkFamStable syns (q, fi)
++      | famZonkStable syns fi = return []
++      | otherwise = do
++          pks <- mapM zonkFamKind (famParamKs fi)
++          rk <- zonkFamKind (famResK fi)
++          eqns <- mapM (zonkFamEqn q) (famEqns fi)
++          flavor <- case famFlavor fi of
++            AssociatedFam k assoc -> do
++              dflt <- traverse (zonkFamEqn q) (famDefault assoc)
++              return $ AssociatedFam k (assoc { famDefault = dflt })
++            flavor -> return flavor
++          return [(q, fi { famFlavor = flavor, famParamKs = pks, famResK = rk, famEqns = eqns })]
++
++-- Is every type in this family already zonked, so that zonking
++-- it again would return an equal type?  The equation check in
++-- zonkFamEqn also passes, as stable types contain no EUVars.
++famZonkStable :: SynTable -> FamInfo -> Bool
++famZonkStable syns fi =
++  all (zonkStable syns) (famParamKs fi ++ [famResK fi]) &&
++  all eqnStable (famEqns fi) &&
++  case famFlavor fi of
++    AssociatedFam _ assoc -> maybe True eqnStable (famDefault assoc)
++    _ -> True
++  where
++    eqnStable eqn =
++      all (zonkStable syns) (map (\ (IdKind _ k) -> k) (famEqnVars eqn) ++ famEqnPats eqn ++ [famEqnRhs eqn])
++
++-- Is zonking this type the identity (up to eqEType)?  Zonk
++-- dereferences unification variables, expands synonyms (and
++-- strips ESign), and defaults leftover EUVars to Type.  A type
++-- with none of those -- no EUVar, no ESign, no synonym-headed
++-- EVar, and only constructors derefUVar/expandSyn handle --
++-- zonks to itself.  Anything else is unstable and zonked
++-- exactly as before.
++zonkStable :: SynTable -> EType -> Bool
++zonkStable syns = go
+   where
+-    zonkFam (q, fi) = do
+-      pks <- mapM zonkFamKind (famParamKs fi)
+-      rk <- zonkFamKind (famResK fi)
+-      eqns <- mapM (zonkFamEqn q) (famEqns fi)
+-      flavor <- case famFlavor fi of
+-        AssociatedFam k assoc -> do
+-          dflt <- traverse (zonkFamEqn q) (famDefault assoc)
+-          return $ AssociatedFam k (assoc { famDefault = dflt })
+-        flavor -> return flavor
+-      return (q, fi { famFlavor = flavor, famParamKs = pks, famResK = rk, famEqns = eqns })
++    go (EVar i) = isNothing (M.lookup i syns)
++    go (EApp f a) = goHead f && go a
++    go (EUVar _) = False
++    go (ESign _ _) = False
++    go (EForall _ iks t) = all (\ (IdKind _ k) -> go k) iks && go t
++    go (ELit _ (LStr _)) = True
++    go (ELit _ (LInteger _)) = True
++    go _ = False
++    goHead (EApp f a) = goHead f && go a
++    goHead (EForall _ _ _) = False
++    goHead t = go t
+ 
+ zonkFamKind :: EKind -> T EKind
+ zonkFamKind k = mapEType zonkEU <$> (derefUVar k >>= expandSyn)

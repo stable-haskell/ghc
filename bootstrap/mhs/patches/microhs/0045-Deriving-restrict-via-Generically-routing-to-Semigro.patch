@@ -1,0 +1,106 @@
+From 195e306e1df89a87896a27908cfcd5385699f0dc Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Fri, 18 Dec 2026 14:45:28 +0900
+Subject: [PATCH] Deriving: restrict via Generically routing to
+ Semigroup/Monoid
+
+DerVia Generically on a data type routed every class to stock
+deriving (deriveNoHdr), so e.g. 'deriving CC via Generically T' for a
+user class with a Generically instance failed with cannot-derive
+instead of delegating through Generically.  Generically only
+implements Semigroup and Monoid (lib/GHC/Generics.hs), so restrict
+the stock route to those two classes (matched by qualified class
+name, as in useNewt); all other classes go through newtypeDer.
+
+Add DeriveViaGen: a user class delegated via Generically (fails
+before, passes after) plus Semigroup/Monoid via Generically.
+---
+ src/MicroHs/Deriving.hs |  8 +++++++-
+ tests/DeriveViaGen.hs   | 32 ++++++++++++++++++++++++++++++++
+ tests/DeriveViaGen.ref  |  3 +++
+ tests/all.tests         |  1 +
+ 4 files changed, 43 insertions(+), 1 deletion(-)
+ create mode 100644 tests/DeriveViaGen.hs
+ create mode 100644 tests/DeriveViaGen.ref
+
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index a7de25b1..e6e73e8d 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -37,10 +37,16 @@ deriveStrat mctx newt lhs cs strat (narg, acls) =  -- narg is the number of argu
+     DerStock                      -> deriveNoHdr mctx narg lhs cs  cls
+     DerNewtype | newt             -> newtypeDer  mctx narg lhs  c acls =<< getVia narg lhs c
+     DerAnyClass                   -> anyclassDer mctx narg lhs     cls
+-    DerVia via | not newt && isGenerically via -> deriveNoHdr mctx narg lhs cs  cls
++    DerVia via | not newt && isGenerically via && isSemiMonoid cls -> deriveNoHdr mctx narg lhs cs  cls
+                | otherwise                     -> newtypeDer  mctx narg lhs  c acls via
+     _                             -> cannotDerive lhs cls
+   where isGenerically v = unIdent (unQualIdent (getAppCon v)) == "Generically"
++        -- Only Semigroup/Monoid have Generically instances (lib/GHC/Generics.hs),
++        -- so only they may route via Generically to stock deriving on data
++        -- types; every other class delegates through Generically's own
++        -- instance via newtypeDer, as before.
++        isSemiMonoid d = unIdent (getAppCon d) `elem`
++          ["Data.Monoid.Internal.Semigroup", "Data.Monoid.Internal.Monoid"]
+         useNewt d = unIdent (getAppCon d) `notElem`
+           ["Data.Data_Class.Data", "Data.Typeable.Typeable", "GHC.Generics.Generic", "GHC.Generics.Generic1",
+            "Language.Haskell.TH.Syntax.Lift", "Text.Read.Internal.Read", "Text.Show.Show"]
+diff --git a/tests/DeriveViaGen.hs b/tests/DeriveViaGen.hs
+new file mode 100644
+index 00000000..7e37dce1
+--- /dev/null
++++ b/tests/DeriveViaGen.hs
+@@ -0,0 +1,32 @@
++module DeriveViaGen(main) where
++
++import GHC.Generics (Generic, Generically(..))
++
++-- Regression: 'deriving via Generically' on a data type must route
++-- only Semigroup/Monoid (the classes Generically itself implements)
++-- to stock deriving.  Other classes delegate through the Generically
++-- instance instead of failing with a spurious cannot-derive.
++
++class CC a where
++  ccVal :: a -> Int
++
++instance CC (Generically DD) where
++  ccVal (Generically (DD n)) = n
++
++data DD = DD Int deriving Generic
++
++deriving via Generically DD instance CC DD
++
++data EE a = EE [a] deriving (Eq, Generic)
++
++deriving via Generically (EE a) instance Semigroup (EE a)
++deriving via Generically (EE a) instance Monoid (EE a)
++
++unEE :: EE a -> [a]
++unEE (EE xs) = xs
++
++main :: IO ()
++main = do
++  print (ccVal (DD 42))
++  print (unEE (EE [1] <> EE [2]))
++  print (unEE (mempty :: EE Int))
+diff --git a/tests/DeriveViaGen.ref b/tests/DeriveViaGen.ref
+new file mode 100644
+index 00000000..b49b2f59
+--- /dev/null
++++ b/tests/DeriveViaGen.ref
+@@ -0,0 +1,3 @@
++42
++[1,2]
++[]
+diff --git a/tests/all.tests b/tests/all.tests
+index 2ace5a9d..78571944 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -174,6 +174,7 @@ ApartFam
+ FamilyExports
+ BootFam
+ GenericRep
++DeriveViaGen
+ GenericBig
+ 
+ # Compiler simplification regressions

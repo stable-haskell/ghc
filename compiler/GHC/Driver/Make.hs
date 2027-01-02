@@ -706,7 +706,13 @@ load' mhmi_cache how_much diag_wrapper mHscMessage mod_graph = do
     let pruneHomeUnitEnv hme = do
           emptyHPT <- liftIO emptyHomePackageTable
           pure $! hme{ homeUnitEnv_hpt = emptyHPT }
+#if defined(__MHS__)
+    -- MicroHs's traverse is list-only; use the Map-backed traversal.
+    -- Same meaning.
+    hug' <- HUG.unitEnv_traverseWithKey (const pruneHomeUnitEnv) (ue_home_unit_graph $ hsc_unit_env hsc_env)
+#else
     hug' <- traverse pruneHomeUnitEnv (ue_home_unit_graph $ hsc_unit_env hsc_env)
+#endif
     let ue' = (hsc_unit_env hsc_env){ ue_home_unit_graph = hug' }
     setSession $ discardIC hsc_env{hsc_unit_env = ue' }
     hsc_env <- getSession

@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE DeriveFunctor #-}
@@ -228,7 +229,9 @@ data EpToken (tok :: Symbol)
   | EpTok !EpaLocation
 
 instance KnownSymbol tok => Outputable (EpToken tok) where
-  ppr _ = text (symbolVal (Proxy @tok))
+  -- Visible type application gives Proxy's argument kind Type.
+  -- tok is a Symbol, so name the proxy type instead.
+  ppr _ = text (symbolVal (Proxy :: Proxy tok))
 
 -- | With @UnicodeSyntax@, there might be multiple ways to write the same
 -- token. For example an arrow could be either @->@ or @→@. This choice must be
@@ -240,13 +243,176 @@ data EpUniToken (tok :: Symbol) (utok :: Symbol)
 
 deriving instance Eq (EpToken tok)
 deriving instance Eq (EpUniToken tok utok)
+#if defined(__MHS__)
+-- MicroHs has no Typeable instances for Symbol-kinded parameters, so the
+-- derived Data instances (which require Typeable tok) are replaced by
+-- hand-written ones. The EpToken instance is uniform in its phantom
+-- parameter; EpUniToken needs one instance per concrete token pair used in
+-- the compiler, as a polymorphic head confuses MicroHs constraint solving.
+instance Typeable (EpToken tok) where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpToken"
+
+instance Data (EpToken tok) where
+  gfoldl k z NoEpTok = z NoEpTok
+  gfoldl k z (EpTok l) = k (z EpTok) l
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpTok
+    2 -> k (z EpTok)
+    _ -> error "gunfold: EpToken"
+  toConstr NoEpTok = epTokenConNoEpTok
+  toConstr (EpTok _) = epTokenConEpTok
+  dataTypeOf _ = epTokenDataType
+
+epTokenConNoEpTok :: Constr
+epTokenConNoEpTok = mkConstrTag epTokenDataType "NoEpTok" 1 [] Prefix
+
+epTokenConEpTok :: Constr
+epTokenConEpTok = mkConstrTag epTokenDataType "EpTok" 2 [] Prefix
+
+epTokenDataType :: DataType
+epTokenDataType = mkDataType "GHC.Parser.Annotation.EpToken" [epTokenConNoEpTok, epTokenConEpTok]
+
+epUniTokenConNoEpUniTok :: Constr
+epUniTokenConNoEpUniTok = mkConstrTag epUniTokenDataType "NoEpUniTok" 1 [] Prefix
+
+epUniTokenConEpUniTok :: Constr
+epUniTokenConEpUniTok = mkConstrTag epUniTokenDataType "EpUniTok" 2 [] Prefix
+
+epUniTokenDataType :: DataType
+epUniTokenDataType = mkDataType "GHC.Parser.Annotation.EpUniToken" [epUniTokenConNoEpUniTok, epUniTokenConEpUniTok]
+
+toConstrEpUniToken :: EpUniToken tok utok -> Constr
+toConstrEpUniToken NoEpUniTok = epUniTokenConNoEpUniTok
+toConstrEpUniToken (EpUniTok _ _) = epUniTokenConEpUniTok
+
+dataTypeOfEpUniToken :: EpUniToken tok utok -> DataType
+dataTypeOfEpUniToken _ = epUniTokenDataType
+
+instance Typeable (EpUniToken "::" "∷") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "::" "∷") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "=>" "⇒") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "=>" "⇒") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "->" "→") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "->" "→") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "forall" "∀") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "forall" "∀") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "<-" "←") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "<-" "←") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "[|" "⟦") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "[|" "⟦") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "|]" "⟧") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "|]" "⟧") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "(|" "⦇") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "(|" "⦇") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+
+instance Typeable (EpUniToken "|)" "⦈") where
+  typeRep = _mkTyCon "GHC.Parser.Annotation" "EpUniToken"
+
+instance Data (EpUniToken "|)" "⦈") where
+  gfoldl k z NoEpUniTok = z NoEpUniTok
+  gfoldl k z (EpUniTok l u) = k (k (z EpUniTok) l) u
+  gunfold k z c = case constrIndex c of
+    1 -> z NoEpUniTok
+    2 -> k (k (z EpUniTok))
+    _ -> error "gunfold: EpUniToken"
+  toConstr = toConstrEpUniToken
+  dataTypeOf = dataTypeOfEpUniToken
+#else
 deriving instance KnownSymbol tok => Data (EpToken tok)
 deriving instance (KnownSymbol tok, KnownSymbol utok) => Data (EpUniToken tok utok)
+#endif
 
 instance (KnownSymbol tok, KnownSymbol utok) => Outputable (EpUniToken tok utok) where
-  ppr NoEpUniTok                 = text $ symbolVal (Proxy @tok)
-  ppr (EpUniTok _ NormalSyntax)  = text $ symbolVal (Proxy @tok)
-  ppr (EpUniTok _ UnicodeSyntax) = text $ symbolVal (Proxy @utok)
+  ppr NoEpUniTok                 = text $ symbolVal (Proxy :: Proxy tok)
+  ppr (EpUniTok _ NormalSyntax)  = text $ symbolVal (Proxy :: Proxy tok)
+  ppr (EpUniTok _ UnicodeSyntax) = text $ symbolVal (Proxy :: Proxy utok)
 
 getEpTokenSrcSpan :: EpToken tok -> SrcSpan
 getEpTokenSrcSpan NoEpTok = noSrcSpan

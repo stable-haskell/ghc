@@ -1,0 +1,208 @@
+From 88ee1f789d86c3280dbcc4a12edcebd107e51cc0 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Fri, 11 Dec 2026 20:42:23 +0900
+Subject: [PATCH] typecheck/deriving: head-filter matchFamEqn, reduce families
+ in unifyR, and emit tree-shaped Generic instances
+
+---
+ src/MicroHs/Deriving.hs  | 15 ++++++---
+ src/MicroHs/TypeCheck.hs | 42 +++++++++++++++++++++--
+ tests/GenericBig.hs      | 73 ++++++++++++++++++++++++++++++++++++++++
+ tests/GenericBig.ref     |  1 +
+ tests/all.tests          |  1 +
+ 5 files changed, 125 insertions(+), 7 deletions(-)
+ create mode 100644 tests/GenericBig.hs
+ create mode 100644 tests/GenericBig.ref
+
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index d94bda47..a7de25b1 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -1089,10 +1089,17 @@ derGeneric mctx 0 lhs@(name, vars) cs egeneric = do
+       emptyCase = ECase x []
+       fromEqns = case sumTerms of
+                    [] -> [eEqn [x] (m1 emptyCase)]
+-                   _  -> [eEqn [pat] (m1 repr) | (pat, repr) <- sumTerms]
+-      toEqns = case sumTerms of
+-                 [] -> [eEqn [m1 x] emptyCase]
+-                 _  -> [eEqn [m1 repr] pat | (pat, repr) <- sumTerms]
++                   _  -> [eEqn [x] (m1 (ECase x [(pat, oneAlt repr) | (pat, repr) <- sumTerms]))]
++      toBody = balanced (\ _ _ -> emptyCase)
++                        (\ c -> let (pat, repr) = conTerms c
++                                in \ _ v -> ECase v [(repr, oneAlt pat)])
++                        (\ l r d v ->
++                          let vl = EVar (mkIdentSLoc loc ("l$" ++ show d))
++                              vr = EVar (mkIdentSLoc loc ("r$" ++ show d))
++                          in ECase v [ (wrap "L1" vl, oneAlt (l (d + 1) vl))
++                                     , (wrap "R1" vr, oneAlt (r (d + 1) vr)) ])
++                        cs
++      toEqns = [eEqn [m1 x] (toBody (0 :: Int) x)]
+       methods = [Fcn (mkIdentSLoc loc "from") fromEqns, Fcn (mkIdentSLoc loc "to") toEqns]
+   unless (all vanilla cs) $ void (cannotDerive lhs egeneric)
+   return [Instance hdr (tyInst : methods) []]
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 6ef6ba4a..67c4e2ef 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1469,6 +1469,7 @@ isBlockedArg isFam t =
+ matchFamEqn :: Ident -> [EType] -> T (Maybe EType)
+ matchFamEqn fam args = do
+   ft <- gets famTable
++  syns <- gets synTable
+   mn <- gets moduleName
+   args' <- mapM derefUVar args
+   case famLookup ft mn fam of
+@@ -1482,9 +1483,31 @@ matchFamEqn fam args = do
+             Just h -> return (Just (eApps h (drop (famArity fi) args')))
+       | otherwise ->
+           let isFam h = isJust (famLookup ft mn h)
++              isSyn h = isJust (M.lookup h syns)
++                        || (qualOf h == mkIdent "" && isJust (M.lookup (qualIdent mn h) syns))
++              -- Rigid head of a type: a plain constructor ident that is
++              -- neither a family nor a synonym.  Anything else (pattern
++              -- variable, unification-variable head, tuple/list/literal)
++              -- has no rigid head and can never rule an equation out.
++              rigidHead t = case getAppM t of
++                              Just (h, _) | isConIdent h, not (isFam h), not (isSyn h) -> Just h
++                              _ -> Nothing
++              -- Head-index filter: an equation whose first pattern head
++              -- is a rigid constructor different from the argument's
++              -- rigid head is MatchApart in matchOne, so skipping it
++              -- cannot change the result.  Without this filter every
++              -- matchFamEqn call pays a freshen+subst+match over all
++              -- equations of the family (hundreds for Rep), repeated on
++              -- every expandSynFam call in every solver round, which
++              -- made deriving Generic for large types quadratic+ in
++              -- the number of constructors.
++              couldMatch eqn = case (map rigidHead (famEqnPats eqn), map rigidHead args') of
++                                 (Just hp : _, Just ha : _) -> hp == ha
++                                 _ -> True
++              eqns' = filter couldMatch (famEqns fi)
+           in case baseFamFlavor fi of
+-            ClosedTypeFam -> matchClosed isFam args' (famEqns fi)
+-            _ -> matchOpen isFam args' (famEqns fi)
++            ClosedTypeFam -> matchClosed isFam args' eqns'
++            _ -> matchOpen isFam args' eqns'
+   where
+     matchEqn isFam args eqn = do
+       -- Freshen the equation variables to globally fresh rigid names and
+@@ -1720,7 +1743,20 @@ unifyR loc o t1@(EApp f1 a1) t2@(EApp f2 a2) = do
+         | otherwise ->
+             -- Different heads: defer the whole constraint when a family is
+             -- involved (it may still reduce); otherwise split as before.
+-            if isJust mfi1 || hh2 then unifyStuck loc o t1 t2
++            -- But when a saturated family application is involved, try
++            -- reducing it first: if either side changes, decompose the
++            -- reduced types directly instead of deferring.  Deferring
++            -- every M1 .. ~ Rep T equality (one per constructor of a
++            -- derived Generic instance, each carrying the whole Rep
++            -- tree) to the solver multiplies solver rounds by tree
++            -- size and made large Generic derivations hang.  A saturated
++            -- family that reduces to itself still defers as before.
++            if isJust mfi1 || hh2 then do
++              r1 <- if isJust mfi1 then derefUVar t1 >>= expandSynFam else return t1
++              r2 <- if hh2         then derefUVar t2 >>= expandSynFam else return t2
++              if eqEType r1 t1 && eqEType r2 t2
++                then unifyStuck loc o t1 t2
++                else unifyR loc o r1 r2
+             else do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
+       _ -> do
+         -- A head that is not a constructor (e.g. a unification variable in
+diff --git a/tests/GenericBig.hs b/tests/GenericBig.hs
+new file mode 100644
+index 00000000..9d0cceb5
+--- /dev/null
++++ b/tests/GenericBig.hs
+@@ -0,0 +1,73 @@
++{-# LANGUAGE GADTs, DeriveGeneric #-}
++module GenericBig(main) where
++import GHC.Generics (Generic(..))
++data Big where
++  C0 :: Int -> Bool -> Big
++  C1 :: Int -> Bool -> Big
++  C2 :: Int -> Bool -> Big
++  C3 :: Int -> Bool -> Big
++  C4 :: Int -> Bool -> Big
++  C5 :: Int -> Bool -> Big
++  C6 :: Int -> Bool -> Big
++  C7 :: Int -> Bool -> Big
++  C8 :: Int -> Bool -> Big
++  C9 :: Int -> Bool -> Big
++  C10 :: Int -> Bool -> Big
++  C11 :: Int -> Bool -> Big
++  C12 :: Int -> Bool -> Big
++  C13 :: Int -> Bool -> Big
++  C14 :: Int -> Bool -> Big
++  C15 :: Int -> Bool -> Big
++  C16 :: Int -> Bool -> Big
++  C17 :: Int -> Bool -> Big
++  C18 :: Int -> Bool -> Big
++  C19 :: Int -> Bool -> Big
++  C20 :: Int -> Bool -> Big
++  C21 :: Int -> Bool -> Big
++  C22 :: Int -> Bool -> Big
++  C23 :: Int -> Bool -> Big
++  C24 :: Int -> Bool -> Big
++  C25 :: Int -> Bool -> Big
++  C26 :: Int -> Bool -> Big
++  C27 :: Int -> Bool -> Big
++  C28 :: Int -> Bool -> Big
++  C29 :: Int -> Bool -> Big
++  C30 :: Int -> Bool -> Big
++  C31 :: Int -> Bool -> Big
++  C32 :: Int -> Bool -> Big
++  C33 :: Int -> Bool -> Big
++  C34 :: Int -> Bool -> Big
++  C35 :: Int -> Bool -> Big
++  C36 :: Int -> Bool -> Big
++  C37 :: Int -> Bool -> Big
++  C38 :: Int -> Bool -> Big
++  C39 :: Int -> Bool -> Big
++  C40 :: Int -> Bool -> Big
++  C41 :: Int -> Bool -> Big
++  C42 :: Int -> Bool -> Big
++  C43 :: Int -> Bool -> Big
++  C44 :: Int -> Bool -> Big
++  C45 :: Int -> Bool -> Big
++  C46 :: Int -> Bool -> Big
++  C47 :: Int -> Bool -> Big
++  C48 :: Int -> Bool -> Big
++  C49 :: Int -> Bool -> Big
++  C50 :: Int -> Bool -> Big
++  C51 :: Int -> Bool -> Big
++  C52 :: Int -> Bool -> Big
++  C53 :: Int -> Bool -> Big
++  C54 :: Int -> Bool -> Big
++  C55 :: Int -> Bool -> Big
++  C56 :: Int -> Bool -> Big
++  C57 :: Int -> Bool -> Big
++  C58 :: Int -> Bool -> Big
++  C59 :: Int -> Bool -> Big
++  deriving Generic
++
++main :: IO ()
++main = do
++  let v = C42 7 True
++      v' = to (from v)
++  case v' of
++    C42 n b -> print (n, b)
++    _ -> print ("bad" :: String)
+diff --git a/tests/GenericBig.ref b/tests/GenericBig.ref
+new file mode 100644
+index 00000000..e3d96679
+--- /dev/null
++++ b/tests/GenericBig.ref
+@@ -0,0 +1 @@
++(7,True)
+diff --git a/tests/all.tests b/tests/all.tests
+index cd77bad4..74b12e81 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -173,6 +173,7 @@ TypeFam
+ FamilyExports
+ BootFam
+ GenericRep
++GenericBig
+ 
+ # Compiler simplification regressions
+ AppDoRet

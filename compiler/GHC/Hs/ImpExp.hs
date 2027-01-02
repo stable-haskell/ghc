@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# OPTIONS_GHC -Wno-orphans      #-} -- Outputable and IEWrappedName
 {-# LANGUAGE DataKinds            #-}
 {-# LANGUAGE StandaloneDeriving   #-}
@@ -45,6 +46,9 @@ import GHC.Unit.Module.Warnings
 import Data.Data
 import Data.Maybe
 import GHC.Hs.Doc (LHsDoc)
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 
 {-
@@ -155,6 +159,19 @@ instance (OutputableBndrId p
                     pp_qual qual False, ppr pkg, ppr mod', pp_qual qual True, pp_as as])
              4 (pp_spec spec)
       where
+#if defined(__MHS__)
+        -- MicroHs does not reduce XCImportDecl (GhcPass p) inside a GhcPass
+        -- branch, so the XImportDeclPass pattern never matches. Coerce to the
+        -- pass payload; same fields as the pattern below.
+        pp_implicit :: XCImportDecl (GhcPass p) -> SDoc
+        pp_implicit ext =
+            let implicit = case ghcPass @p of
+                            GhcPs -> ideclImplicit (unsafeCoerce ext :: XImportDeclPass)
+                            GhcRn -> ideclImplicit (unsafeCoerce ext :: XImportDeclPass)
+                            GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+            in if implicit then text "(implicit)"
+                           else empty
+#else
         pp_implicit ext =
             let implicit = case ghcPass @p of
                             GhcPs | XImportDeclPass { ideclImplicit = implicit } <- ext -> implicit
@@ -162,6 +179,7 @@ instance (OutputableBndrId p
                             GhcTc -> dataConCantHappen ext
             in if implicit then text "(implicit)"
                            else empty
+#endif
 
         pp_qual QualifiedPre False = text "qualified" -- Prepositive qualifier/prepositive position.
         pp_qual QualifiedPost True = text "qualified" -- Postpositive qualifier/postpositive position.
@@ -175,6 +193,18 @@ instance (OutputableBndrId p
         pp_as Nothing   = empty
         pp_as (Just a)  = text "as" <+> ppr a
 
+#if defined(__MHS__)
+        -- As in pp_implicit: read ideclSourceText through the concrete payload.
+        ppr_imp :: XCImportDecl (GhcPass p) -> IsBootInterface -> SDoc
+        ppr_imp ext IsBoot =
+            let mSrcText = case ghcPass @p of
+                                GhcPs -> ideclSourceText (unsafeCoerce ext :: XImportDeclPass)
+                                GhcRn -> ideclSourceText (unsafeCoerce ext :: XImportDeclPass)
+                                GhcTc -> dataConCantHappen (unsafeCoerce ext :: DataConCantHappen)
+            in case mSrcText of
+                  NoSourceText   -> text "{-# SOURCE #-}"
+                  SourceText src -> ftext src <+> text "#-}"
+#else
         ppr_imp ext IsBoot =
             let mSrcText = case ghcPass @p of
                                 GhcPs | XImportDeclPass { ideclSourceText = mst } <- ext -> mst
@@ -183,6 +213,7 @@ instance (OutputableBndrId p
             in case mSrcText of
                   NoSourceText   -> text "{-# SOURCE #-}"
                   SourceText src -> ftext src <+> text "#-}"
+#endif
         ppr_imp _ NotBoot = empty
 
         pp_spec Nothing             = empty
@@ -279,6 +310,14 @@ ieDeprecation :: forall p. IsPass p => IE (GhcPass p) -> Maybe (WarningTxt (GhcP
 ieDeprecation = fmap unLoc . ie_deprecation (ghcPass @p)
   where
     ie_deprecation :: GhcPass p -> IE (GhcPass p) -> Maybe (LWarningTxt (GhcPass p))
+#if defined(__MHS__)
+    -- MicroHs does not reduce XIE* (GhcPass p) in a GhcPass branch. Coerce to
+    -- the concrete pass, where those instances match, then coerce the warning
+    -- back. Same fields as the equations below.
+    ie_deprecation GhcPs ie = unsafeCoerce (ieWarnPs (unsafeCoerce ie :: IE GhcPs))
+    ie_deprecation GhcRn ie = unsafeCoerce (ieWarnRn (unsafeCoerce ie :: IE GhcRn))
+    ie_deprecation _ _ = Nothing
+#else
     ie_deprecation GhcPs (IEVar xie _ _) = xie
     ie_deprecation GhcPs (IEThingAbs xie _ _) = xie
     ie_deprecation GhcPs (IEThingAll (xie, _) _ _) = xie
@@ -290,6 +329,25 @@ ieDeprecation = fmap unLoc . ie_deprecation (ghcPass @p)
     ie_deprecation GhcRn (IEThingWith (xie, _) _ _ _ _) = xie
     ie_deprecation GhcRn (IEModuleContents xie _) = xie
     ie_deprecation _ _ = Nothing
+#endif
+
+#if defined(__MHS__)
+ieWarnPs :: IE GhcPs -> Maybe (LWarningTxt GhcPs)
+ieWarnPs (IEVar xie _ _) = xie
+ieWarnPs (IEThingAbs xie _ _) = xie
+ieWarnPs (IEThingAll (xie, _) _ _) = xie
+ieWarnPs (IEThingWith (xie, _) _ _ _ _) = xie
+ieWarnPs (IEModuleContents (xie, _) _) = xie
+ieWarnPs _ = Nothing
+
+ieWarnRn :: IE GhcRn -> Maybe (LWarningTxt GhcRn)
+ieWarnRn (IEVar xie _ _) = xie
+ieWarnRn (IEThingAbs xie _ _) = xie
+ieWarnRn (IEThingAll (xie, _) _ _) = xie
+ieWarnRn (IEThingWith (xie, _) _ _ _ _) = xie
+ieWarnRn (IEModuleContents xie _) = xie
+ieWarnRn _ = Nothing
+#endif
 
 ieWrappedLName :: IEWrappedName (GhcPass p) -> LIdP (GhcPass p)
 ieWrappedLName (IEDefault _ (L l n)) = L l n
@@ -357,7 +415,12 @@ instance OutputableBndrId p => Outputable (IE (GhcPass p)) where
     ppr (IEDoc _ doc)             = ppr doc
     ppr (IEDocNamed _ string)     = text ("<IEDocNamed: " ++ string ++ ">")
 
+#if defined(__MHS__)
+-- HasOccName (IdP (GhcPass p)) does not reduce to HasOccName (IdGhcP p).
+instance (HasOccName (IdGhcP p), OutputableBndrId p) => HasOccName (IEWrappedName (GhcPass p)) where
+#else
 instance (HasOccName (IdP (GhcPass p)), OutputableBndrId p) => HasOccName (IEWrappedName (GhcPass p)) where
+#endif
   occName w = occName (ieWrappedName w)
 
 instance OutputableBndrId p => OutputableBndr (IEWrappedName (GhcPass p)) where

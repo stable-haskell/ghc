@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE GADTs #-}
 
@@ -399,7 +400,12 @@ replaceBranches env cmmg
     last (CmmBranch id)          = CmmBranch (lookup id)
     last (CmmCondBranch e ti fi l) = CmmCondBranch e (lookup ti) (lookup fi) l
     last (CmmSwitch e ids)       = CmmSwitch e (mapSwitchTargets lookup ids)
+#if defined(__MHS__)
+    last (CmmCall tgt _ regs args ret_args ret_off) =
+      CmmCall tgt Nothing regs args ret_args ret_off
+#else
     last l@(CmmCall {})          = l { cml_cont = Nothing }
+#endif
             -- NB. remove the continuation of a CmmCall, since this
             -- label will now be in a different CmmProc.  Not only
             -- is this tidier, it stops CmmLint from complaining.

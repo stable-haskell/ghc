@@ -1,0 +1,53 @@
+From 974922a69e941154d29dbdf48b78dcea2edd1afd Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Fri, 18 Dec 2026 14:52:39 +0900
+Subject: [PATCH] TypeCheck: dedupe record patsyn selector Sign defs
+
+Signed record pattern synonyms registered their selectors twice:
+tcDefsValue emitted Sign defs from signedSelectors, and tcPatSyn
+emitted the same Sign defs again, producing duplicate entries in
+the checked module.  Keep the early registration in tcDefsValue
+(selector types must be available when inferring unsigned bindings)
+but discard its defs; tcPatSyn remains the single emitter.
+
+Covered by the existing RecordPatSyn test (signed Pair/Packed
+selectors used both in the defining module and by importers).
+---
+ src/MicroHs/TypeCheck.hs | 14 ++++++++++----
+ 1 file changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index f765279b..c60e8c84 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -3492,12 +3492,18 @@ tcDefsValue adefs = do
+       -- type does. Follow that dependency when inferring unsigned bindings.
+       owners = M.fromList [(f', i) | (i, fields) <- recPats, f <- fields
+                                    , f' <- [f, qualIdent mn f]]
+-  signedSelectors <- fmap concat $ forM recPats $ \ (i, fields) -> do
++  -- Register signed selectors early (types only); tcPatSyn emits the
++  -- Sign defs for them later, so discard the defs produced here to
++  -- avoid duplicate Sign entries for the same selector.
++  forM_ recPats $ \ (i, fields) -> do
+     multCheck fields
+     vt <- gets valueTable
+     case stLookup "pattern synonym" (qualIdent mn i) vt of
+-      Right (Entry _ t) -> addPatSyn fields t i >> addPatSynSelectors fields t
+-      Left _            -> pure []
++      Right (Entry _ t) -> do
++        addPatSyn fields t i
++        _ <- addPatSynSelectors fields t
++        return ()
++      Left _ -> return ()
+   defs <- concat<$> mapM (dsPatBind <=< dsEFieldsBind) adefs
+   let sccs = fst $ sccDefs owners defs
+       tcSCC (AcyclicSCC d@Pattern{}) = tcPatSyn d
+@@ -3513,7 +3519,7 @@ tcDefsValue adefs = do
+ --  tcTrace $ "tcDefsValue: ------------ check"
+   --  type check all definitions (the inferred ones will be rechecked)
+   defs'' <- mapM (\ d -> do { tcReset; tcDefValue d}) defs'
+-  let defs''' = signedSelectors ++ concat signDefs ++ defs''
++  let defs''' = concat signDefs ++ defs''
+ --  traceM $ "tcDefsValue: ------------ done"
+ --  traceM $ showEDefs defs'''
+   pure defs'''

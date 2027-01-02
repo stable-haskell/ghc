@@ -1,0 +1,233 @@
+From 067021ba13c427c491c30380ce1829231455be6c Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 15:02:44 +0900
+Subject: [PATCH] compiler: fix import hiding, layout, and stage1 type checking
+
+---
+ src/MicroHs/TCMonad.hs | 37 +++++++++++++++++++++++++++++++++++++
+ tests/AppDoRet.hs      | 20 ++++++++++++++++++++
+ tests/AppDoRet.ref     |  1 +
+ tests/AppDoZip.hs      | 14 ++++++++++++++
+ tests/AppDoZip.ref     |  1 +
+ tests/BootHsBoot.hs    |  8 ++++++++
+ tests/BootHsBoot.ref   |  1 +
+ tests/BootTB.hs        |  3 +++
+ tests/BootTB.hs-boot   |  3 +++
+ tests/PromTypeable.hs  | 14 ++++++++++++++
+ tests/PromTypeable.ref |  1 +
+ tests/all.tests        | 14 ++++++++++++++
+ 12 files changed, 117 insertions(+)
+ create mode 100644 tests/AppDoRet.hs
+ create mode 100644 tests/AppDoRet.ref
+ create mode 100644 tests/AppDoZip.hs
+ create mode 100644 tests/AppDoZip.ref
+ create mode 100644 tests/BootHsBoot.hs
+ create mode 100644 tests/BootHsBoot.ref
+ create mode 100644 tests/BootTB.hs
+ create mode 100644 tests/BootTB.hs-boot
+ create mode 100644 tests/PromTypeable.hs
+ create mode 100644 tests/PromTypeable.ref
+
+diff --git a/src/MicroHs/TCMonad.hs b/src/MicroHs/TCMonad.hs
+index 0ab98d68..17012c41 100644
+--- a/src/MicroHs/TCMonad.hs
++++ b/src/MicroHs/TCMonad.hs
+@@ -347,6 +347,11 @@ type T a = TC TCState a
+ 
+ type Typed a = (a, EType)
+ 
++newIdent :: SLoc -> String -> T Ident
++newIdent loc s = do
++  u <- newUniq
++  return $ mkIdentSLoc loc $ s ++ uniqIdentSep ++ show u
++
+ getAppCon :: HasCallStack => EType -> Ident
+ getAppCon (EVar i) = i
+ getAppCon (ECon i) = conIdent i
+@@ -372,6 +377,38 @@ tupleConstraints cs =
+     -- flattens nested tuples again (see getSuperClasses).
+     (a, b)    -> tupleConstraints [tupleConstraints a, tupleConstraints b]
+ 
++-- Expand with the given synonym table.
++expandSyn' :: HasCallStack =>
++              SynTable -> EType -> EType
++expandSyn' syns = esyn
++  where
++    esyn = syn []
++    -- Expand synonyms that have enough arguments
++    syn ts t =
++      case t of
++        EApp f a -> syn (esyn a : ts) f
++        EVar i ->
++          case M.lookup i syns of
++            Nothing -> eApps t ts
++            Just (EForall _ vks tt) ->
++              let is = map idKindIdent vks
++                  s = zip is ts
++                  lis = length is
++                  lts = length ts
++              in  if lis > lts then
++                    eApps t ts
++                  else
++                    -- Too few arguments, just leave it alone
++                    syn (drop lis ts) (subst s tt)
++            Just _ -> impossible
++        EUVar _ -> eApps t ts
++        ESign a _ -> syn ts a   -- Throw away signatures, they don't affect unification
++        EForall b iks tt | null ts -> EForall b iks (esyn tt)
++        ELit _ (LStr _) -> t
++        ELit _ (LInteger _) -> t
++        _ -> impossiblePP t
++
++
+ -----------------------------------------------
+ 
+ tConI :: SLoc -> String -> EType
+diff --git a/tests/AppDoRet.hs b/tests/AppDoRet.hs
+new file mode 100644
+index 00000000..64a1f36d
+--- /dev/null
++++ b/tests/AppDoRet.hs
+@@ -0,0 +1,20 @@
++-- ApplicativeDo with `return` and a `let` mentioning a bound variable.
++module AppDoRet(main) where
++
++import Prelude (IO, Int, Maybe(..), (+), (*), print, return)
++
++f :: Maybe Int -> Maybe Int
++f m = do
++  x <- m
++  let y = x + 1
++  return (y * 2)
++
++shadowed :: Maybe Int
++shadowed =
++  let x = 100 in do
++    let y = x
++    x <- Just 3
++    return y
++
++main :: IO ()
++main = print (f (Just 21), f Nothing, shadowed)
+diff --git a/tests/AppDoRet.ref b/tests/AppDoRet.ref
+new file mode 100644
+index 00000000..460b12e9
+--- /dev/null
++++ b/tests/AppDoRet.ref
+@@ -0,0 +1 @@
++(Just 44,Nothing,Just 100)
+diff --git a/tests/AppDoZip.hs b/tests/AppDoZip.hs
+new file mode 100644
+index 00000000..4648b57e
+--- /dev/null
++++ b/tests/AppDoZip.hs
+@@ -0,0 +1,14 @@
++-- ApplicativeDo over a type with no Monad instance (ZipList).
++module AppDoZip(main) where
++
++import Prelude (IO, Int, (+), print, return, take)
++import Data.ZipList (ZipList(..))
++
++f :: ZipList Int -> ZipList Int -> ZipList Int
++f xs ys = do
++  x <- xs
++  y <- ys
++  return (x + y)
++
++main :: IO ()
++main = print (take 3 (getZipList (f (ZipList [1, 2]) (ZipList [10, 20, 30]))))
+diff --git a/tests/AppDoZip.ref b/tests/AppDoZip.ref
+new file mode 100644
+index 00000000..253d2f9f
+--- /dev/null
++++ b/tests/AppDoZip.ref
+@@ -0,0 +1 @@
++[11,22]
+diff --git a/tests/BootHsBoot.hs b/tests/BootHsBoot.hs
+new file mode 100644
+index 00000000..ed626b64
+--- /dev/null
++++ b/tests/BootHsBoot.hs
+@@ -0,0 +1,8 @@
++module BootHsBoot(main) where
++
++import {-# SOURCE #-} BootTB (T)
++import Data.Proxy (Proxy(..))
++import Data.Typeable (typeRep)
++
++main :: IO ()
++main = print (typeRep (Proxy :: Proxy T))
+diff --git a/tests/BootHsBoot.ref b/tests/BootHsBoot.ref
+new file mode 100644
+index 00000000..62a6e3c9
+--- /dev/null
++++ b/tests/BootHsBoot.ref
+@@ -0,0 +1 @@
++T
+diff --git a/tests/BootTB.hs b/tests/BootTB.hs
+new file mode 100644
+index 00000000..cfc8c2c2
+--- /dev/null
++++ b/tests/BootTB.hs
+@@ -0,0 +1,3 @@
++module BootTB where
++
++data T = MkT Int
+diff --git a/tests/BootTB.hs-boot b/tests/BootTB.hs-boot
+new file mode 100644
+index 00000000..7e42ba03
+--- /dev/null
++++ b/tests/BootTB.hs-boot
+@@ -0,0 +1,3 @@
++module BootTB where
++
++data T
+diff --git a/tests/PromTypeable.hs b/tests/PromTypeable.hs
+new file mode 100644
+index 00000000..bda6a2bf
+--- /dev/null
++++ b/tests/PromTypeable.hs
+@@ -0,0 +1,14 @@
++-- Promoted data constructors get automatic Typeable instances.
++module PromTypeable(main) where
++
++import Prelude (IO, String, Show(..), print)
++import Data.Proxy (Proxy(..))
++import Data.Typeable (Typeable, typeRep)
++
++data Rel = OnlyRelative | AllowAbsolute deriving (Show)
++
++use :: Proxy 'OnlyRelative -> String
++use _ = show (typeRep (Proxy :: Proxy 'OnlyRelative))
++
++main :: IO ()
++main = print (use Proxy)
+diff --git a/tests/PromTypeable.ref b/tests/PromTypeable.ref
+new file mode 100644
+index 00000000..8f6236f1
+--- /dev/null
++++ b/tests/PromTypeable.ref
+@@ -0,0 +1 @@
++"'OnlyRelative"
+diff --git a/tests/all.tests b/tests/all.tests
+index e1be2b48..408677b0 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -169,3 +169,17 @@ EUVarDefer
+ NoImpPrelude
+ DataKinds
+ TypeFam
++
++# Compiler simplification regressions
++AppDoRet
++AppDoZip
++BigTuple
++BootHsBoot
++EmptyConstraint
++GatherAssoc
++HideEQ
++HidePun
++ImportCtor
++LetSCC
++PromTypeable
++SemiEqns

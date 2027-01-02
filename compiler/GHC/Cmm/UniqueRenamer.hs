@@ -134,6 +134,10 @@ detRenameCmmGroup dufm group = swap (runState (mapM detRenameCmmDecl group) dufm
     detRenameCmmGraph (CmmGraph entry bs)
       = CmmGraph <$> detRenameLabel entry <*> detRenameGraph bs
 
+    -- MicroHs does not refine the GADT result for the signature-less local;
+    -- state the principal type explicitly. Deterministic (DWrap) graphs in,
+    -- LabelMap graphs out. Same meaning.
+    detRenameGraph :: Graph' DWrap Block CmmNode e x -> DetRnM (Graph CmmNode e x)
     detRenameGraph = \case
       GNil  -> pure GNil
       GUnit block -> GUnit <$> detRenameBlock block

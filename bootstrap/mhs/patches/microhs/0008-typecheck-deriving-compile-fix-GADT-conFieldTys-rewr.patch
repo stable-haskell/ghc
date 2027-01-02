@@ -1,0 +1,107 @@
+From b3be93617b2a31a8f418a55a43becef5654b6c13 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 01:48:18 +0900
+Subject: [PATCH] typecheck+deriving+compile: fix GADT conFieldTys,
+ rewriteGivens orientation, dsUpdateCase expandSyn, and CLI-only
+ NoImplicitPrelude
+
+---
+ src/MicroHs/Compile.hs   |  6 +++++-
+ src/MicroHs/Deriving.hs  |  2 +-
+ src/MicroHs/TypeCheck.hs | 13 +++++++++++--
+ tests/TypeFam.hs         | 12 ++++++++++++
+ tests/TypeFam.ref        |  3 +++
+ 5 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index 540105f2..326cd538 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -230,7 +230,11 @@ compileModule flags impt mn pathfn file = do
+     liftIO $ putStrLn $ "parsed:\n" ++ prettyShow pmdl
+   when (isNothing (getFileName mn) && mn /= mnn) $
+     mhsErrorLoc (getSLoc mnn) $ "module name does not agree with file name: " ++ showIdent mn ++ " " ++ showIdent mnn
+-  let noImpPrel = fromMaybe (noImplicitPrelude flags) (headerPreludeSetting file)
++  -- Only honor CLI -XNoImplicitPrelude / -XImplicitPrelude here; do not
++  -- enable NoImplicitPrelude from in-file LANGUAGE pragmas because Hackage
++  -- ghc-compat (GHC.IO.Buffer) carries {-# LANGUAGE CPP, NoImplicitPrelude #-}
++  -- without importing Prelude.
++  let noImpPrel = noImplicitPrelude flags
+   ((dmdl, syms, imported, tTCDesug, tImp), _) <- compileModuleP flags impt (addPreludeImport noImpPrel pmdl)
+ 
+   t4 <- liftIO getTimeMilli
+diff --git a/src/MicroHs/Deriving.hs b/src/MicroHs/Deriving.hs
+index fd954db9..b671a385 100644
+--- a/src/MicroHs/Deriving.hs
++++ b/src/MicroHs/Deriving.hs
+@@ -240,7 +240,7 @@ conFieldTys (Constr evs ctx _ _ as) = map (subst gadtSub) (getFieldTys as)
+     (classes, prefs) = foldl step ([], []) rawEqs
+     step (cls, prs) (t1, t2) =
+       case (t1, t2) of
+-        (EVar v1, EVar v2) -> (mergeClass v1 v2 cls, prs)
++        (EVar v1, EVar v2) | not (isConIdent v1) && not (isConIdent v2) -> (mergeClass v1 v2 cls, prs)
+         (EVar v, t) | v `elem` evNames -> (cls, prs ++ [(v, t)])
+         (t, EVar v) | v `elem` evNames -> (cls, prs ++ [(v, t)])
+         _ -> (cls, prs)
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index b5cdee9c..677829ec 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -758,8 +758,17 @@ rewriteGivens t = do
+   else do
+     eqs <- gets typeEqTable
+     let norm = normTypeEq eqs
+-        rules = nubBy (\ (a, b) (c, d) -> eqEType a c && eqEType b d)
+-                      [ (norm l, norm r) | (l, r) <- fes ]
++        orient (l, r) = do
++          let l' = norm l
++              r' = norm r
++          fl <- famHeadedT l'
++          if fl then return [(l', r')]
++          else do
++            fr <- famHeadedT r'
++            if fr then return [(r', l')]
++            else return []
++    rawRules <- concat <$> mapM orient fes
++    let rules = nubBy (\ (a, b) (c, d) -> eqEType a c && eqEType b d) rawRules
+         loop 0 ty = return ty
+         loop n ty =
+           let ty' = rw ty
+diff --git a/tests/TypeFam.hs b/tests/TypeFam.hs
+index 6a422b54..76dfc6ce 100644
+--- a/tests/TypeFam.hs
++++ b/tests/TypeFam.hs
+@@ -26,6 +26,15 @@ k :: G Bool -> Int
+ k [] = 0
+ k (_ : _) = 1
+ 
++-- GADT deriving with concrete index refinement (regression for conFieldTys).
++data GadtT a where
++  GadtInt :: Int -> GadtT Int
++  deriving (Eq, Show)
++
++-- Reversed family given orientation must not rewrite concrete Int to F a.
++useRev :: (Int ~ F a) => a -> F a -> Int
++useRev _ x = x + (3 + 4)
++
+ main :: IO ()
+ main = do
+   print (f True)
+@@ -33,3 +42,6 @@ main = do
+   print (g 5)
+   print (h "hi")
+   print (k [1, 2])
++  print (GadtInt 42 == GadtInt 42)
++  print (GadtInt 42)
++  print (useRev True (10 :: F Bool))
+diff --git a/tests/TypeFam.ref b/tests/TypeFam.ref
+index c31f6f79..4c1c50d0 100644
+--- a/tests/TypeFam.ref
++++ b/tests/TypeFam.ref
+@@ -3,3 +3,6 @@
+ 1
+ "hi"
+ 1
++True
++GadtInt 42
++17

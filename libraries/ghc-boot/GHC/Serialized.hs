@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE RankNTypes, ScopedTypeVariables #-}
 {-# OPTIONS_GHC -fno-warn-name-shadowing #-}
@@ -29,7 +30,15 @@ import Control.DeepSeq
 data Serialized = Serialized TypeRep [Word8]
 
 instance NFData Serialized where
+#if defined(__MHS__)
+  -- MicroHs deepseq provides no NFData TypeRep instance (its TypeRep/TyCon
+  -- instances live in a commented-out block upstream), so rnf the TypeRep
+  -- with the rnfTypeRep helper real deepseq uses for this same instance.
+  -- rnfTypeRep is re-exported through Data.Data -> Data.Typeable here.
+  rnf (Serialized tr ws) = rnfTypeRep tr `seq` rnf ws
+#else
   rnf (Serialized tr ws) = rnf tr `seq` rnf ws
+#endif
 
 -- | Put a Typeable value that we are able to actually turn into bytes into a 'Serialized' value ready for deserialization later
 toSerialized :: forall a. Typeable a => (a -> [Word8]) -> a -> Serialized

@@ -1,0 +1,15 @@
+-- cabal.project.stage3.mhs — Stage 3 overlay for the 3-stage MicroHs bootstrap.
+--
+-- Imports cabal.project.stage2.mhs and restores optimization: 1 (-O1) for all
+-- Stage 3 packages, built by the fast native -O0 Stage 2 GHC.
+import: cabal.project.stage2.mhs
+
+package *
+  optimization: 1
+
+-- Stage 2 forces text to -O0 via explicit ghc-options (its .cabal
+-- hardcodes -O2, which `optimization: False` cannot override).  The
+-- `optimization: 1` above does NOT cancel that explicit -O0, so
+-- Stage 3 must restate text at -O1 or it silently inherits -O0.
+package text
+  ghc-options: -O1

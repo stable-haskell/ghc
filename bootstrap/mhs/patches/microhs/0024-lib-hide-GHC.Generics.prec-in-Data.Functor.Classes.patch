@@ -1,0 +1,22 @@
+From a03e4dd60181b38a0e73a1d50f39e5c07c3c73e9 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 16:33:47 +0900
+Subject: [PATCH] lib: hide GHC.Generics.prec in Data.Functor.Classes
+
+---
+ lib/Data/Functor/Classes.hs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/lib/Data/Functor/Classes.hs b/lib/Data/Functor/Classes.hs
+index fff56ac0..bf88c8b6 100644
+--- a/lib/Data/Functor/Classes.hs
++++ b/lib/Data/Functor/Classes.hs
+@@ -29,7 +29,7 @@ import Data.List.NonEmpty (NonEmpty(..))
+ import Data.Complex (Complex((:+)))
+ import Data.Tuple (Solo (..))
+ 
+-import GHC.Generics
++import GHC.Generics hiding (prec)
+ 
+ import Text.Read
+ import Text.Read.Internal

@@ -1,0 +1,40 @@
+diff --git a/System/FilePath.hs b/System/FilePath.hs
+index cc6b77d..7486109 100644
+--- a/System/FilePath.hs
++++ b/System/FilePath.hs
+@@ -3,11 +3,12 @@
+ -- A port of Neil Mitchell's filepath package, Posix and Windows
+ -- behaviour selected with the _isWindows primitive.
+ module System.FilePath(
++    FilePath,
+     pathSeparator, pathSeparators, isPathSeparator,
+     searchPathSeparator, isSearchPathSeparator,
+     extSeparator, isExtSeparator,
+ 
+-    splitSearchPath,
++    splitSearchPath, getSearchPath,
+ 
+     splitExtension,
+     takeExtension, replaceExtension, (-<.>), dropExtension, addExtension, hasExtension, (<.>),
+@@ -39,6 +40,7 @@ import Primitives(_isWindows)
+ import Data.Char(isAsciiLower, isAsciiUpper, toLower, toUpper)
+ import Data.List(breakEnd, dropWhileEnd, isSuffixOf, singleton, stripSuffix, uncons, unsnoc)
+ import Data.Maybe(fromMaybe)
++import System.Environment(lookupEnv)
+ 
+ infixr 7  <.>, -<.>
+ infixr 5  </>
+@@ -100,6 +102,13 @@ splitSearchPath = f
+         , l == '"' -> [i]
+         | otherwise -> [x]
+ 
++getSearchPath :: IO [FilePath]
++getSearchPath = do
++  mp <- lookupEnv "PATH"
++  case mp of
++    Just p  -> return (splitSearchPath p)
++    Nothing -> return []
++
+ ---------------------------------------------------------------------
+ -- Extension methods
+ 

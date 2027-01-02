@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE BinaryLiterals #-}
 {-# LANGUAGE PatternSynonyms #-}
@@ -652,7 +653,14 @@ viewDmdPair (D n sd) = (n, sd)
 -- 'SubDemand' of an absent demand and match on 'AbsDmd' and/or 'BotDmd'
 -- otherwise. Really, any other 'SubDemand' would be allowed and
 -- might work better, depending on context.
+#if defined(__MHS__)
+-- MicroHs checks the view-pattern matcher against the whole builder
+-- type when the pattern signature carries a constraint; drop it.
+-- The builder bodies still get 'HasCallStack' via 'assertPpr'.
+pattern (:*) :: Card -> SubDemand -> Demand
+#else
 pattern (:*) :: HasDebugCallStack => Card -> SubDemand -> Demand
+#endif
 pattern n :* sd <- (viewDmdPair -> (n, sd)) where
   C_10 :* sd = BotDmd & assertPpr (sd == botSubDmd) (text "B /=" <+> ppr sd)
   C_00 :* sd = AbsDmd & assertPpr (sd == botSubDmd) (text "A /=" <+> ppr sd)

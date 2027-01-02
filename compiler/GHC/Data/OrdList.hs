@@ -4,6 +4,7 @@
 
 
 -}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE ViewPatterns #-}
 {-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE UnboxedTuples #-}
@@ -88,11 +89,18 @@ pattern NilOL <- (isNilOL -> True) where
 
 -- | An unboxed 'Maybe' type with two unboxed fields in the 'Just' case.
 -- Useful for defining 'viewCons' and 'viewSnoc' without overhead.
+#if defined(__MHS__)
+-- MicroHs cannot check an unboxed-sum pattern synonym RHS against a type
+-- synonym for an unboxed sum (type mismatch between VMaybe and its USum2
+-- expansion), so use a boxed Maybe with the same constructors. Same meaning.
+data VMaybe a b = VJust a b | VNothing
+#else
 type VMaybe a b = (# (# a, b #) | (# #) #)
 pattern VJust :: a -> b -> VMaybe a b
 pattern VJust a b = (# (# a, b #) | #)
 pattern VNothing :: VMaybe a b
 pattern VNothing = (# | (# #) #)
+#endif
 {-# COMPLETE VJust, VNothing #-}
 
 pattern ConsOL :: a -> OrdList a -> OrdList a

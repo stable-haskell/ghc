@@ -180,13 +180,13 @@ isEmptyModuleEnv (ModuleEnv e) = Map.null e
 type ModuleSet = Set NDModule
 
 mkModuleSet :: [Module] -> ModuleSet
-mkModuleSet = Set.fromList . coerce
+mkModuleSet = Set.fromList . map NDModule
 
 extendModuleSet :: ModuleSet -> Module -> ModuleSet
 extendModuleSet s m = Set.insert (NDModule m) s
 
 extendModuleSetList :: ModuleSet -> [Module] -> ModuleSet
-extendModuleSetList s ms = foldl' (coerce . flip Set.insert) s ms
+extendModuleSetList s ms = foldl' extendModuleSet s ms
 
 emptyModuleSet :: ModuleSet
 emptyModuleSet = Set.empty
@@ -195,28 +195,28 @@ isEmptyModuleSet :: ModuleSet -> Bool
 isEmptyModuleSet = Set.null
 
 moduleSetElts :: ModuleSet -> [Module]
-moduleSetElts = sort . coerce . Set.toList
+moduleSetElts = sort . map unNDModule . Set.toList
 
 elemModuleSet :: Module -> ModuleSet -> Bool
-elemModuleSet = Set.member . coerce
+elemModuleSet = Set.member . NDModule
 
 intersectModuleSet :: ModuleSet -> ModuleSet -> ModuleSet
-intersectModuleSet = coerce Set.intersection
+intersectModuleSet = Set.intersection
 
 minusModuleSet :: ModuleSet -> ModuleSet -> ModuleSet
-minusModuleSet = coerce Set.difference
+minusModuleSet = Set.difference
 
 delModuleSet :: ModuleSet -> Module -> ModuleSet
-delModuleSet = coerce (flip Set.delete)
+delModuleSet s m = Set.delete (NDModule m) s
 
 unionModuleSet :: ModuleSet -> ModuleSet -> ModuleSet
-unionModuleSet = coerce Set.union
+unionModuleSet = Set.union
 
 unionManyModuleSets :: [ModuleSet] -> ModuleSet
-unionManyModuleSets = coerce (Set.unions :: [Set NDModule] -> Set NDModule)
+unionManyModuleSets = Set.unions
 
 unitModuleSet :: Module -> ModuleSet
-unitModuleSet = coerce Set.singleton
+unitModuleSet = Set.singleton . NDModule
 
 {-
 A ModuleName has a Unique, so we can build mappings of these using

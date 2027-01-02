@@ -59,6 +59,7 @@ import GHC.Utils.Misc ((<||>))
 import Data.Function
 import Data.List (sortBy)
 import Data.Data (Data)
+import Unsafe.Coerce (unsafeCoerce)
 
 {-
 ************************************************************************
@@ -554,23 +555,29 @@ ppr_monobind (FunBind { fun_id = fun,
     $$  whenPprDebug (pprIfTc @idR $ wrapDoc)
         where
             ticksDoc :: SDoc
+            -- MicroHs does not reduce 'XFunBind' in a 'ghcPass' branch.
+            -- On GhcTc that extension is (HsWrapper, [CoreTickish]).
             ticksDoc = case ghcPass @idR of
                          GhcPs -> empty
                          GhcRn -> empty
-                         GhcTc | (_, ticks) <- ext ->
-                             if null ticks
+                         GhcTc ->
+                           let (_, ticks) = unsafeCoerce ext :: (HsWrapper, [CoreTickish])
+                           in if null ticks
                                 then empty
                                 else text "-- ticks = " <> ppr ticks
             wrapDoc :: SDoc
             wrapDoc = case ghcPass @idR of
                         GhcPs -> empty
                         GhcRn -> empty
-                        GhcTc | (wrap, _) <- ext -> ppr wrap
+                        GhcTc ->
+                          let (wrap, _) = unsafeCoerce ext :: (HsWrapper, [CoreTickish])
+                          in ppr wrap
 
 
 ppr_monobind (PatSynBind _ psb) = ppr psb
 ppr_monobind (XHsBindsLR b) = case ghcPass @idL of
-  GhcTc -> ppr_absbinds b
+  -- MicroHs does not reduce 'XXHsBindsLR' here. On GhcTc it is AbsBinds.
+  GhcTc -> ppr_absbinds (unsafeCoerce b :: AbsBinds)
     where
       ppr_absbinds (AbsBinds { abs_tvs = tyvars, abs_ev_vars = dictvars
                              , abs_exports = exports, abs_binds = val_binds
@@ -919,8 +926,11 @@ ppr_sig (CompleteMatchSig (_, src) cs mty)
         GhcRn -> ppr n
         GhcTc -> ppr n
 ppr_sig (XSig x) = case ghcPass @p of
-                      GhcRn | IdSig id <- x -> pprVarSig [id] (ppr (varType id))
-                      GhcTc | IdSig id <- x -> pprVarSig [id] (ppr (varType id))
+                      -- MicroHs does not reduce 'XXSig'. Both passes store an IdSig.
+                      GhcRn -> case unsafeCoerce x :: IdSig of
+                        IdSig id -> pprVarSig [id] (ppr (varType id))
+                      GhcTc -> case unsafeCoerce x :: IdSig of
+                        IdSig id -> pprVarSig [id] (ppr (varType id))
 
 hsSigDoc :: forall p. IsPass p => Sig (GhcPass p) -> SDoc
 hsSigDoc (TypeSig {})           = text "type signature"
@@ -1031,14 +1041,28 @@ type instance XRuleBndrSig  (GhcPass _) = AnnTyVarBndr
 type instance XCRuleBndr    (GhcPass _) = AnnTyVarBndr
 type instance XXRuleBndr    (GhcPass _) = DataConCantHappen
 
-instance (OutputableBndrId p) => Outputable (RuleBndrs (GhcPass p)) where
+instance forall p. (OutputableBndrId p) => Outputable (RuleBndrs (GhcPass p)) where
    ppr (RuleBndrs { rb_tyvs = tyvs, rb_tmvs = tmvs })
      = pp_forall_ty tyvs <+> pp_forall_tm tyvs
      where
+       -- Binders are NoGhcTc. MicroHs does not reduce that family
+       -- inside a ghcPass branch, and it drops IsPass (NoGhcTcPass p),
+       -- so ppr of the polymorphic payload has no instance. Coerce to
+       -- the pass NoGhcTc actually produces and print that. Same text
+       -- as ppr of the located binder without -dppr-debug.
        pp_forall_ty Nothing     = empty
-       pp_forall_ty (Just qtvs) = forAllLit <+> fsep (map ppr qtvs) <> dot
+       pp_forall_ty (Just qtvs) =
+         forAllLit <+> fsep (case ghcPass @p of
+           GhcPs -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcPs)) qtvs
+           GhcRn -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcRn)) qtvs
+           -- NoGhcTc of GhcTc is GhcRn.
+           GhcTc -> map (\(L _ b) -> ppr (unsafeCoerce b :: HsTyVarBndr () GhcRn)) qtvs) <> dot
        pp_forall_tm Nothing | null tmvs = empty
-       pp_forall_tm _ = forAllLit <+> fsep (map ppr tmvs) <> dot
+       pp_forall_tm _ =
+         forAllLit <+> fsep (case ghcPass @p of
+           GhcPs -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcPs)) tmvs
+           GhcRn -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcRn)) tmvs
+           GhcTc -> map (\(L _ b) -> ppr (unsafeCoerce b :: RuleBndr GhcRn)) tmvs) <> dot
 
 instance (OutputableBndrId p) => Outputable (RuleBndr (GhcPass p)) where
    ppr (RuleBndr _ name) = ppr name
